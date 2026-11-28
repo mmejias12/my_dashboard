@@ -34,7 +34,19 @@ const TODAS = [
   ['el error de configuración se disfraza de falta de permiso',
    "return 'config';", "return 'permiso';"],
   ['ofrece el botón aunque esté mal configurado',
-   "(motivo === 'config' ? '' :", "(false ? '' :"]
+   "(motivo === 'config' ? '' :", "(false ? '' :"],
+  ['el chat no manda el contexto compartido', "system: system,", "system: '',"],
+  ['guarda el hilo en su propia llave, no en la de redtec-os',
+   "var CKEY = 'redtecos_convs';", "var CKEY = 'index_convs';"],
+  ['deja colgada la pregunta cuando el asistente falla',
+   "osHist.pop(); osPersistir();", "osPersistir();"],
+  ['no escapa la respuesta del asistente',
+   "var lineas = esc(t).split", "var lineas = String(t).split"],
+  ['la sugerencia vuelve a abrir ventana en vez de preguntar',
+   "b.addEventListener('click', function () { osPreguntar(b.textContent); });",
+   "b.addEventListener('click', function () { abrirOS(); });"],
+  ['las fuentes se quedan escritas en el texto',
+   "if (!m) return { texto: txt, fuentes: [] };", "return { texto: txt, fuentes: [] };"]
 ];
 const MUT = TODAS.slice(Number(process.argv[2]||0), Number(process.argv[3]||99));
 let vivas = 0;

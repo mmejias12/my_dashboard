@@ -46,7 +46,11 @@ const TODAS = [
    "b.addEventListener('click', function () { osPreguntar(b.textContent); });",
    "b.addEventListener('click', function () { abrirOS(); });"],
   ['las fuentes se quedan escritas en el texto',
-   "if (!m) return { texto: txt, fuentes: [] };", "return { texto: txt, fuentes: [] };"]
+   "if (!m) return { texto: txt, fuentes: [] };", "return { texto: txt, fuentes: [] };"],
+  ['las tablas vuelven a salir como pipes',
+   "if (/^\\s*\\|.*\\|\\s*$/.test(l)) {", "if (false) {"],
+  ['la fila de guiones se cuela como dato',
+   "return !/^[\\s|:-]+$/.test(f.join(''));", "return true;"]
 ];
 const MUT = TODAS.slice(Number(process.argv[2]||0), Number(process.argv[3]||99));
 let vivas = 0;

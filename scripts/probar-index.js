@@ -39,6 +39,7 @@ async function abrir(b, o){
   const p = await b.newPage({ viewport:{width:1420,height:1000}, timezoneId:'America/Santiago' });
   const errs=[]; p.on('pageerror',e=>errs.push(e.message));
   const visto = { uso:0, graph:0, me:0 };
+  await p.addInitScript(() => { window.buildCtx = async () => 'contexto de prueba'; });
   await p.addInitScript((cfg) => {
     /* MSAL no se baja de internet en las pruebas: se reemplaza por un doble
        que deja elegir si el silencio alcanza o no. */
@@ -75,6 +76,14 @@ async function abrir(b, o){
       return route.fulfill({status:200,contentType:'application/json',
         body: JSON.stringify(o.frescura || FRESCO())}); }
     if (u.includes('/api/uso-registro')) { visto.uso++; return route.fulfill({status:204,body:''}); }
+    if (u.includes('/api/chat')) {
+      visto.chat = (visto.chat||0) + 1;
+      visto.ultimoChat = JSON.parse(route.request().postData() || '{}');
+      if (o.chatFalla) return route.fulfill({ status:500, body:'' });
+      return route.fulfill({status:200,contentType:'application/json',
+        body: JSON.stringify({ content:[{type:'text', text: o.respuesta ||
+          'La planta tiene **1.855** pallets.\n- Santiago: 1.200\n- Talca: 655\n[FUENTES: pallet, pool]' }] })}); }
+    if (u.includes('/buildCtx.js')) return route.fulfill({status:200,contentType:'text/javascript',body:''});
     if (u.includes('graph.microsoft.com')) {
       visto.graph++;
       if (u.includes('/me?')) return route.fulfill({status:200,contentType:'application/json',
@@ -235,19 +244,15 @@ async function abrir(b, o){
        await p.evaluate(()=>localStorage.getItem('ops_theme')));
     await p.close(); }
 
-  /* L · REDTEC OS */
+  /* L · REDTEC OS: la ventana ampliada usa la misma página y el mismo nombre */
   { const {p} = await abrir(b,{roles:['logistica']});
-    await p.click('#abrirOS'); await p.waitForTimeout(120);
+    await p.click('#ampliarOS'); await p.waitForTimeout(120);
     const w = await p.evaluate(()=>window.__popups[0]);
     es('L','abre redtec-os.html',true,/redtec-os\.html/.test(w.u));
     es('L','misma ventana nombrada','redtecos',w.n);
     es('L','ancho ≥ 860 para que se vea Recientes',true,
        Number((w.f.match(/width=(\d+)/)||[])[1]) >= 860);
-    const qs = await p.locator('#preguntas .pre').count();
-    es('L','trae preguntas del área',true,qs>0);
-    await p.locator('#preguntas .pre').first().click(); await p.waitForTimeout(120);
-    es('L','la pregunta viaja en ?q=',true,
-       /\?q=/.test((await p.evaluate(()=>window.__popups[1])).u));
+    es('L','trae preguntas del área',true,(await p.locator('#preguntas .pre').count())>0);
     await p.close(); }
 
   /* M · sin sesión: no revienta */
@@ -300,6 +305,83 @@ async function abrir(b, o){
     const t = await txt(p,'#cal');
     es('Q','dice que está mal configurado',true,/mal configurado/.test(t));
     es('Q','no culpa a Chrome',false,/Chrome bloquea/.test(t));
+    await p.close(); }
+
+  /* R · REDTEC OS en línea: responder SIN salir del index */
+  { const {p,errs,visto} = await abrir(b,{roles:['logistica']});
+    es('R','sin errores de js',0,errs.length);
+    es('R','hay dónde escribir',1,await p.locator('#osIn').count());
+    await p.fill('#osIn','¿cuántos pallets hay en planta?');
+    await p.click('#osEnviar'); await p.waitForTimeout(400);
+    es('R','preguntó al asistente',1,visto.chat||0);
+    es('R','mandó el contexto compartido','contexto de prueba',(visto.ultimoChat||{}).system);
+    es('R','mandó la pregunta','¿cuántos pallets hay en planta?',
+       ((visto.ultimoChat||{}).messages||[]).map(m=>m.content)[0]);
+    const h = await txt(p,'#osHilo');
+    es('R','se ve la pregunta',true,/cuántos pallets hay en planta/.test(h));
+    es('R','se ve la respuesta',true,/1\.855/.test(h));
+    es('R','la lista se arma',2,await p.locator('#osHilo .m.resp li').count());
+    /* Tercera colisión de clases en este archivo: la burbuja llevaba la misma
+       clase que la tarjeta y heredaba su position:sticky y su relleno. La
+       prueba mira que ".os" siga siendo UNA sola cosa en la página. */
+    es('R','la tarjeta .os sigue siendo única',1,await p.locator('.os').count());
+    /* innerText devuelve lo que el CSS muestra: estas etiquetas van en
+       mayúsculas por text-transform. Se compara sin distinguir caja. */
+    es('R','las fuentes salen como etiquetas, no como texto',true,
+       /pallet/i.test(await txt(p,'#osHilo .srcs')) && !/\[FUENTES/.test(h));
+    es('R','no abrió ninguna ventana',0,await p.evaluate(()=>window.__popups.length));
+    /* El separador acompaña al botón: sin esto queda un "·" colgando al final
+       del pie cuando "Nueva pregunta" está escondido. */
+    es('R','el pie no deja separadores sueltos',false,
+       /·\s*$/.test((await txt(p,'.os .pie')).trim()));
+    await p.close(); }
+
+  /* R2 · el hilo queda donde redtec-os.html lo encuentra */
+  { const {p} = await abrir(b,{roles:['logistica']});
+    await p.fill('#osIn','prueba de continuidad'); await p.click('#osEnviar'); await p.waitForTimeout(400);
+    const g = await p.evaluate(()=>JSON.parse(localStorage.getItem('redtecos_convs')||'[]'));
+    es('R2','guarda en la llave de redtec-os',1,g.length);
+    es('R2','con el título de la pregunta','prueba de continuidad',g[0].titulo);
+    es('R2','con pregunta y respuesta',2,(g[0].mensajes||[]).length);
+    es('R2','y con id y fecha',true,!!g[0].id && !!g[0].ts);
+    await p.close(); }
+
+  /* R3 · las sugerencias ya no hacen reescribir */
+  { const {p,visto} = await abrir(b,{roles:['logistica']});
+    const q = await p.locator('#preguntas .pre').first().innerText();
+    await p.locator('#preguntas .pre').first().click(); await p.waitForTimeout(400);
+    es('R3','la sugerencia se manda sola',1,visto.chat||0);
+    es('R3','y es la que decía el botón',q,((visto.ultimoChat||{}).messages||[])[0].content);
+    es('R3','no abre ventana',0,await p.evaluate(()=>window.__popups.length));
+    await p.close(); }
+
+  /* R4 · si el asistente falla, no queda la pregunta colgada */
+  { const {p,errs} = await abrir(b,{roles:['logistica'],chatFalla:true});
+    await p.fill('#osIn','algo'); await p.click('#osEnviar'); await p.waitForTimeout(400);
+    es('R4','sin errores de js',0,errs.length);
+    es('R4','lo dice en pantalla',true,/No pude consultar/.test(await txt(p,'#osHilo')));
+    const g = await p.evaluate(()=>JSON.parse(localStorage.getItem('redtecos_convs')||'[]'));
+    es('R4','no guarda una pregunta sin respuesta',0,g.length);
+    es('R4','se puede volver a intentar',false,await p.locator('#osEnviar').isDisabled());
+    await p.close(); }
+
+  /* R5 · no inyecta html por la respuesta del asistente */
+  { const {p} = await abrir(b,{roles:['logistica'],
+      respuesta:'<img src=x onerror=alert(1)> y **negrita**'});
+    await p.fill('#osIn','x'); await p.click('#osEnviar'); await p.waitForTimeout(400);
+    es('R5','no inyecta imágenes',0,await p.locator('#osHilo img').count());
+    es('R5','pero sí formatea',1,await p.locator('#osHilo .m.resp b').count());
+    await p.close(); }
+
+  /* R6 · los dos caminos a la página completa */
+  { const {p} = await abrir(b,{roles:['logistica']});
+    es('R6','"Abrir REDTEC OS" navega a la página','/redtec-os.html',
+       await p.getAttribute('#abrirOS','href'));
+    await p.click('#ampliarOS'); await p.waitForTimeout(150);
+    const w = await p.evaluate(()=>window.__popups[0]);
+    es('R6','"Ampliar" abre la misma página',true,/redtec-os\.html$/.test(w.u));
+    es('R6','sin ?q=: el hilo ya viaja por el almacén',false,/\?q=/.test(w.u));
+    es('R6','ancho ≥ 860',true,Number((w.f.match(/width=(\d+)/)||[])[1])>=860);
     await p.close(); }
 
   console.log('\n' + ok + ' ok · ' + mal + ' mal');

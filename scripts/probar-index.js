@@ -384,6 +384,23 @@ async function abrir(b, o){
     es('R6','ancho ≥ 860',true,Number((w.f.match(/width=(\d+)/)||[])[1])>=860);
     await p.close(); }
 
+  /* S · tablas y citas: el asistente las usa para comparar cifras y antes
+     salían los pipes crudos, una fila por línea. */
+  { const {p} = await abrir(b,{roles:['logistica'], respuesta:
+      'Al cierre de **ayer**, el stock es:\n\n'+
+      '| Universo | Stock |\n|---|---|\n| Clientes | 219.895 |\n| Retail | 563.257 |\n\n'+
+      '> Sin variación respecto al día anterior.'});
+    await p.fill('#osIn','stock'); await p.click('#osEnviar'); await p.waitForTimeout(400);
+    es('S','arma una tabla',1,await p.locator('#osHilo table').count());
+    es('S','con sus encabezados',2,await p.locator('#osHilo th').count());
+    es('S','y dos filas de datos',2,await p.locator('#osHilo tbody tr').count());
+    es('S','no deja pipes sueltos',false,/\|/.test(await txt(p,'#osHilo')));
+    es('S','no muestra la fila de guiones',false,/---/.test(await txt(p,'#osHilo')));
+    es('S','la cita se ve como nota',1,await p.locator('#osHilo blockquote').count());
+    es('S','sin el signo mayor que',false,/^\s*>/m.test(await txt(p,'#osHilo blockquote')));
+    es('S','la cifra queda legible',true,/219\.895/.test(await txt(p,'#osHilo')));
+    await p.close(); }
+
   console.log('\n' + ok + ' ok · ' + mal + ' mal');
   await b.close(); srv.close();
   process.exit(mal?1:0);

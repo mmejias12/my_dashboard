@@ -197,6 +197,15 @@ a.fu:hover{border-color:rgba(227,30,36,.5)}
 .os .m.resp li{position:relative;padding-left:13px;margin-bottom:3px}
 .os .m.resp li::before{content:'·';position:absolute;left:3px;color:var(--red);font-weight:700}
 .os .m.resp b{color:var(--tx);font-weight:700}
+.os .m.resp table{border-collapse:collapse;width:100%;margin:6px 0;font-size:11.6px}
+.os .m.resp th{text-align:left;font-size:9.2px;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--mu);font-weight:600;padding:3px 7px 4px 0;border-bottom:1px solid var(--line)}
+.os .m.resp td{padding:4px 7px 4px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.os .m.resp tr:last-child td{border-bottom:0}
+.os .m.resp td:last-child,.os .m.resp th:last-child{text-align:right;padding-right:0;
+  font-family:ui-monospace,monospace}
+.os .m.resp blockquote{margin:6px 0;padding:6px 0 6px 10px;border-left:2px solid var(--line);
+  color:var(--mu);font-size:11.4px;line-height:1.5}
 .os .m.err{border-left-color:var(--fav);color:var(--mu)}
 .os .pensando{font-size:11.4px;color:var(--mu);font-style:italic;padding:2px 2px 0}
 .os .srcs{margin-top:7px;display:flex;flex-wrap:wrap;gap:5px}
@@ -690,18 +699,50 @@ function osPartir(txt) {
 /* Markdown mínimo: lo que el asistente realmente usa. Se escapa ANTES de
    formatear, así ningún dato de la operación puede traer etiquetas. */
 function osFormato(t) {
-  var lineas = esc(t).split('\n'), out = [], lista = null;
-  function cerrar() { if (lista) { out.push('<ul>' + lista.join('') + '</ul>'); lista = null; } }
+  var lineas = esc(t).split('\n'), out = [], lista = null, tabla = null, cita = null;
+  function cerrarLista() { if (lista) { out.push('<ul>' + lista.join('') + '</ul>'); lista = null; } }
+  function cerrarCita()  { if (cita)  { out.push('<blockquote>' + cita.join(' ') + '</blockquote>'); cita = null; } }
+  /* El asistente responde con tablas de markdown cuando compara cifras —el
+     stock por universo, por ejemplo—. Sin esto se veían los pipes crudos,
+     una fila por línea, y el dato quedaba ilegible justo cuando más importa. */
+  function cerrarTabla() {
+    if (!tabla) return;
+    var filas = tabla.filter(function (f) { return !/^[\s|:-]+$/.test(f.join('')); });
+    if (filas.length) {
+      var enc = filas.shift();
+      out.push('<table><thead><tr>' + enc.map(function (c) { return '<th>' + c + '</th>'; }).join('') +
+               '</tr></thead><tbody>' + filas.map(function (f) {
+                 return '<tr>' + f.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>';
+               }).join('') + '</tbody></table>');
+    }
+    tabla = null;
+  }
+  function cerrarTodo() { cerrarLista(); cerrarCita(); cerrarTabla(); }
+
   lineas.forEach(function (l) {
     l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+
+    if (/^\s*\|.*\|\s*$/.test(l)) {                       // fila de tabla
+      cerrarLista(); cerrarCita();
+      var celdas = l.trim().replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim(); });
+      (tabla = tabla || []).push(celdas);
+      return;
+    }
+    cerrarTabla();
+
+    var q = l.match(/^\s*&gt;\s?(.*)$/);                    // cita (el > ya viene escapado)
+    if (q) { cerrarLista(); (cita = cita || []).push(q[1]); return; }
+    cerrarCita();
+
     var li = l.match(/^\s*[-•*]\s+(.*)$/);
     if (li) { (lista = lista || []).push('<li>' + li[1] + '</li>'); return; }
-    cerrar();
+    cerrarLista();
+
     var h = l.match(/^#{1,4}\s+(.*)$/);
     if (h) { out.push('<p><b>' + h[1] + '</b></p>'); return; }
     if (l.trim()) out.push('<p>' + l + '</p>');
   });
-  cerrar();
+  cerrarTodo();
   return out.join('') || '<p>—</p>';
 }
 

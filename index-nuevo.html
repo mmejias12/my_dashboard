@@ -183,6 +183,40 @@ a.fu:hover{border-color:rgba(227,30,36,.5)}
 .os .abrir{display:block;width:100%;margin-top:12px;background:transparent;border:1px solid var(--line);
   color:var(--tx);font:inherit;font-size:12.3px;font-weight:600;padding:10px;border-radius:9px;cursor:pointer}
 .os .abrir:hover{border-color:rgba(227,30,36,.6);color:var(--red)}
+/* hilo */
+.os .hilo{max-height:252px;overflow:auto;margin-top:12px;padding-right:3px;
+  display:flex;flex-direction:column;gap:9px}
+.os .hilo:empty{display:none}
+.os .m{font-size:12.1px;line-height:1.55;border-radius:9px;padding:9px 11px;word-wrap:break-word}
+.os .m.yo{background:var(--s2);color:var(--tx);align-self:flex-end;max-width:92%}
+.os .m.resp{background:transparent;border:1px solid var(--line);border-left:2px solid rgba(227,30,36,.55);
+  color:var(--tx)}
+.os .m.resp p{margin:0 0 6px}
+.os .m.resp p:last-child{margin-bottom:0}
+.os .m.resp ul{list-style:none;margin:4px 0 6px}
+.os .m.resp li{position:relative;padding-left:13px;margin-bottom:3px}
+.os .m.resp li::before{content:'·';position:absolute;left:3px;color:var(--red);font-weight:700}
+.os .m.resp b{color:var(--tx);font-weight:700}
+.os .m.err{border-left-color:var(--fav);color:var(--mu)}
+.os .pensando{font-size:11.4px;color:var(--mu);font-style:italic;padding:2px 2px 0}
+.os .srcs{margin-top:7px;display:flex;flex-wrap:wrap;gap:5px}
+.os .srcs i{font-style:normal;font-size:9.3px;letter-spacing:.9px;text-transform:uppercase;
+  color:var(--mu);border:1px solid var(--line);border-radius:999px;padding:2px 7px}
+/* caja de escritura */
+.os .caja{display:flex;gap:7px;align-items:flex-end;margin-top:11px}
+.os textarea{flex:1;background:var(--s2);border:1px solid var(--line);border-radius:9px;
+  padding:9px 11px;color:var(--tx);font:inherit;font-size:12.2px;resize:none;line-height:1.45;
+  max-height:92px;overflow:auto}
+.os textarea:focus{outline:none;border-color:rgba(227,30,36,.5)}
+.os .env{flex-shrink:0;width:34px;height:34px;border-radius:9px;border:0;background:var(--red);
+  color:#fff;font-size:15px;cursor:pointer;line-height:1}
+.os .env:hover{background:var(--red2)}
+.os .env[disabled]{opacity:.45;cursor:default}
+.os .pie{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.os .pie a,.os .pie button{font:inherit;font-size:11.3px;color:var(--mu);background:none;border:0;
+  padding:0;cursor:pointer;text-decoration:none;border-bottom:1px solid transparent}
+.os .pie a:hover,.os .pie button:hover{color:var(--red);border-bottom-color:rgba(227,30,36,.45)}
+.os .pie span{opacity:.35}
 </style>
 </head>
 <body>
@@ -240,15 +274,28 @@ a.fu:hover{border-color:rgba(227,30,36,.5)}
       <div class="cab"><div class="ico">R</div>
         <div><b>REDTEC OS</b><span>Asistente</span></div>
         <button class="plegar" data-plega="os">Ocultar</button></div>
-      <p>Pregúntale algo de la operación y se abre en su propia ventana, al lado
-         del panel. Queda viva mientras trabajas: puedes seguir navegando sin
-         perder la conversación.</p>
+      <p id="osIntro">Pregúntale algo de la operación y te responde acá mismo.
+         Lo que converses queda guardado: al abrir REDTEC OS sigues donde ibas.</p>
       <div id="preguntas"></div>
-      <button class="abrir" id="abrirOS">Abrir REDTEC OS →</button>
+      <div class="hilo" id="osHilo"></div>
+      <div class="caja">
+        <textarea id="osIn" rows="1" placeholder="Escribe tu pregunta…" aria-label="Pregunta para REDTEC OS"></textarea>
+        <button class="env" id="osEnviar" title="Enviar" aria-label="Enviar">↑</button>
+      </div>
+      <div class="pie">
+        <a href="/redtec-os.html" id="abrirOS">Abrir REDTEC OS ↗</a>
+        <span>·</span>
+        <button type="button" id="ampliarOS" title="Abrirlo en una ventana aparte">Ampliar ⤢</button>
+        <span id="sepNueva" hidden>·</span>
+        <button type="button" id="nuevaOS" hidden>Nueva pregunta</button>
+      </div>
     </div>
   </aside>
 </div></div>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.27.0/lib/msal-browser.min.js"></script>
+<!-- El MISMO armador de contexto que usa redtec-os.html. No se copia su
+     contenido acá: si el asistente cambia de contexto, cambia en los dos. -->
+<script src="buildCtx.js"></script>
 <script>
 'use strict';
 /* ══════════════════════════════════════════════════════════════════════════
@@ -589,12 +636,144 @@ function pintarAccesos() {
    bajo 820 el propio redtec-os.html esconde la barra de "Recientes" y
    parecía un asistente distinto que no se acordaba de nada. */
 var OS_ANCHO = 900, OS_ALTO = 780;
-function abrirOS(pregunta) {
-  var u = BASE + 'redtec-os.html' + (pregunta ? ('?q=' + encodeURIComponent(pregunta)) : '');
+function abrirOS() {
+  /* La ventana carga la MISMA página de siempre. Como la conversación de acá
+     se guarda en el mismo almacén del navegador, al abrirla sigue donde iba:
+     no hay que repetir la pregunta. */
+  var u = BASE + 'redtec-os.html';
   var w = window.open(u, 'redtecos', 'width=' + OS_ANCHO + ',height=' + OS_ALTO +
                       ',menubar=no,toolbar=no,location=no');
   if (w) { try { w.focus(); } catch (e) {} } else { location.href = u; }
 }
+
+/* ── Conversación compartida con redtec-os.html ──────────────────────────
+   Misma llave y mismo formato que esa página: lo que se pregunta acá aparece
+   en sus "Recientes" y se puede seguir allá con el hilo completo. Si esto
+   guardara en su propia llave, el index y el asistente tendrían dos memorias
+   distintas y la persona perdería lo escrito al cambiar de pantalla. */
+var CKEY = 'redtecos_convs';
+var osHist = [], osConvId = null, osOcupado = false;
+
+function osCargarConvs() { try { return JSON.parse(localStorage.getItem(CKEY)) || []; } catch (e) { return []; } }
+function osNuevoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function osTitulo(msgs) {
+  var u = (msgs || []).filter(function (m) { return m.role === 'user'; })[0];
+  var t = ((u && u.content) || 'Consulta').trim().replace(/\s+/g, ' ');
+  return t.length > 44 ? t.slice(0, 44) + '…' : t;
+}
+function osPersistir() {
+  try {
+    var list = osCargarConvs();
+    var i = -1;
+    list.forEach(function (c, k) { if (c.id === osConvId) i = k; });
+    if (!osHist.length) { if (i >= 0) { list.splice(i, 1); localStorage.setItem(CKEY, JSON.stringify(list)); } return; }
+    var prev = i >= 0 ? list[i] : null;
+    var conv = { id: osConvId, titulo: (prev && prev.manual) ? prev.titulo : osTitulo(osHist),
+                 manual: prev ? !!prev.manual : false, ts: Date.now(), mensajes: osHist.slice(-40) };
+    if (i >= 0) list[i] = conv; else list.unshift(conv);
+    list.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    localStorage.setItem(CKEY, JSON.stringify(list.slice(0, 50)));
+  } catch (e) {}
+}
+
+/* El asistente cierra con [FUENTES: pallet, pool]: se separa para mostrarlo
+   como etiquetas en vez de dejarlo escrito en medio del texto. */
+var OS_FUENTES = { pallet:'Pallet', pool:'Pool', reparacion:'Reparación', cliente:'Cliente',
+                   transporte:'Transporte', colaborador:'Colaborador', finanzas:'Finanzas' };
+function osPartir(txt) {
+  var m = txt.match(/\[FUENTES:\s*([^\]]+)\]\s*$/i);
+  if (!m) return { texto: txt, fuentes: [] };
+  var f = m[1].split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean)
+              .map(function (k) { return OS_FUENTES[k] || k; });
+  return { texto: txt.slice(0, m.index).trim(), fuentes: f };
+}
+/* Markdown mínimo: lo que el asistente realmente usa. Se escapa ANTES de
+   formatear, así ningún dato de la operación puede traer etiquetas. */
+function osFormato(t) {
+  var lineas = esc(t).split('\n'), out = [], lista = null;
+  function cerrar() { if (lista) { out.push('<ul>' + lista.join('') + '</ul>'); lista = null; } }
+  lineas.forEach(function (l) {
+    l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    var li = l.match(/^\s*[-•*]\s+(.*)$/);
+    if (li) { (lista = lista || []).push('<li>' + li[1] + '</li>'); return; }
+    cerrar();
+    var h = l.match(/^#{1,4}\s+(.*)$/);
+    if (h) { out.push('<p><b>' + h[1] + '</b></p>'); return; }
+    if (l.trim()) out.push('<p>' + l + '</p>');
+  });
+  cerrar();
+  return out.join('') || '<p>—</p>';
+}
+
+function osBurbuja(clase, html) {
+  var d = document.createElement('div');
+  d.className = 'm ' + clase;
+  d.innerHTML = html;
+  $('osHilo').appendChild(d);
+  $('osHilo').scrollTop = $('osHilo').scrollHeight;
+  return d;
+}
+
+async function osPreguntar(q) {
+  q = (q || '').trim();
+  if (!q || osOcupado) return;
+  osOcupado = true;
+  $('osEnviar').disabled = true;
+  $('preguntas').innerHTML = '';
+  $('osIntro').hidden = true;
+  $('nuevaOS').hidden = false; $('sepNueva').hidden = false;
+  if (!osConvId) osConvId = osNuevoId();
+
+  osBurbuja('yo', esc(q));
+  osHist.push({ role:'user', content:q });
+  osPersistir();
+
+  var pensando = document.createElement('div');
+  pensando.className = 'pensando';
+  pensando.textContent = 'Consultando la operación…';
+  $('osHilo').appendChild(pensando);
+  $('osHilo').scrollTop = $('osHilo').scrollHeight;
+
+  try {
+    var system = (typeof buildCtx === 'function') ? await buildCtx() : '';
+    var r = await fetch('/api/chat', {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ model:'claude-sonnet-4-6', max_tokens:800,
+                             system: system, messages: osHist })
+    });
+    if (!r.ok) throw new Error('el asistente respondió HTTP ' + r.status);
+    var data = await r.json();
+    var texto = (data.content || []).filter(function (b) { return b.type === 'text'; })
+                  .map(function (b) { return b.text; }).join('\n').trim();
+    if (!texto) throw new Error('respuesta vacía');
+    osHist.push({ role:'assistant', content:texto });
+    osPersistir();
+    pensando.remove();
+    var p = osPartir(texto);
+    osBurbuja('resp', osFormato(p.texto) + (p.fuentes.length
+      ? '<div class="srcs">' + p.fuentes.map(function (f) { return '<i>' + esc(f) + '</i>'; }).join('') + '</div>'
+      : ''));
+  } catch (e) {
+    pensando.remove();
+    /* La pregunta no se deja colgada en el historial: si no hubo respuesta,
+       el hilo guardado no debe hacer creer que la hubo. */
+    osHist.pop(); osPersistir();
+    osBurbuja('resp err', '<p>No pude consultar la operación en este momento.</p><p>' +
+                        esc(e.message || e) + '</p>');
+  }
+  osOcupado = false;
+  $('osEnviar').disabled = false;
+}
+
+function osNueva() {
+  osHist = []; osConvId = null;
+  $('osHilo').innerHTML = '';
+  $('osIntro').hidden = false;
+  $('nuevaOS').hidden = true; $('sepNueva').hidden = true;
+  pintarPreguntas();
+  $('osIn').focus();
+}
+
 function pintarPreguntas() {
   var qs = [], vistos = {};
   (YO.areas.length ? YO.areas : ['gerencia']).forEach(function (a) {
@@ -603,8 +782,10 @@ function pintarPreguntas() {
   });
   $('preguntas').innerHTML = qs.slice(0, 4).map(function (q) {
     return '<button class="pre" type="button">' + esc(q) + '</button>'; }).join('');
+  /* Antes esto abría una ventana con la pregunta perdida y había que
+     reescribirla. Ahora la manda directo. */
   [].slice.call($('preguntas').children).forEach(function (b) {
-    b.addEventListener('click', function () { abrirOS(b.textContent); });
+    b.addEventListener('click', function () { osPreguntar(b.textContent); });
   });
 }
 
@@ -899,7 +1080,22 @@ async function traerAgenda(tok) {
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') pop.hidden = true; });
 
-  $('abrirOS').addEventListener('click', function () { abrirOS(''); });
+  /* "Abrir REDTEC OS" navega de verdad a la página, en la misma pestaña: allá
+     está el hilo completo y los Recientes, y su logo trae de vuelta al index.
+     "Ampliar" es para los que prefieren tenerlo al lado sin salir de acá. */
+  $('ampliarOS').addEventListener('click', function () { abrirOS(); });
+  $('nuevaOS').addEventListener('click', osNueva);
+  var oi = $('osIn');
+  oi.addEventListener('input', function () {
+    oi.style.height = 'auto'; oi.style.height = Math.min(oi.scrollHeight, 92) + 'px';
+  });
+  oi.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); var q = oi.value; oi.value = '';
+      oi.style.height = 'auto'; osPreguntar(q); }
+  });
+  $('osEnviar').addEventListener('click', function () {
+    var q = oi.value; oi.value = ''; oi.style.height = 'auto'; osPreguntar(q);
+  });
   plegable(document.querySelector('.os'), 'os');
 
   indicadores();

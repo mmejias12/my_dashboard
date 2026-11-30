@@ -20,7 +20,13 @@ const CATALOGO = [
   { id:'walmart', n:'Reporte Walmart', vista:'confirmaciones-walmart',
     desdeHora:21, tolera:0, nota:'Reporte diario que manda Walmart' },
   { id:'talana',  n:'Talana',      vista:'asistencia-aldia',
-    desdeHora:9,  tolera:0, nota:'Marcas de asistencia' }
+    desdeHora:9,  tolera:0, nota:'Marcas de asistencia' },
+  /* El snapshot que alimenta a REDTEC OS. Entra acá porque es la fuente que
+     MÁS fácil envejece sin que nadie lo note: nadie la abre, se lee a través
+     de las respuestas del asistente, y una respuesta vieja se lee igual de
+     segura que una fresca. Tolera un día porque la ingesta corre por timer. */
+  { id:'os',      n:'Contexto REDTEC OS', vista:'ops',
+    desdeHora:10, tolera:1, nota:'Snapshot que lee el asistente' }
 ];
 
 /* Chile. No se usa toLocaleString con zona porque el runtime de Functions
@@ -92,6 +98,13 @@ async function armar(sondas, ahora) {
     let ultimo = null;
     if (typeof sonda === 'function') {
       try { ultimo = await ultimoDia(sonda, fecha, 6); } catch (e) { ultimo = null; }
+    } else if (sonda && typeof sonda.fecha === 'function') {
+      /* Algunas fuentes no se preguntan día por día: traen su propia fecha de
+         generación. Caminar hacia atrás seis días con una que lleva meses
+         parada diría "sin dato", que suena a error de lectura en vez de a lo
+         que es: un dato viejo. */
+      try { const f = await sonda.fecha(); ultimo = f ? String(f).slice(0, 10) : null; }
+      catch (e) { ultimo = null; }
     }
     fuentes.push(evaluar(def, ultimo, fecha, hora));
   }

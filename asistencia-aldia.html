@@ -389,6 +389,19 @@ body{zoom:var(--escala,1)}
 .ay-pin{font-size:15px;width:26px;text-align:center;flex-shrink:0}
 .ay-nota{font-size:11.5px;color:var(--t3);background:var(--s1);border:1px solid var(--br);border-radius:8px;padding:10px 12px;line-height:1.55}
 @media(max-width:520px){.ay-leg{grid-template-columns:1fr}}
+.ay-steps{margin:4px 0 0;padding-left:16px;font-size:12.5px;line-height:1.65;color:var(--t2)}
+.ay-steps li{margin-bottom:3px}
+.ay-inc{display:flex;flex-direction:column;gap:8px;margin-top:2px}
+.ay-inc>div{font-size:12px;line-height:1.5;color:var(--t2)}
+.ay-inc b{color:var(--t1)}
+.ay-crit{display:grid;grid-template-columns:1fr auto;gap:6px 14px;align-items:center;font-size:12px;color:var(--t2);background:var(--s1);border:1px solid var(--br);border-radius:8px;padding:11px 13px;margin-top:2px}
+.ay-crit .v{font-weight:700;color:var(--t1);text-align:right;white-space:nowrap}
+.ay-mail{font-size:12.5px;line-height:1.65;color:var(--t2)}
+.ay-mail .tag{display:inline-block;font-weight:700;color:var(--t1);background:var(--s1);border:1px solid var(--br);border-radius:5px;padding:0 6px;font-size:11px;letter-spacing:.3px}
+.ay-mail code{font-size:11.5px;color:var(--cyan)}
+.ay-cta{display:flex;justify-content:center;margin:6px 0 2px}
+.ay-btn{display:inline-flex;align-items:center;gap:8px;background:var(--cyan,#0891b2);color:#fff;text-decoration:none;font-size:13px;font-weight:700;padding:11px 18px;border-radius:10px}
+.ay-btn:hover{filter:brightness(1.08)}
 /* Banda de perfil por jefatura */
 .jefe-banner{margin:8px 20px 0;padding:8px 14px;border-radius:8px;font-size:12px;line-height:1.5;color:var(--t1);background:color-mix(in srgb,var(--cyan) 11%,transparent);border:1px solid color-mix(in srgb,var(--cyan) 32%,transparent)}
 .jefe-banner.alerta{color:var(--amber);background:var(--amber-bg);border-color:color-mix(in srgb,var(--amber) 38%,transparent)}
@@ -521,7 +534,7 @@ body{zoom:var(--escala,1)}
       <button onclick="setEscala(1.15,this)" title="Texto más grande" style="font-size:14px">A</button>
       <button onclick="setEscala(1.3,this)" title="Texto mucho más grande" style="font-size:16px">A</button>
     </div>
-    <button class="icon-btn" id="btn-ayuda" onclick="abrirAyuda()" title="Ayuda · cómo usar este reporte" aria-label="Ayuda" style="font-weight:700">?</button>
+    <button class="icon-btn" id="btn-ayuda" onclick="abrirAyuda()" title="Ayuda y procedimiento · cómo usar este reporte" aria-label="Ayuda" style="font-weight:700">?</button>
     <button class="icon-btn" id="btn-tema" onclick="alternarTema()" title="Cambiar entre tono claro y oscuro" aria-label="Cambiar tono"></button>
     <a href="m3link_dashboard_dark.html" class="back">← Panel</a>
   </div>
@@ -707,14 +720,23 @@ body{zoom:var(--escala,1)}
 <div class="ayuda" id="ayuda" onclick="if(event.target===this)cerrarAyuda()">
   <div class="ayuda-card">
     <div class="ayuda-head">
-      <h3>❓ Cómo usar «Asistencia al día»</h3>
+      <h3>❓ Guía de uso y procedimiento</h3>
       <button class="cal-modal-close" onclick="cerrarAyuda()">&times;</button>
     </div>
     <div class="ayuda-body">
 
       <div class="ay-sec">
-        <div class="ay-h">Qué muestra</div>
-        <p>El estado de asistencia de tu gente, día a día. Arriba, las tarjetas de <b>hoy</b> (quién está con licencia, de vacaciones, ausente o atrasado). Abajo, el <b>calendario del mes</b>: una celda por día y por persona, agrupado por área.</p>
+        <div class="ay-h">Para qué sirve</div>
+        <p>Revisa <b>cada día hábil</b> la asistencia de tu gente: atrasos, ausencias, licencias, vacaciones, omisiones de marcación y marcajes fuera de la zona autorizada. La idea es detectar las novedades a tiempo, <b>gestionarlas</b> e <b>informarlas a RR.HH.</b> La plataforma es una herramienta de consulta: no reemplaza la verificación de los antecedentes.</p>
+      </div>
+
+      <div class="ay-sec">
+        <div class="ay-h">Cómo revisar, paso a paso</div>
+        <ol class="ay-steps">
+          <li>Elige el <b>área (gerencia)</b> y el <b>período</b> (Desde / Hasta) que quieres revisar.</li>
+          <li>Mira primero las <b>tarjetas de hoy</b>: licencias, vacaciones, ausencias, quién no marcó entrada o salida y atrasos.</li>
+          <li>Baja a la <b>grilla por trabajador</b> para ver el detalle del día, la semana o el mes.</li>
+        </ol>
       </div>
 
       <div class="ay-sec">
@@ -743,7 +765,7 @@ body{zoom:var(--escala,1)}
 
       <div class="ay-sec">
         <div class="ay-h">Filtrar y buscar</div>
-        <p>Arriba tienes filtros por <b>empresa, mes, sucursal y área</b> y un buscador por <b>nombre o RUT</b>. El chip <b>«👔 Jefaturas exentas»</b> muestra u oculta a las jefaturas que por su jornada (Art. 22) no marcan.</p>
+        <p>Arriba tienes filtros por <b>empresa, período (Desde / Hasta), sucursal y área</b> y un buscador por <b>nombre o RUT</b>. El chip <b>«👔 Jefaturas exentas»</b> muestra u oculta a las jefaturas que por su jornada (Art. 22) no marcan.</p>
       </div>
 
       <div class="ay-sec">
@@ -751,7 +773,44 @@ body{zoom:var(--escala,1)}
         <p>El botón <b>«🗺️ Mapa»</b> abre la ubicación de cada marcaje del día: <b style="color:var(--green)">verde</b> si marcó dentro de la zona del recinto, <b style="color:var(--red)">rojo</b> si marcó fuera.</p>
       </div>
 
-      <div class="ay-nota">Los datos se actualizan solos cada pocas horas. Si ves algo que no cuadra, avísale a RR.HH.</div>
+      <div class="ay-sec">
+        <div class="ay-h">Qué hacer con cada incidencia</div>
+        <div class="ay-inc">
+          <div><b>Omisión de entrada o salida:</b> verifica la asistencia real, pide la justificación, gestiona la regularización e informa a RR.HH.</div>
+          <div><b>Atrasos:</b> verifica el cumplimiento del horario, pide la justificación e informa los atrasos y las reincidencias.</div>
+          <div><b>Ausencias:</b> verifica si hay documento de respaldo e informa las ausencias injustificadas o pendientes de justificar.</div>
+          <div><b>Licencias y vacaciones:</b> verifica que estén bien registradas e informa cualquier diferencia, cuidando la confidencialidad.</div>
+          <div><b>Marcaje fuera de zona (📍):</b> pide la explicación y verifica si había autorización previa. Sin justificación válida, corresponde amonestación escrita desde la primera ocurrencia.</div>
+          <div><b>Reincidencias:</b> documenta los incumplimientos, guarda los respaldos y gestiona las medidas que correspondan.</div>
+        </div>
+      </div>
+
+      <div class="ay-sec">
+        <div class="ay-h">Cuándo se amonesta por escrito</div>
+        <p style="margin-bottom:7px">En un mismo mes calendario, corresponde gestionar amonestación escrita cuando se dé cualquiera de estos casos:</p>
+        <div class="ay-crit">
+          <span>Omisiones injustificadas de marcación</span><span class="v">3 en el mes</span>
+          <span>Atrasos injustificados</span><span class="v">3 en el mes</span>
+          <span>Ausencias injustificadas</span><span class="v">1 en el mes</span>
+          <span>Marcaje fuera de zona sin justificación</span><span class="v">desde la 1ª vez</span>
+        </div>
+        <p style="margin-top:7px">La jefatura documenta y remite los antecedentes a RR.HH. antes de formalizar la amonestación, conforme al Reglamento Interno.</p>
+      </div>
+
+      <div class="ay-sec">
+        <div class="ay-h">Informar a RR.HH.</div>
+        <div class="ay-mail">
+          <p style="margin-bottom:6px"><span class="tag">ASISTENCIA DIARIA</span> — cada día, envía las incidencias a <code>Rrhh_practica@redtecsa.com</code>, con copia a <code>fjara@redtecsa.com</code> y <code>eaceiton@redtecsa.com</code>. Si un día no hay novedades, no es necesario enviarlo.</p>
+          <p style="margin-bottom:6px"><span class="tag">ASISTENCIA SEMANAL</span> — consolidado del lunes a domingo, a más tardar el <b>martes</b> de cada semana (no reemplaza el aviso diario).</p>
+          <p>Cada reporte identifica: trabajador, fecha, incidencia, justificación, autorización, respaldo y gestión realizada.</p>
+        </div>
+      </div>
+
+      <div class="ay-cta">
+        <a class="ay-btn" href="/procedimiento-asistencia.pdf" target="_blank" rel="noopener">📄 Ver procedimiento completo (PDF)</a>
+      </div>
+
+      <div class="ay-nota">Los datos se actualizan solos cada pocas horas. Si ves algo que no cuadra, avísale a RR.HH. · El control diario es responsabilidad directa de cada jefatura; la plataforma ayuda, pero no la reemplaza.</div>
 
     </div>
   </div>

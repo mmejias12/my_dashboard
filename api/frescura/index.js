@@ -95,13 +95,41 @@ function sondaTalana() {
   };
 }
 
+/* El snapshot del asistente no se pregunta por día: trae su fecha adentro. */
+function sondaOS() {
+  const m = cargar('cold-operaciones');   // sólo para reusar el cliente de blobs
+  const { BlobServiceClient } = (() => { try { return require('@azure/storage-blob'); }
+                                         catch (e) { return {}; } })();
+  const CONN = process.env.AzureWebJobsStorage || process.env.STORAGE_CONNECTION || '';
+  const CONT = process.env.OS_SNAPSHOT_CONTAINER || 'os';
+  const BLOB = process.env.OS_SNAPSHOT_BLOB || 'snapshot.json';
+  if (!BlobServiceClient || !CONN) return null;
+  return { fecha: async () => {
+    try {
+      const c = BlobServiceClient.fromConnectionString(CONN).getContainerClient(CONT);
+      const props = await c.getBlobClient(BLOB).getProperties();
+      /* La fecha que importa es la que el snapshot declara adentro, no la de
+         subida: un archivo recién copiado puede traer datos de julio. */
+      const dl = await c.getBlobClient(BLOB).download();
+      const txt = await new Promise((res, rej) => {
+        let t = ''; dl.readableStreamBody.on('data', d => t += d);
+        dl.readableStreamBody.on('end', () => res(t));
+        dl.readableStreamBody.on('error', rej);
+      });
+      const j = JSON.parse(txt);
+      return (j && j.meta && j.meta.generado) || (props.lastModified && props.lastModified.toISOString());
+    } catch (e) { return null; }
+  } };
+}
+
 async function calcular() {
   const hoy = F.ahoraEnChile().fecha;
   return F.armar({
     ops:     sondaOps(),
     sap:     sondaStock(),
     walmart: sondaWalmart(hoy),
-    talana:  sondaTalana()
+    talana:  sondaTalana(),
+    os:      sondaOS()
   });
 }
 

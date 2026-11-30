@@ -39,7 +39,15 @@ async function abrir(b, o){
   const p = await b.newPage({ viewport:{width:1420,height:1000}, timezoneId:'America/Santiago' });
   const errs=[]; p.on('pageerror',e=>errs.push(e.message));
   const visto = { uso:0, graph:0, me:0 };
-  await p.addInitScript(() => { window.buildCtx = async () => 'contexto de prueba'; });
+  await p.addInitScript(() => {
+    window.buildCtx = async () => 'contexto de prueba';
+    /* Un intervalo que nadie apaga no se ve en el DOM: el nodo se borra y el
+       reloj sigue latiendo. Se cuentan los vivos para poder exigirlo. */
+    window.__vivos = new Set();
+    const si = window.setInterval, ci = window.clearInterval;
+    window.setInterval = function (f, t) { const id = si(f, t); window.__vivos.add(id); return id; };
+    window.clearInterval = function (id) { window.__vivos.delete(id); return ci(id); };
+  });
   await p.addInitScript((cfg) => {
     /* MSAL no se baja de internet en las pruebas: se reemplaza por un doble
        que deja elegir si el silencio alcanza o no. */
@@ -78,6 +86,7 @@ async function abrir(b, o){
     if (u.includes('/api/uso-registro')) { visto.uso++; return route.fulfill({status:204,body:''}); }
     if (u.includes('/api/chat')) {
       visto.chat = (visto.chat||0) + 1;
+      if (o.lento) await new Promise(r => setTimeout(r, o.lento));
       visto.ultimoChat = JSON.parse(route.request().postData() || '{}');
       if (o.chatFalla) return route.fulfill({ status:500, body:'' });
       return route.fulfill({status:200,contentType:'application/json',
@@ -399,6 +408,24 @@ async function abrir(b, o){
     es('S','la cita se ve como nota',1,await p.locator('#osHilo blockquote').count());
     es('S','sin el signo mayor que',false,/^\s*>/m.test(await txt(p,'#osHilo blockquote')));
     es('S','la cifra queda legible',true,/219\.895/.test(await txt(p,'#osHilo')));
+    await p.close(); }
+
+  /* T · el indicador se mueve y cuenta, y no deja intervalos sueltos */
+  { const {p} = await abrir(b,{roles:['logistica'],lento:1800});
+    await p.fill('#osIn','algo lento'); await p.click('#osEnviar');
+    await p.waitForTimeout(250);
+    es('T','aparece el indicador',1,await p.locator('#osHilo .pensando').count());
+    es('T','con los tres puntos',3,await p.locator('#osHilo .pensando i').count());
+    const t1 = await txt(p,'#osHilo .pensando span');
+    es('T','arranca en 0s',true,/0s/.test(t1));
+    await p.waitForTimeout(1300);
+    const t2 = await txt(p,'#osHilo .pensando span');
+    es('T','el contador avanza',true,t2 !== t1 && /[1-9]s/.test(t2));
+    await p.waitForTimeout(1200);
+    es('T','desaparece al llegar la respuesta',0,await p.locator('#osHilo .pensando').count());
+    /* Contar nodos no sirve: .remove() los saca igual con el reloj vivo.
+       Lo que se exige es que no quede NINGÚN intervalo encendido. */
+    es('T','y no deja el reloj corriendo',0,await p.evaluate(()=>window.__vivos.size));
     await p.close(); }
 
   console.log('\n' + ok + ' ok · ' + mal + ' mal');

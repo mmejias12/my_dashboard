@@ -50,7 +50,10 @@ const TODAS = [
   ['las tablas vuelven a salir como pipes',
    "if (/^\\s*\\|.*\\|\\s*$/.test(l)) {", "if (false) {"],
   ['la fila de guiones se cuela como dato',
-   "return !/^[\\s|:-]+$/.test(f.join(''));", "return true;"]
+   "return !/^[\\s|:-]+$/.test(f.join(''));", "return true;"],
+  ['el indicador vuelve a quedar fijo', "}, 1000);", "}, 100000);"],
+  ['el reloj queda corriendo tras la respuesta',
+   "if (pensando._timer) { clearInterval(pensando._timer); pensando._timer = null; }", ""]
 ];
 const MUT = TODAS.slice(Number(process.argv[2]||0), Number(process.argv[3]||99));
 let vivas = 0;

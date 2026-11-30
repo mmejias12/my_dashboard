@@ -98,13 +98,18 @@ function conceptoDe(operacion) {
 // El campo real es 'bodegaDestino' (el pallet vuelve a la planta en un retiro).
 function plantaDeTexto(texto) {
   const b = String(texto || '').toUpperCase();
-  if (b.indexOf('COQUIMBO') !== -1) return 'coquimbo';
+  if (b.indexOf('COQUIMBO') !== -1 || b.indexOf('PAN DE AZUCAR') !== -1 ||
+      b.indexOf('PAN DE AZÚCAR') !== -1) return 'coquimbo';
   if (b.indexOf('TALCA') !== -1) return 'talca';
   return 'santiago';
 }
-function plantaDe(fila) {
-  // Prioridad: destino (planta de retorno en retiros) > campo planta > origen.
-  const ref = fila.bodegaDestino || fila.bodegaDestinoStr || fila.planta || fila.bodegaOrigenStr;
+// MISMA corrección que movimientos.js (30-11-2026): en una EMISION el pallet
+// sale de la planta, así que manda el ORIGEN; en un retiro vuelve y manda el
+// destino. Este módulo tenía su propia copia de la regla, con el mismo defecto.
+function plantaDe(fila, concepto) {
+  const ref = (concepto === 'emisiones')
+    ? (fila.bodegaOrigenStr || fila.bodegaOrigen || fila.planta || fila.bodegaDestino || fila.bodegaDestinoStr)
+    : (fila.bodegaDestino || fila.bodegaDestinoStr || fila.planta || fila.bodegaOrigenStr);
   return plantaDeTexto(ref);   // siempre resuelve: nunca deja el desglose en 0
 }
 
@@ -124,7 +129,7 @@ function agregarMovimientos(filas) {
     }
     if (concepto === 'emisiones' || concepto === 'retiros') {
       acc[concepto].total += v;
-      acc[concepto][plantaDe(f)] += v;
+      acc[concepto][plantaDe(f, concepto)] += v;
     } else {
       acc[concepto] += v;
     }

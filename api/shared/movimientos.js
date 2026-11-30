@@ -42,18 +42,44 @@ function conceptoDe(operacion) {
 }
 
 // Planta: Talca/Coquimbo por nombre, resto Santiago (regla de M3LINK).
-// El pallet vuelve a la planta en un retiro, por eso destino manda.
+//
+// LA REGLA DEPENDE DEL CONCEPTO, y durante mucho tiempo acá no:
+//   · EMISION  el pallet SALE de la planta  -> manda el ORIGEN
+//   · RETIRO / DEVOLUCION  el pallet VUELVE -> manda el DESTINO
+// Usar destino para los dos mandaba a Santiago toda emision cuyo cliente de
+// destino no se llamara "Talca", porque plantaDeTexto cae a santiago por
+// defecto. MEDIDO el 30-11-2026 sobre el cold store, 2026-08-01..11-27:
+// Talca daba 31.644 con destino y 67.426 con origen — menos de la mitad de sus
+// emisiones. El TOTAL nunca estuvo mal (476.572 por las dos reglas); lo que
+// estaba mal era el REPARTO. m3link ya lo hacia bien y lo declara en pantalla:
+// "emisiones por bodega origen, retiros/devoluciones por bodega destino"
+// (Resumen_Operaciones.html:206).
 // Plantas conocidas. Temuco operó solo durante 2024; se mantiene para no
 // contar sus movimientos como Santiago en los datos de ese año.
 const PLANTAS = ['santiago', 'talca', 'coquimbo', 'temuco'];
 function plantaDeTexto(t) {
   const b = String(t || '').toUpperCase();
   if (b.indexOf('TEMUCO') !== -1) return 'temuco';
-  if (b.indexOf('COQUIMBO') !== -1) return 'coquimbo';
+  // 'PAN DE AZUCAR' es Coquimbo: lo mapea plaza() de Resumen_Operaciones.html y
+  // acá faltaba, así que esas bodegas caían al default de Santiago.
+  if (b.indexOf('COQUIMBO') !== -1 || b.indexOf('PAN DE AZUCAR') !== -1 ||
+      b.indexOf('PAN DE AZÚCAR') !== -1) return 'coquimbo';
   if (b.indexOf('TALCA') !== -1) return 'talca';
   return 'santiago';   // default histórico de la operación
 }
-function plantaDe(fila) {
+/**
+ * La planta de una fila. `concepto` decide de qué punta se lee.
+ * Sin `concepto` mantiene el comportamiento anterior (destino primero), para
+ * que los llamadores que miran un solo concepto —rollup-diario, que sólo pasa
+ * retiros— sigan igual sin tocarlos.
+ */
+function plantaDe(fila, concepto) {
+  if (concepto === 'emisiones') {
+    return plantaDeTexto(
+      fila.bodegaOrigenStr || fila.bodegaOrigen || fila.planta ||
+      fila.bodegaDestino || fila.bodegaDestinoStr
+    );
+  }
   return plantaDeTexto(
     fila.bodegaDestino || fila.bodegaDestinoStr || fila.planta || fila.bodegaOrigenStr
   );
@@ -82,7 +108,7 @@ function sumarFila(acc, fila) {
   }
   if (concepto === 'emisiones' || concepto === 'retiros') {
     acc[concepto].total += v;
-    acc[concepto][plantaDe(fila)] += v;
+    acc[concepto][plantaDe(fila, concepto)] += v;
   } else {
     acc[concepto] += v;
   }

@@ -56,26 +56,50 @@ es('F','lo dice en días','hace 2 días', F.evaluar(ops,'2026-11-25',HOY,5).dice
   es('H','una sonda que explota no voltea todo',null, await F.ultimoDia(async()=>{throw new Error('x')},HOY,2));
 
   /* I · armar() completo */
+  const osHoy = { fecha: async () => HOY + 'T06:00:00Z' };
   const r = await F.armar({
     ops:     async f => f === HOY,
     sap:     async f => f === HOY,
     walmart: async f => f === '2026-11-26',
-    talana:  async f => f === HOY
+    talana:  async f => f === HOY,
+    os:      osHoy
   }, new Date('2026-11-27T13:05:00Z'));   // 10:00 en Chile
-  es('I','devuelve las cuatro fuentes',4,r.fuentes.length);
+  es('I','devuelve las cinco fuentes',5,r.fuentes.length);
   es('I','a las 10 Walmart de ayer no alarma',0,r.atrasadas);
-  es('I','conserva el orden del catálogo',['ops','sap','walmart','talana'],r.fuentes.map(x=>x.id));
+  es('I','conserva el orden del catálogo',['ops','sap','walmart','talana','os'],r.fuentes.map(x=>x.id));
   es('I','cada fuente trae su vista',true,r.fuentes.every(x=>!!x.vista));
 
   const r2 = await F.armar({
     ops: async f => f === '2026-11-25', sap: async f => f === HOY,
-    walmart: async f => f === HOY,      talana: async f => f === HOY
+    walmart: async f => f === HOY,      talana: async f => f === HOY,
+    os: osHoy
   }, new Date('2026-11-27T13:05:00Z'));
   es('I','una fuente atrasada se cuenta',1,r2.atrasadas);
   es('I','y es la correcta','ops',r2.fuentes.filter(x=>x.viejo)[0].id);
 
   const r3 = await F.armar({}, new Date('2026-11-27T13:05:00Z'));
-  es('I','sin sondas: todo sin dato, sin reventar',4,r3.atrasadas);
+  es('I','sin sondas: todo sin dato, sin reventar',5,r3.atrasadas);
+
+  /* J · una fuente que trae su propia fecha en vez de contestar por día.
+     El snapshot del asistente llevaba CUATRO MESES parado y nadie lo vio:
+     no se abre, se lee a través de lo que responde REDTEC OS. */
+  const osDef = F.CATALOGO.filter(x=>x.id==='os')[0];
+  es('J','existe la fuente del asistente',true,!!osDef);
+  const r4 = await F.armar({ os: { fecha: async () => '2026-07-24T21:38:02.380Z' } },
+                           new Date('2026-11-30T13:00:00Z'));
+  const fos = r4.fuentes.filter(x=>x.id==='os')[0];
+  es('J','toma la fecha que trae adentro','2026-07-24',fos.cuando);
+  es('J','la marca atrasada',true,fos.viejo);
+  es('J','y dice cuánto','hace 129 días',fos.dice);
+  const r5 = await F.armar({ os: { fecha: async () => '2026-11-30T06:00:00Z' } },
+                           new Date('2026-11-30T13:00:00Z'));
+  es('J','un snapshot de hoy no alarma',false,r5.fuentes.filter(x=>x.id==='os')[0].viejo);
+  const r6 = await F.armar({ os: { fecha: async () => null } },
+                           new Date('2026-11-30T13:00:00Z'));
+  es('J','sin fecha cuenta como viejo',true,r6.fuentes.filter(x=>x.id==='os')[0].viejo);
+  const r7 = await F.armar({ os: { fecha: async () => { throw new Error('x'); } } },
+                           new Date('2026-11-30T13:00:00Z'));
+  es('J','una sonda que explota no voltea el resto',5,r7.fuentes.length);
 
   console.log('\n' + ok + ' ok · ' + mal + ' mal');
   process.exit(mal?1:0);

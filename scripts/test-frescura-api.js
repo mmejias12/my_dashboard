@@ -21,7 +21,7 @@ const ctx = () => ({ log:{ error(){} }, res:null });
   { const m=fresco(), c=ctx(); await m(c,{method:'GET',query:{}});
     const b=JSON.parse(c.res.body);
     es('B','responde 200 igual',200,c.res.status);
-    es('B','devuelve las cuatro fuentes',4,b.fuentes.length);
+    es('B','devuelve las cinco fuentes',5,b.fuentes.length);
     es('B','todas sin dato',true,b.fuentes.every(f=>f.dice==='sin dato'));
     es('B','no marca error de servidor',undefined,b.error); }
 
@@ -45,7 +45,7 @@ const ctx = () => ({ log:{ error(){} }, res:null });
     es('D','todas traen nombre',true,f.every(x=>!!x.n));
     es('D','todas traen vista destino',true,f.every(x=>!!x.vista));
     es('D','todas traen el estado',true,f.every(x=>typeof x.viejo==='boolean'));
-    es('D','el orden es el del catálogo',['ops','sap','walmart','talana'],f.map(x=>x.id)); }
+    es('D','el orden es el del catálogo',['ops','sap','walmart','talana','os'],f.map(x=>x.id)); }
 
   console.log('\n' + ok + ' ok · ' + mal + ' mal');
   process.exit(mal?1:0);

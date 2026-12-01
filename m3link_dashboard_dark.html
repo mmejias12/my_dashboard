@@ -3910,10 +3910,22 @@ document.addEventListener('click', function(e){
     transform:rotate(-24deg) translateY(-2px) scale(1.06);animation:none; }
 
   /* 5 · franja al pie de la barra */
-  #nv-franja{ position:absolute;left:50%;bottom:-1px;width:190px;height:2px;z-index:1;
-    transform:translateX(-50%);pointer-events:none;
-    background:linear-gradient(90deg,#1C8A4A 0 33.4%,#F4F7FB 33.4% 66.7%,#C0170C 66.7% 100%); }
+  /* Bastón de caramelo. Antes eran tres tercios iguales verde-blanco-rojo
+     pensando en colores navideños, y en una barra horizontal eso es la
+     bandera de Italia: la gente preguntaba qué significaba. Las rayas
+     diagonales dicen Navidad sin parecerse a ninguna bandera. */
+  #nv-franja{ position:absolute;left:50%;bottom:-1px;width:190px;height:3px;z-index:1;
+    transform:translateX(-50%);pointer-events:none;border-radius:2px;
+    background:repeating-linear-gradient(115deg,#C0170C 0 7px,#F4F7FB 7px 14px); }
   .an #nv-franja{ background:linear-gradient(90deg,#FFCE5C 0 33.4%,#EAF2FF 33.4% 66.7%,#1D2440 66.7% 100%); }
+
+  /* 5b · árbol de pallets al pie de la barra lateral (sólo Navidad) */
+  #nv-arbol{ position:absolute;left:0;right:0;bottom:12px;text-align:center;
+    pointer-events:none;opacity:.92;z-index:0; }
+  #nv-arbol svg{ display:block;margin:0 auto;max-width:88%;height:auto; }
+  /* Con la barra colapsada no hay ancho para nada: se va entero. */
+  .sb-collapsed #nv-arbol{ display:none; }
+  @media(max-height:760px){ #nv-arbol{ display:none } }
 
   /* 6 · el estallido de bienvenida */
   #nv-estallido{ position:fixed;inset:0;z-index:9998;pointer-events:none; }
@@ -3935,8 +3947,14 @@ document.addEventListener('click', function(e){
     aviso:true,      // píldora central
     gorro:true,      // gorro sobre la R
     franja:true,     // franja de color al pie de la barra
+    arbol:true,      // árbol de pallets al pie de la barra lateral (Navidad)
     estallido:true   // nevada o fuegos al ingresar (1 vez al día) y al hacer clic
   };
+
+  /* Árbol armado con pallets rojos: cinco pisos, luces y la R de REDTEC.
+     Va en SVG para que escale sin verse borroso; la R de arriba es la del
+     logo, recortada del archivo oficial y no dibujada a mano. */
+  var ARBOL_SVG = '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 124 196\" width=\"124\" height=\"196\"><rect x=\"42.2\" y=\"37.2\" width=\"39.7\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"42.2\" y=\"37.2\" width=\"39.7\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"42.2\" y=\"44.4\" width=\"39.7\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"42.2\" y=\"44.4\" width=\"39.7\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"42.2\" y=\"51.5\" width=\"39.7\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"42.2\" y=\"51.5\" width=\"39.7\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"43.7\" y=\"41.3\" width=\"4.4\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"59.8\" y=\"41.3\" width=\"4.4\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"75.9\" y=\"41.3\" width=\"4.4\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"37.2\" y=\"60.8\" width=\"49.6\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"37.2\" y=\"60.8\" width=\"49.6\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"37.2\" y=\"67.9\" width=\"49.6\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"37.2\" y=\"67.9\" width=\"49.6\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"37.2\" y=\"75.0\" width=\"49.6\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"37.2\" y=\"75.0\" width=\"49.6\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"39.2\" y=\"64.8\" width=\"5.5\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"59.3\" y=\"64.8\" width=\"5.5\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"79.4\" y=\"64.8\" width=\"5.5\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"32.2\" y=\"84.3\" width=\"59.5\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"32.2\" y=\"84.3\" width=\"59.5\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"32.2\" y=\"91.4\" width=\"59.5\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"32.2\" y=\"91.4\" width=\"59.5\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"32.2\" y=\"98.6\" width=\"59.5\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"32.2\" y=\"98.6\" width=\"59.5\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"34.6\" y=\"88.3\" width=\"6.5\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"58.7\" y=\"88.3\" width=\"6.5\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"82.8\" y=\"88.3\" width=\"6.5\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"27.3\" y=\"107.8\" width=\"69.4\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"27.3\" y=\"107.8\" width=\"69.4\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"27.3\" y=\"114.9\" width=\"69.4\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"27.3\" y=\"114.9\" width=\"69.4\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"27.3\" y=\"122.1\" width=\"69.4\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"27.3\" y=\"122.1\" width=\"69.4\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"30.1\" y=\"111.8\" width=\"7.6\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"58.2\" y=\"111.8\" width=\"7.6\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"86.3\" y=\"111.8\" width=\"7.6\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"22.3\" y=\"131.3\" width=\"79.4\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"22.3\" y=\"131.3\" width=\"79.4\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"22.3\" y=\"138.5\" width=\"79.4\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"22.3\" y=\"138.5\" width=\"79.4\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"22.3\" y=\"145.6\" width=\"79.4\" height=\"5.0\" rx=\"1.1\" fill=\"#D92128\"/><rect x=\"22.3\" y=\"145.6\" width=\"79.4\" height=\"1.5\" rx=\"0.9\" fill=\"#E8464C\" opacity=\".55\"/><rect x=\"25.5\" y=\"135.3\" width=\"8.7\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"57.6\" y=\"135.3\" width=\"8.7\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"89.8\" y=\"135.3\" width=\"8.7\" height=\"11.3\" fill=\"#A8161C\"/><rect x=\"57.7\" y=\"152.8\" width=\"8.7\" height=\"15.7\" fill=\"#A8161C\"/><rect x=\"42.2\" y=\"169.5\" width=\"39.7\" height=\"5.9\" rx=\"2\" fill=\"#646464\"/><circle cx=\"46.1\" cy=\"56.1\" r=\"2.9\" fill=\"#F2C94C\"/><circle cx=\"77.9\" cy=\"56.1\" r=\"2.9\" fill=\"#F2C94C\"/><circle cx=\"42.2\" cy=\"79.6\" r=\"2.9\" fill=\"#5BA8FF\"/><circle cx=\"81.8\" cy=\"79.6\" r=\"2.9\" fill=\"#5BA8FF\"/><circle cx=\"38.2\" cy=\"103.1\" r=\"2.9\" fill=\"#1FA85B\"/><circle cx=\"85.8\" cy=\"103.1\" r=\"2.9\" fill=\"#1FA85B\"/><circle cx=\"34.2\" cy=\"126.6\" r=\"2.9\" fill=\"#F2C94C\"/><circle cx=\"89.8\" cy=\"126.6\" r=\"2.9\" fill=\"#F2C94C\"/><circle cx=\"30.3\" cy=\"150.1\" r=\"2.9\" fill=\"#5BA8FF\"/><circle cx=\"93.7\" cy=\"150.1\" r=\"2.9\" fill=\"#5BA8FF\"/><image x=\"45.3\" y=\"2.5\" width=\"33.5\" height=\"31.8\" href=\"data:image/png;base64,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\"/></svg>';
 
   /* ── ¿en qué temporada estamos? ────────────────────────────────── */
   var hoy = new Date(), p = function(n){ return (n<10?'0':'')+n; };
@@ -4017,6 +4035,33 @@ document.addEventListener('click', function(e){
       var f = document.createElement('div');
       f.id = 'nv-franja'; f.setAttribute('aria-hidden','true');
       bar.appendChild(f);
+    }
+
+    /* 5b · el árbol de pallets, sólo en Navidad. Va al pie de la barra
+       lateral, que es el único rincón del panel que estaba vacío. Es adorno:
+       aria-hidden y sin eventos, para que no se cruce con la navegación. */
+    if (NV.arbol && ES_NAV){
+      var sb = document.getElementById('mainSidebar');
+      if (sb && !document.getElementById('nv-arbol')){
+        if (getComputedStyle(sb).position === 'static') sb.style.position = 'relative';
+        var ar = document.createElement('div');
+        ar.id = 'nv-arbol'; ar.setAttribute('aria-hidden','true');
+        ar.innerHTML = ARBOL_SVG;
+        sb.appendChild(ar);
+        /* Va al rincón de abajo, pero sólo si ese rincón EXISTE: con el menú
+           completo de un administrador la barra se llena y scrollea, y un
+           adorno encima de los enlaces estorba. Se mide después de montarlo
+           y si no cabe se saca, en vez de taparle el menú a alguien. */
+        var revisar = function(){
+          var ultimo = document.getElementById('agB');
+          var libre = ar.offsetTop - (ultimo ? ultimo.offsetTop + ultimo.offsetHeight : 0);
+          var cabe = sb.scrollHeight <= sb.clientHeight + 1 && libre > 20;
+          ar.style.display = cabe ? '' : 'none';
+        };
+        revisar();
+        window.addEventListener('resize', revisar);
+        try { if (window.ResizeObserver) new ResizeObserver(revisar).observe(sb); } catch(e){}
+      }
     }
 
     /* 6 · bienvenida, una vez al día */

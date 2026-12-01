@@ -1039,7 +1039,7 @@
         </div>
         <input type="date" id="d1" hidden><input type="date" id="d2" hidden>
       </div>
-      <button class="btn" id="btn-load" onclick="loadData(true)" title="Volver a consultar el API e ignorar lo que hay en memoria">↻ Recargar</button>
+      <button class="btn" id="btn-load" onclick="loadData(true)" title="Consultar el API para el período elegido">▸ Consultar</button>
       <button class="btn" onclick="exportXLSX()">↓ Exportar Excel</button>
       <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
         <div class="a11y" role="group" aria-label="Tamaño de la vista">
@@ -1143,7 +1143,7 @@
 
     <div class="table-card">
       <div class="table-toolbar">
-        <span class="table-count" id="tcnt">Cargando el día de hoy…</span>
+        <span class="table-count" id="tcnt">Sin consultar</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -1160,7 +1160,10 @@
             <th onclick="sortBy('usuario')">Usuario ↕</th>
           </tr></thead>
           <tbody id="tbody">
-            <tr><td colspan="10"><div class="state-msg"><div class="spinner"></div>Cargando el día de hoy…</div></td></tr>
+            <tr><td colspan="10"><div class="state-msg">
+              Elige el período arriba y consulta. Viene puesto el día de hoy.
+              <button class="btn" onclick="loadData(true)">Consultar el período</button>
+            </div></td></tr>
           </tbody>
         </table>
       </div>
@@ -1511,7 +1514,11 @@ window.addEventListener('DOMContentLoaded', function() {
      selector tiene "Mes en curso" y el resto de los períodos a un clic. */
   rgIniciar(hoyStr, hoyStr);
   logUso('(ingreso a la app)', '');  // marca sesión/usuario activo
-  loadData();                        // ── precarga: el día de hoy, y listo ──
+  /* SIN PRECARGA (1-dic-2026). Esta consulta demora y se disparaba sola al
+     entrar al panel, aunque la persona viniera a otra vista: todos pagaban la
+     espera y la mayoría no la usaba. El rango queda puesto en el día de hoy y
+     la carga la pide la persona, con "Consultar" o con "Aplicar y cargar".
+     Es la ÚNICA vista a la que se le quitó: las demás siguen igual. */
 });
 
 /* ═══════════════════════════════════════════════════════════════════════════

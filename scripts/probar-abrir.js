@@ -25,8 +25,12 @@ async function abrir(b, roles, query){
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
   let vioAuth = false;
+  const visto = { ops: 0 };
   await p.route('**/*', async (route) => {
     const u = route.request().url();
+    if (u.includes('/proxy/ops') || u.includes('opsxrangofechas')) {
+      visto.ops++;
+      return route.fulfill({ status:200, contentType:'application/json', body:'[]' }); }
     if (u.includes('/.auth/me')) { vioAuth = true; return route.fulfill({ status:200,
       contentType:'application/json', body: JSON.stringify(me(roles)) }); }
     if (u.startsWith(RUTA.split('/m3link')[0])) {
@@ -37,10 +41,11 @@ async function abrir(b, roles, query){
     return route.fulfill({ status:200, contentType:'text/plain', body:'' });
   });
   p.__vioAuth = () => vioAuth;
+  p.__visto = visto;
   await p.addInitScript(() => { try{ localStorage.clear(); }catch(e){} });
   await p.goto(RUTA + (query || ''));
   await p.waitForTimeout(1800);
-  return { p, errs, vioAuth: p.__vioAuth() };
+  return { p, errs, vioAuth: p.__vioAuth(), visto: p.__visto };
 }
 
 const pestanas = (p) => p.evaluate(() =>
@@ -143,6 +148,41 @@ const activa = (p) => p.evaluate(() => {
   { const {p,errs} = await abrir(b, ['admin'], '?abrir=' + encodeURIComponent('../../etc/passwd'));
     es('H','sin errores de js',0,errs.length);
     es('H','no abre nada',0,(await pestanas(p)).length);
+    await p.close(); }
+
+  /* K · "Ops x rango fechas" ya NO se autoconsulta.
+     Esa consulta demora y se disparaba al entrar al panel aunque la persona
+     viniera a otra vista: todos pagaban la espera. */
+  { const {p,errs,visto} = await abrir(b, ['admin'], '');
+    es('K','sin errores de js',0,errs.length);
+    es('K','no consulta el API al entrar',0,visto.ops);
+    const t = await p.innerText('#tbody').catch(()=> '');
+    es('K','invita a consultar',true,/Elige el período/.test(t));
+    es('K','con un botón para hacerlo',1,
+       await p.locator('#tbody button').count());
+    es('K','no muestra una rueda girando en falso',0,
+       await p.locator('#tbody .spinner').count());
+    es('K','el contador no miente','Sin consultar',(await p.innerText('#tcnt')).trim());
+    es('K','el botón de la barra dice Consultar',true,
+       /Consultar/.test(await p.innerText('#btn-load')));
+    await p.close(); }
+
+  /* K2 · pero consultar a mano sigue funcionando */
+  { const {p,visto} = await abrir(b, ['admin'], '');
+    await p.locator('#tbody button').click();
+    await p.waitForTimeout(900);
+    es('K2','al apretar sí consulta',1,visto.ops);
+    await p.close(); }
+
+  { const {p,visto} = await abrir(b, ['admin'], '');
+    await p.click('#btn-load'); await p.waitForTimeout(900);
+    es('K2','el botón de la barra también',1,visto.ops);
+    await p.close(); }
+
+  /* K3 · las demás vistas no se tocaron: siguen abriéndose igual */
+  { const {p,visto} = await abrir(b, ['admin'], '?abrir=confirmaciones-walmart');
+    es('K3','otra vista sigue abriendo',1,(await pestanas(p)).length);
+    es('K3','y tampoco dispara el API de ops',0,visto.ops);
     await p.close(); }
 
   console.log('\n' + ok + ' ok · ' + mal + ' mal');

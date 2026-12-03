@@ -186,7 +186,7 @@ function resumir(lineas) {
       const d = m.destinos[nombre] || {};
       const hora = String(m.ts).slice(0, 13);
       const clave = [m.origen || '-', nombre].join(' · ');
-      porClave[clave] = porClave[clave] || { ttfb: [], fallas: 0, n: 0, porHora: {} };
+      porClave[clave] = porClave[clave] || { ttfb: [], espera: [], conexion: [], fallas: 0, n: 0, porHora: {} };
       const g = porClave[clave];
       g.n++;
       // Una muestra fallida NO entra al ttfb: si entrara, una caida de 20 s se
@@ -195,8 +195,24 @@ function resumir(lineas) {
       if (!d.ok || d.ttfb === null || d.ttfb === undefined) g.fallas++;
       else {
         g.ttfb.push(d.ttfb);
+        // ESPERA = ttfb menos el costo de abrir la conexion. ES EL NUMERO QUE
+        // IMPORTA y el unico comparable entre origenes.
+        //
+        // El ttfb crudo incluye DNS + TCP + TLS, o sea varios viajes de ida y
+        // vuelta por la red. Medido desde un runner de GitHub esos viajes son
+        // cientos de milisegundos; medido desde la LAN de REDTEC son unos
+        // pocos. Comparar el ttfb crudo de adentro contra el de afuera diria
+        // "afuera esta mas lento" SIEMPRE, por geografia, aunque el servidor
+        // se comporte igual — y esa conclusion no se sostiene en una reunion.
+        // Restando la conexion queda lo que el servidor tardo en contestar, que
+        // es lo mismo se mida desde donde se mida.
+        const conectar = (d.tls !== null && d.tls !== undefined) ? d.tls
+                       : (d.tcp !== null && d.tcp !== undefined) ? d.tcp
+                       : (d.dns !== null && d.dns !== undefined) ? d.dns : 0;
+        g.conexion.push(conectar);
+        g.espera.push(Math.max(0, d.ttfb - conectar));
         g.porHora[hora] = g.porHora[hora] || [];
-        g.porHora[hora].push(d.ttfb);
+        g.porHora[hora].push(Math.max(0, d.ttfb - conectar));
       }
     }
   }
@@ -209,8 +225,11 @@ function resumir(lineas) {
     }
     salida[k] = {
       n: g.n, fallas: g.fallas, usadas: g.ttfb.length,
-      p50: pct(g.ttfb, 0.5), p90: pct(g.ttfb, 0.9), p99: pct(g.ttfb, 0.99),
-      max: g.ttfb.length ? Math.max.apply(null, g.ttfb) : null,
+      // espera = servidor; conexion = red. El informe destaca la primera.
+      p50: pct(g.espera, 0.5), p90: pct(g.espera, 0.9), p99: pct(g.espera, 0.99),
+      max: g.espera.length ? Math.max.apply(null, g.espera) : null,
+      conexion: pct(g.conexion, 0.5),
+      ttfb50: pct(g.ttfb, 0.5),
       porHora: horas
     };
   }
@@ -220,19 +239,26 @@ function resumir(lineas) {
 function informe(lineas) {
   const r = resumir(lineas);
   const out = [];
-  out.push('origen · destino            n   fallas   ttfb p50   p90   p99   max');
-  out.push('------------------------------------------------------------------');
+  out.push('origen · destino            n  fallas   ESPERA p50   p90   p99   max   conexión  ttfb');
+  out.push('--------------------------------------------------------------------------------------');
   for (const k of Object.keys(r)) {
     const g = r[k];
+    const c = v => String(v === null ? '-' : v);
     out.push(
-      k.padEnd(26) + String(g.n).padStart(5) + String(g.fallas).padStart(8) +
-      String(g.p50 === null ? '-' : g.p50).padStart(11) + String(g.p90 === null ? '-' : g.p90).padStart(6) +
-      String(g.p99 === null ? '-' : g.p99).padStart(6) + String(g.max === null ? '-' : g.max).padStart(6));
+      k.padEnd(26) + String(g.n).padStart(4) + String(g.fallas).padStart(7) +
+      c(g.p50).padStart(12) + c(g.p90).padStart(6) + c(g.p99).padStart(6) + c(g.max).padStart(6) +
+      c(g.conexion).padStart(11) + c(g.ttfb50).padStart(6));
   }
   out.push('');
-  out.push('ttfb en ms = tiempo hasta el primer byte. Es la aplicación pensando.');
+  out.push('ESPERA (ms) = lo que tardó EL SERVIDOR en contestar, ya descontado el');
+  out.push('  costo de abrir la conexión. Es el número que importa y el único');
+  out.push('  comparable entre un origen y otro.');
+  out.push('conexión (ms) = DNS + TCP + TLS, o sea la red. Desde afuera es alta por');
+  out.push('  geografía; desde la LAN de REDTEC es baja. Comparar el ttfb crudo');
+  out.push('  entre orígenes sin descontar esto da una conclusión falsa.');
+  out.push('ttfb (ms) = p50 del total, para referencia.');
   out.push('');
-  out.push('Por hora (p90 de ttfb) — cruzar con el horario de las corridas de REDTEC:');
+  out.push('Por hora (p90 de ESPERA) — cruzar con el horario de las corridas de REDTEC:');
   out.push('  intradía 09:07 11:07 13:07 15:07 17:07 19:07 21:07 23:07 UTC');
   out.push('  nocturno 06:13 09:13 11:13 UTC');
   for (const k of Object.keys(r)) {

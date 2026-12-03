@@ -88,6 +88,7 @@ const DESDE = process.argv[2] || addDias(iso(hoyChile()), -VENTANA_DIAS);
 const HASTA = process.argv[3] || iso(hoyChile());
 
 function fmt(n) { return Number(n).toLocaleString('es-CL'); }
+function mb(n)  { return (Number(n) / 1048576).toFixed(1) + ' MB'; }
 
 // ── blob ─────────────────────────────────────────────────────────────────────
 function getContainer() {
@@ -125,7 +126,7 @@ async function recolectar(desde, hasta, opts) {
   const consultaDesde = addDias(desde, -margen);
 
   const porDia = {};   // fecha -> Map(formHeaderiD -> fila)
-  let leidas = 0, descartadas = 0;
+  let leidas = 0, descartadas = 0, bytes = 0, bytesRed = 0;
   let ini = consultaDesde;
   while (ini <= hasta) {
     let fin = addDias(ini, tramo - 1); if (fin > hasta) fin = hasta;
@@ -141,7 +142,12 @@ async function recolectar(desde, hasta, opts) {
       if (!porDia[fr]) porDia[fr] = new Map();
       porDia[fr].set(fila.formHeaderiD, fila);
     }
-    log(`  ${ini} .. ${fin}  ${fmt(filas.length)} ops  (${((r && r.ms ? r.ms : 0) / 1000).toFixed(1)}s)`);
+    // El peso va en el log de cada tramo: sumado al final es exactamente lo que
+    // REDTEC baja del portal, que es el numero que hay que poner sobre la mesa
+    // cuando se discute de donde salen los TB facturados.
+    bytes    += (r && r.bytes)    || 0;
+    bytesRed += (r && r.bytesRed) || 0;
+    log(`  ${ini} .. ${fin}  ${fmt(filas.length)} ops  ${mb((r && r.bytes) || 0)}  (${((r && r.ms ? r.ms : 0) / 1000).toFixed(1)}s)`);
     ini = addDias(fin, 1);
   }
 
@@ -153,7 +159,7 @@ async function recolectar(desde, hasta, opts) {
     const ing = String(fila.horaIngreso || '').slice(0, 10);
     if (ing && ing < desde) rescatadas++;
   }
-  return { porDia, consultaDesde, leidas, descartadas, rescatadas, totOps };
+  return { porDia, consultaDesde, leidas, descartadas, rescatadas, totOps, bytes, bytesRed };
 }
 
 // Los días que esta corrida escribe. El filtro está repetido a propósito: es la
@@ -188,7 +194,33 @@ if (require.main === module) (async () => {
   console.log(`  Días    : ${fmt(escritos)}  (${fechas[0] || '-'} → ${fechas[fechas.length - 1] || '-'})`);
   console.log(`  Ops tot : ${fmt(totOps)}`);
   console.log(`  Rescatadas por el margen (ingresadas antes del ${DESDE}): ${fmt(r.rescatadas)}`);
+  console.log(`  Bajado  : ${mb(r.bytes)} de JSON` +
+              (r.bytesRed ? `  ·  ${mb(r.bytesRed)} por el cable (comprimido)` : ''));
+  const st = RL.estadoToken ? RL.estadoToken() : null;
+  if (st) console.log(`  Keycloak: ${st.sesiones} sesión(es) abierta(s), ${st.refrescos} renovación(es) por refresh`);
   if (MARGEN_DIAS === 0) {
     console.log('  OJO: margen 0 — este rango va a perder lo programado con anticipación.');
   }
-})().catch(e => { console.error('\nError:', e.message); process.exit(1); });
+  // Despedirse: sin esto la sesión queda viva en Keycloak hasta que expire sola,
+  // y eso es justo lo que llenó la consola del portal de sesiones de mmesias.
+  if (RL.cerrarSesion) {
+    const ok = await RL.cerrarSesion();
+    console.log(`  Sesión cerrada en Keycloak: ${ok ? 'sí' : 'no se pudo (no bloquea)'}`);
+  }
+})().catch(async e => {
+  // El mensaje suelto no alcanza: un fallo de red de undici dice solo
+  // "terminated" y el motivo viaja en e.cause. Sin esta linea el log de Actions
+  // no distingue un corte de conexion de un servidor lento, que se arreglan de
+  // maneras distintas (reintento vs tramo mas corto).
+  const detalle = RL.detalleCausa ? RL.detalleCausa(e) : e.message;
+  console.error('\nError:', e.message);
+  if (detalle && detalle !== e.message) console.error('Motivo :', detalle);
+  if (e.tramo) console.error('Tramo  :', e.tramo.desde, '..', e.tramo.hasta);
+  console.error('Sugerencia: si dice BODY_TIMEOUT o el tramo tardo mucho, bajar ' +
+                'OS_BACKFILL_TRAMO_DIAS; si dice ECONNRESET u "other side closed", ' +
+                'es el otro lado cortando y lo que sirve es REDLINK_REINTENTOS.');
+  // Cerrar la sesion TAMBIEN cuando falla: una corrida rota que deja la sesion
+  // abierta es exactamente como se acumularon las de mmesias.
+  if (RL.cerrarSesion) { try { await RL.cerrarSesion(); } catch (_) {} }
+  process.exit(1);
+});

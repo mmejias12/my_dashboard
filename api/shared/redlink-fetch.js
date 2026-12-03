@@ -14,39 +14,182 @@
 const TOKEN_URL = process.env.REDLINK_TOKEN_URL ||
   'https://accounts.portalredtec.cl/realms/Redtec/protocol/openid-connect/token';
 const API_BASE  = process.env.REDLINK_API_BASE || 'https://api.portalredtec.cl';
+// El logout vive al lado del token en el mismo realm de Keycloak.
+const LOGOUT_URL = process.env.REDLINK_LOGOUT_URL || TOKEN_URL.replace(/\/token$/, '/logout');
 const CLIENT_ID = process.env.REDLINK_CLIENT_ID || 'apiportalredtec';
 const BP_DEF    = process.env.REDLINK_BP || '433';
 const TRAMO     = Math.max(1, parseInt(process.env.REDLINK_TRAMO_DIAS || '31', 10) || 31);
 
-let _tok = { valor: null, vence: 0 };
+// ---- red: corte propio y reintentos -----------------------------------------
+// POR QUE EXISTEN. El fetch de Node (undici) corta el cuerpo a los 300 s y el
+// error que lanza dice solo "terminated": el motivo real viaja en e.cause y se
+// perdia entero, asi que una conexion cortada por el otro lado y un servidor
+// que tardo cinco minutos se veian IGUALES en el log de Actions. Con un corte
+// propio mas corto el fallo llega acotado y con nombre.
+//
+// El reintento es para el corte de conexion, que es transitorio por definicion.
+// NUNCA se reintenta un HTTP con codigo: un 400 o un 500 del portal se repiten
+// igual y reintentarlos solo agrega carga al servidor del portal.
+const TIMEOUT_MS  = Math.max(1000, parseInt(process.env.REDLINK_TIMEOUT_MS || '120000', 10) || 120000);
+const REINTENTOS  = Math.max(0, parseInt(process.env.REDLINK_REINTENTOS || '2', 10) || 0);
+const ESPERA_MS   = Math.max(0, parseInt(process.env.REDLINK_ESPERA_MS || '2000', 10) || 0);
+
+const dormir = ms => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Aplana la cadena de `cause` de un error de red en una linea legible.
+ * Es LO QUE FALTABA: undici pone el motivo (UND_ERR_BODY_TIMEOUT, ECONNRESET,
+ * "other side closed") en e.cause, y un `console.error(e.message)` lo tira a la
+ * basura. Se exporta para poder probarlo sin red.
+ */
+function detalleCausa(e) {
+  const partes = [];
+  let c = e, vistos = 0;
+  while (c && vistos < 5) {
+    const cod = c.code || (c.cause && !c.cause.message ? '' : '');
+    const txt = [cod, c.message].filter(Boolean).join(' ');
+    if (txt && partes[partes.length - 1] !== txt) partes.push(txt);
+    c = c.cause; vistos++;
+  }
+  return partes.join(' <- ');
+}
+
+// Un error de red (sin respuesta HTTP) se puede reintentar; uno con codigo, no.
+function esDeRed(e) {
+  if (!e) return false;
+  if (e.httpStatus) return false;             // lo marcamos nosotros mas abajo
+  const t = detalleCausa(e);
+  return /terminated|aborted|timeout|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|closed|fetch failed/i.test(t);
+}
+
+// ============================================================================
+//  SESIONES DE KEYCLOAK · por que este bloque es como es
+//
+//  MEDIDO el 3-dic-2026 en la consola de Keycloak (realm Redtec → Sessions):
+//  el usuario mmesias abria UNA SESION SSO NUEVA CADA MINUTO, todo el dia, y
+//  desde varias IP a la vez (tres sesiones en 50 segundos a las 9:41). Ninguna
+//  se cerraba. De comparacion, sapuser abria una cada 5 minutos, siempre desde
+//  la misma IP: asi se ve un integrador que se porta bien.
+//
+//  LA CAUSA eran tres cosas de este archivo, las tres nuestras:
+//    1. cada renovacion repetia grant_type=password. En Keycloak ESO ABRE UNA
+//       SESION NUEVA; el refresh_token renueva LA MISMA. Un password grant por
+//       minuto es una sesion por minuto.
+//    2. nunca se llamaba al logout, asi que cada sesion quedaba viva hasta que
+//       expirara sola.
+//    3. la cache vivia en una variable de modulo, o sea POR PROCESO. La Function
+//       escala, y cada instancia hacia su propio login.
+//
+//  ESTO NO EXPLICA LOS 10,4 TB de trafico que factura Uraniz — una respuesta de
+//  token son ~2 KB y aun a una por minuto son ~90 MB al mes. Son dos problemas
+//  distintos y conviene no mezclarlos: esto es carga de ESTADO en Keycloak
+//  (lentitud), el trafico se mide en traerTramo con el contador de bytes.
+// ============================================================================
+let _tok = { valor: null, vence: 0, refresco: null, refrescoVence: 0, sesiones: 0, refrescos: 0 };
+let _enVuelo = null;          // candado: N llamadas en paralelo = UN solo login
 
 function faltantes() {
   return ['REDLINK_CLIENT_SECRET', 'REDLINK_USER', 'REDLINK_PASS'].filter(k => !process.env[k]);
 }
 function configurado() { return faltantes().length === 0; }
 
-async function token(forzar) {
-  if (!forzar && _tok.valor && Date.now() < _tok.vence) return _tok.valor;
+// Cuantas sesiones abrio y cuantas renovo este proceso. Es la medida de que el
+// arreglo sirve: antes sesiones subia una por minuto, ahora sube una y punto.
+function estadoToken() {
+  return { sesiones: _tok.sesiones, refrescos: _tok.refrescos,
+           tieneRefresco: !!_tok.refresco, vence: _tok.vence };
+}
+
+async function pedir(cuerpo) {
   const r = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body: new URLSearchParams({
-      client_id: CLIENT_ID,
-      client_secret: process.env.REDLINK_CLIENT_SECRET,
-      grant_type: 'password',
-      username: process.env.REDLINK_USER,
-      password: process.env.REDLINK_PASS,
-      scope: 'openid'
-    })
+    body: new URLSearchParams(cuerpo)
   });
   if (!r.ok) {
     const t = await r.text().catch(() => '');
-    throw new Error('No se pudo obtener el token (HTTP ' + r.status + ') ' + t.slice(0, 120));
+    const e = new Error('No se pudo obtener el token (HTTP ' + r.status + ') ' + t.slice(0, 120));
+    e.httpStatus = r.status;
+    throw e;
   }
   const j = await r.json();
   if (!j.access_token) throw new Error('El token vino sin access_token');
-  _tok = { valor: j.access_token, vence: Date.now() + ((j.expires_in || 60) - 15) * 1000 };
+  return j;
+}
+
+function guardar(j) {
+  _tok.valor   = j.access_token;
+  _tok.vence   = Date.now() + ((j.expires_in || 60) - 15) * 1000;
+  _tok.refresco = j.refresh_token || null;
+  _tok.refrescoVence = j.refresh_token
+    ? Date.now() + ((j.refresh_expires_in || 1800) - 30) * 1000
+    : 0;
   return _tok.valor;
+}
+
+async function renovar() {
+  // Primero el refresh: mantiene la MISMA sesion de Keycloak.
+  if (_tok.refresco && Date.now() < _tok.refrescoVence) {
+    try {
+      const j = await pedir({
+        client_id: CLIENT_ID,
+        client_secret: process.env.REDLINK_CLIENT_SECRET,
+        grant_type: 'refresh_token',
+        refresh_token: _tok.refresco
+      });
+      _tok.refrescos++;
+      return guardar(j);
+    } catch (e) {
+      // Un refresh rechazado (sesion cerrada del otro lado, clave rotada) no es
+      // motivo para fallar: se cae al login, que es lo que habia antes.
+      _tok.refresco = null; _tok.refrescoVence = 0;
+    }
+  }
+  const j = await pedir({
+    client_id: CLIENT_ID,
+    client_secret: process.env.REDLINK_CLIENT_SECRET,
+    grant_type: 'password',
+    username: process.env.REDLINK_USER,
+    password: process.env.REDLINK_PASS,
+    scope: 'openid'
+  });
+  _tok.sesiones++;             // ESTA es la que abre sesion en Keycloak
+  return guardar(j);
+}
+
+async function token(forzar) {
+  if (!forzar && _tok.valor && Date.now() < _tok.vence) return _tok.valor;
+  // Candado: si ya hay una renovacion en curso, todos esperan la misma en vez
+  // de abrir cada uno la suya. Sin esto, N pedidos en paralelo = N sesiones.
+  if (_enVuelo) return await _enVuelo;
+  _enVuelo = renovar().finally(() => { _enVuelo = null; });
+  return await _enVuelo;
+}
+
+/**
+ * Cierra la sesion en Keycloak. Mejor esfuerzo: NUNCA lanza, porque un proceso
+ * que ya termino su trabajo no debe fallar por no poder despedirse. La llaman
+ * los procesos que terminan (backfill, rollups); una Function que sigue viva
+ * no la llama, ahi lo que sirve es el refresh.
+ */
+async function cerrarSesion() {
+  const rt = _tok.refresco;
+  _tok = { valor: null, vence: 0, refresco: null, refrescoVence: 0,
+           sesiones: _tok.sesiones, refrescos: _tok.refrescos };
+  if (!rt) return false;
+  try {
+    const r = await fetch(LOGOUT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: CLIENT_ID,
+        client_secret: process.env.REDLINK_CLIENT_SECRET,
+        refresh_token: rt
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+    return r.status >= 200 && r.status < 400;
+  } catch (e) { return false; }
 }
 
 /* ---- fechas: la entrada es ISO; Redlink espera MM-dd-yyyy (americano) ----- */
@@ -156,23 +299,93 @@ function traducir(reg) {
   };
 }
 
-async function traerTramo(bp, t) {
-  const url = API_BASE + '/api/formheader/historico/' + encodeURIComponent(bp) +
-              '?fechainicio=' + aUS(t.desde) + '&fechafin=' + aUS(t.hasta);
+// Un intento: token, GET con corte propio, y el 401 de token vencido resuelto
+// en el momento. Lo que falle acá vuelve clasificado (httpStatus si el portal
+// contestó con código, sin httpStatus si fue la red).
+async function unIntento(url, t, cortarEnMs, opts) {
   let tk = await token(false);
-  let r = await fetch(url, { headers: { Authorization: 'Bearer ' + tk, Accept: 'application/json' } });
+  const pedir = clave => fetch(url, {
+    headers: { Authorization: 'Bearer ' + clave, Accept: 'application/json' },
+    signal: AbortSignal.timeout(cortarEnMs)
+  });
+  let r = await pedir(tk);
   if (r.status === 401) {                      // el token pudo vencer a mitad de camino
+    // El 401 tambien bajo por el cable; se cuenta antes de reintentar.
+    const c401 = await r.text().catch(() => '');
+    if (opts && opts.onMedida) opts.onMedida({ bytes: Buffer.byteLength(c401, 'utf8'), bytesRed: 0 });
     tk = await token(true);
-    r = await fetch(url, { headers: { Authorization: 'Bearer ' + tk, Accept: 'application/json' } });
+    r = await pedir(tk);
   }
   if (!r.ok) {
     const cuerpo = await r.text().catch(() => '');
-    throw new Error('Redlink respondió HTTP ' + r.status + ' en ' +
+    // El cuerpo de un error TAMBIEN viajo por el cable y tambien se factura:
+    // si no se cuenta, una racha de 500 se ve como trafico cero.
+    if (opts && opts.onMedida) opts.onMedida({ bytes: Buffer.byteLength(cuerpo, 'utf8'), bytesRed: 0 });
+    const e = new Error('Redlink respondió HTTP ' + r.status + ' en ' +
       aIso(t.desde) + '..' + aIso(t.hasta) + ' ' + cuerpo.slice(0, 150));
+    e.httpStatus = r.status;
+    throw e;
   }
-  const data = await r.json();
+  // CONTADOR DE BYTES. Se lee como texto y se parsea aca para poder medir
+  // exactamente cuanto bajamos del portal: ese numero es el que responde si
+  // REDTEC tiene algo que ver con los 10,4 TB facturados, y hasta ahora no lo
+  // teniamos. Dos medidas, porque NO son lo mismo:
+  //   bytes    = lo que parseamos, o sea el JSON ya descomprimido
+  //   bytesRed = content-length, que con gzip es lo que viajo POR EL CABLE
+  // La facturacion de trafico se hace sobre lo segundo; el primero es el que
+  // siempre esta disponible. Se informan los dos y se dice cual es cual.
+  const texto = await r.text();
+  const largoRed = Number(r.headers && r.headers.get ? r.headers.get('content-length') : 0) || 0;
+  if (opts && opts.onMedida) {
+    opts.onMedida({ bytes: Buffer.byteLength(texto, 'utf8'), bytesRed: largoRed });
+  }
+  let data;
+  try { data = JSON.parse(texto); }
+  catch (e) {
+    const err = new Error('Redlink devolvio algo que no es JSON en ' +
+      aIso(t.desde) + '..' + aIso(t.hasta) + ': ' + texto.slice(0, 120));
+    err.httpStatus = r.status;
+    throw err;
+  }
   if (Array.isArray(data)) return data;
   return (data && (data.value || data.data)) || [];
+}
+
+async function traerTramo(bp, t, opts) {
+  opts = opts || {};
+  const url = API_BASE + '/api/formheader/historico/' + encodeURIComponent(bp) +
+              '?fechainicio=' + aUS(t.desde) + '&fechafin=' + aUS(t.hasta);
+  const intentos  = (opts.reintentos === undefined ? REINTENTOS : Math.max(0, opts.reintentos)) + 1;
+  const cortarEn  = opts.timeoutMs || TIMEOUT_MS;
+  const restante  = opts.restanteMs;            // presupuesto que queda, si hay
+  const t0 = Date.now();
+  let ultimo = null;
+
+  for (let i = 1; i <= intentos; i++) {
+    try {
+      return await unIntento(url, t, cortarEn, opts);
+    } catch (e) {
+      ultimo = e;
+      const reintentable = esDeRed(e) && i < intentos;
+      // Reintentar solo si queda presupuesto: en una Function con un cliente
+      // esperando, un reintento que no alcanza es peor que fallar rápido.
+      const alcanza = !restante || (Date.now() - t0) + ESPERA_MS + 1000 < restante;
+      if (!reintentable || !alcanza) break;
+      await dormir(ESPERA_MS * i);
+    }
+  }
+
+  // El mensaje nombra la ventana, el intento y EL MOTIVO REAL. Antes decía
+  // "terminated" y nada más, que no alcanza para decidir si acortar el tramo
+  // o si el portal está cortando la conexión.
+  const e = new Error('Redlink falló en ' + aIso(t.desde) + '..' + aIso(t.hasta) +
+    ' tras ' + intentos + ' intento(s) en ' + (Date.now() - t0) + ' ms: ' +
+    detalleCausa(ultimo));
+  e.tramo = { desde: aIso(t.desde), hasta: aIso(t.hasta) };
+  e.intentos = intentos;
+  if (ultimo && ultimo.httpStatus) e.httpStatus = ultimo.httpStatus;
+  e.cause = ultimo;
+  throw e;
 }
 
 /**
@@ -210,15 +423,30 @@ async function consultarRedlink(desdeIso, hastaIso, opts) {
       throw e;
     }
     const ti = Date.now();
-    const lote = await traerTramo(bp, lista[i]);
+    let bytes = 0, bytesRed = 0;
+    const lote = await traerTramo(bp, lista[i], {
+      reintentos: opts.reintentos,
+      timeoutMs:  opts.timeoutMs,
+      restanteMs: presup ? Math.max(0, presup - (Date.now() - t0)) : 0,
+      // Suma, no asignacion: si hubo reintentos, el portal nos mando el cuerpo
+      // mas de una vez y ESO tambien se facturo. Medir solo el intento bueno
+      // seria subestimar justo en el caso que nos conviene.
+      onMedida: m => { bytes += m.bytes; bytesRed += m.bytesRed; }
+    });
     medidas.push({ desde: aIso(lista[i].desde), hasta: aIso(lista[i].hasta),
-                   registros: lote.length, ms: Date.now() - ti });
+                   registros: lote.length, ms: Date.now() - ti,
+                   bytes: bytes, bytesRed: bytesRed });
     if (opts.onTramo) opts.onTramo(medidas[medidas.length - 1]);
     if (!opts.soloMedir) out = out.concat(lote);
   }
+  const totBytes    = medidas.reduce((a, m) => a + (m.bytes || 0), 0);
+  const totBytesRed = medidas.reduce((a, m) => a + (m.bytesRed || 0), 0);
   return { bp: bp, ms: Date.now() - t0, tramos: medidas,
+           bytes: totBytes, bytesRed: totBytesRed,
            filas: opts.crudo ? out : out.map(traducir) };
 }
 
 module.exports = { consultarRedlink, traducir, tramos, aUS, aIso, validarIso,
-                   faltantes, configurado, TRAMO, BP_DEF };
+                   faltantes, configurado, TRAMO, BP_DEF,
+                   detalleCausa, esDeRed, traerTramo, TIMEOUT_MS, REINTENTOS,
+                   cerrarSesion, estadoToken, LOGOUT_URL };

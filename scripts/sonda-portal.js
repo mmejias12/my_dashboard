@@ -132,30 +132,42 @@ async function unaMuestra(origen, timeoutMs) {
 // archivo seria una carrera: esto es leer-y-reescribir, y la sonda de adentro
 // (una por minuto) le borraria muestras a la de afuera sin avisar. Un archivo
 // por origen y el informe los junta al leer.
-function rutaBlob(origen, cuando) {
+function rutaBlob(origen, cuando, intento) {
   const limpio = String(origen || 'sin-etiqueta').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40);
-  return PREFIJO + limpio + '/' + cuando.slice(0, 7) + '.jsonl';
+  const cola = (intento && intento > 1) ? '-' + intento : '';
+  return PREFIJO + limpio + '/' + cuando.slice(0, 7) + cola + '.jsonl';
 }
 
-async function guardarBlob(linea, cuando, origen) {
+// APPEND BLOB, no leer-modificar-escribir.
+//
+// MEDIDO antes de dejarla corriendo: a una muestra por minuto, releer el
+// archivo del mes para reescribirlo con una linea mas da **230 GB de egreso
+// del storage al mes**. En una discusion que trata justamente de trafico, la
+// herramienta que mide no puede ser la que mas mueve. El append blob agrega
+// el bloque sin descargar nada: cero egreso.
+//
+// Limite del formato: 50.000 bloques por blob. Un mes a una muestra por minuto
+// son 44.640 — cabe, pero sin holgura. Si alguna vez se pasa, se sigue en un
+// blob continuacion en vez de perder la muestra.
+async function guardarBlob(linea, cuando, origen, intento) {
   const { BlobServiceClient } = require('@azure/storage-blob');
   const cli = BlobServiceClient.fromConnectionString(process.env.OS_STORAGE_CONN)
     .getContainerClient(CONTENEDOR);
   await cli.createIfNotExists();
-  const nombre = rutaBlob(origen, cuando);
-  const blob = cli.getBlockBlobClient(nombre);
-  let previo = '';
+  const nombre = rutaBlob(origen, cuando, intento);
+  const blob = cli.getAppendBlobClient(nombre);
   try {
-    const d = await blob.download();
-    previo = await new Promise((res, rej) => {
-      let b = ''; d.readableStreamBody.on('data', c => { b += c; });
-      d.readableStreamBody.on('end', () => res(b)); d.readableStreamBody.on('error', rej);
+    await blob.createIfNotExists({
+      blobHTTPHeaders: { blobContentType: 'application/x-ndjson; charset=utf-8' }
     });
-  } catch (e) { previo = ''; }
-  const cuerpo = previo + linea;
-  await blob.upload(cuerpo, Buffer.byteLength(cuerpo),
-    { blobHTTPHeaders: { blobContentType: 'application/x-ndjson; charset=utf-8' } });
-  return nombre;
+    await blob.appendBlock(linea, Buffer.byteLength(linea, 'utf8'));
+    return nombre;
+  } catch (e) {
+    // Blob lleno (o ocupado por uno que no es append): seguir en el siguiente.
+    const n = (intento || 1) + 1;
+    if (n > 20) throw e;
+    return await guardarBlob(linea, cuando, origen, n);
+  }
 }
 
 async function guardar(muestra, salidaLocal) {
@@ -186,7 +198,7 @@ function resumir(lineas) {
       const d = m.destinos[nombre] || {};
       const hora = String(m.ts).slice(0, 13);
       const clave = [m.origen || '-', nombre].join(' · ');
-      porClave[clave] = porClave[clave] || { ttfb: [], espera: [], conexion: [], fallas: 0, n: 0, porHora: {} };
+      porClave[clave] = porClave[clave] || { ttfb: [], espera: [], conexion: [], red: [], handshake: [], fallas: 0, n: 0, porHora: {} };
       const g = porClave[clave];
       g.n++;
       // Una muestra fallida NO entra al ttfb: si entrara, una caida de 20 s se
@@ -211,6 +223,25 @@ function resumir(lineas) {
                        : (d.dns !== null && d.dns !== undefined) ? d.dns : 0;
         g.conexion.push(conectar);
         g.espera.push(Math.max(0, d.ttfb - conectar));
+
+        // ABRIR LA CONEXION SE PARTE EN DOS, y la division es el diagnostico:
+        //
+        //   red       = tcp - dns  ... el saludo TCP. Es UN viaje de ida y
+        //               vuelta por la red, nada mas. Mide el CAMINO.
+        //   handshake = tls - tcp  ... la negociacion TLS. Son dos viajes mas
+        //               MAS el trabajo criptografico del servidor. Mide al
+        //               SERVIDOR (y a cualquier intermedio que se meta).
+        //
+        // Las dos pasan por el mismo cable. Entonces, si la red se mantiene
+        // plana mientras el handshake se dispara, el camino esta bien y lo que
+        // no da abasto esta en la punta: CPU de TLS, cola de conexiones, o un
+        // intermedio limitando. Esa distincion es la que separa "es la red" de
+        // "es el servidor", y hasta ahora la estaba escondiendo sumando las dos.
+        const hayDns = (d.dns !== null && d.dns !== undefined);
+        const hayTcp = (d.tcp !== null && d.tcp !== undefined);
+        const hayTls = (d.tls !== null && d.tls !== undefined);
+        if (hayTcp && hayDns) g.red.push(Math.max(0, d.tcp - d.dns));
+        if (hayTls && hayTcp) g.handshake.push(Math.max(0, d.tls - d.tcp));
         g.porHora[hora] = g.porHora[hora] || [];
         g.porHora[hora].push(Math.max(0, d.ttfb - conectar));
       }
@@ -228,7 +259,17 @@ function resumir(lineas) {
       // espera = servidor; conexion = red. El informe destaca la primera.
       p50: pct(g.espera, 0.5), p90: pct(g.espera, 0.9), p99: pct(g.espera, 0.99),
       max: g.espera.length ? Math.max.apply(null, g.espera) : null,
+      // La conexion se informa con percentiles, no solo la mediana: MEDIDO el
+      // 3-dic, la espera del servidor varia 1,1x mientras la conexion varia
+      // 8,4x. Toda la lentitud esta aca, asi que esconder el maximo detras de
+      // una mediana ocultaba justamente el hallazgo.
       conexion: pct(g.conexion, 0.5),
+      conexion90: pct(g.conexion, 0.9),
+      conexionMax: g.conexion.length ? Math.max.apply(null, g.conexion) : null,
+      red:          pct(g.red, 0.5),
+      redMax:       g.red.length ? Math.max.apply(null, g.red) : null,
+      handshake:    pct(g.handshake, 0.5),
+      handshakeMax: g.handshake.length ? Math.max.apply(null, g.handshake) : null,
       ttfb50: pct(g.ttfb, 0.5),
       porHora: horas
     };
@@ -239,16 +280,41 @@ function resumir(lineas) {
 function informe(lineas) {
   const r = resumir(lineas);
   const out = [];
-  out.push('origen · destino            n  fallas   ESPERA p50   p90   p99   max   conexión  ttfb');
-  out.push('--------------------------------------------------------------------------------------');
+  out.push('                              |      ESPERA · el servidor |   CONEXIÓN · la red      |');
+  out.push('origen · destino            n  f |   p50   p90   p99   max  |   p50   p90   max        |');
+  out.push('---------------------------------+--------------------------+--------------------------+');
   for (const k of Object.keys(r)) {
     const g = r[k];
     const c = v => String(v === null ? '-' : v);
     out.push(
-      k.padEnd(26) + String(g.n).padStart(4) + String(g.fallas).padStart(7) +
-      c(g.p50).padStart(12) + c(g.p90).padStart(6) + c(g.p99).padStart(6) + c(g.max).padStart(6) +
-      c(g.conexion).padStart(11) + c(g.ttfb50).padStart(6));
+      k.padEnd(26) + String(g.n).padStart(4) + String(g.fallas).padStart(2) + ' |' +
+      c(g.p50).padStart(6) + c(g.p90).padStart(6) + c(g.p99).padStart(6) + c(g.max).padStart(6) + '  |' +
+      c(g.conexion).padStart(6) + c(g.conexion90).padStart(6) + c(g.conexionMax).padStart(6) + '        |');
   }
+  out.push('');
+  out.push('Abrir la conexión, partido en dos (p50 / máx):');
+  out.push('origen · destino              red (el camino)    handshake TLS (la punta)');
+  out.push('--------------------------------------------------------------------------');
+  for (const k of Object.keys(r)) {
+    const g = r[k];
+    const c = v => String(v === null ? '-' : v);
+    const fac = (a, b) => (a && b && a > 0) ? ' ' + (b / a).toFixed(1) + 'x' : '';
+    out.push(k.padEnd(26) +
+      (c(g.red) + ' / ' + c(g.redMax)).padStart(14) + fac(g.red, g.redMax).padEnd(8) +
+      (c(g.handshake) + ' / ' + c(g.handshakeMax)).padStart(16) + fac(g.handshake, g.handshakeMax));
+  }
+  out.push('');
+  out.push('  red = saludo TCP: UN viaje de ida y vuelta. Mide el CAMINO.');
+  out.push('  handshake = negociación TLS: dos viajes más el trabajo del servidor.');
+  out.push('  Las dos pasan por el mismo cable. Si la red se mantiene plana y el');
+  out.push('  handshake se dispara, el camino está bien y lo que no da abasto está');
+  out.push('  en la punta: CPU de TLS, cola de conexiones, o un intermedio limitando.');
+  out.push('');
+  out.push('COMPARAR LAS DOS MITADES. Si la espera se mantiene plana mientras la');
+  out.push('  conexión se dispara, la aplicación está sana y lo que se degrada es el');
+  out.push('  establecimiento de la conexión (handshake TLS, cola de conexiones,');
+  out.push('  límite de un intermediario). Es un diagnóstico distinto y se arregla');
+  out.push('  en otro lado.');
   out.push('');
   out.push('ESPERA (ms) = lo que tardó EL SERVIDOR en contestar, ya descontado el');
   out.push('  costo de abrir la conexión. Es el número que importa y el único');

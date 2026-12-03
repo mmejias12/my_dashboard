@@ -1045,8 +1045,27 @@ html,body { min-height:100%; font-family:'Inter',sans-serif; font-size:13px;
 <script>
 var API_PROXY  = '/api/cartola-proxy';
 var API_DIRECT = 'https://apirdt1.azurewebsites.net/api/rdtd9fd8f96a6970ff1e18c510952fddd45cc182e3cdrt/pbi/CartolaDiariasXRangoFechas';
+var API_SAP    = '/api/cartola-sap';
 var isLocal = location.protocol === 'file:';
 var isDev   = ['localhost','127.0.0.1'].includes(location.hostname);
+
+// ── DE DONDE SALE LA CARTOLA ──────────────────────────────────────────────────
+// 'sap'    : la cartola propia, armada desde SAP B1 por backfill/armar-cartola-sap.js
+//            y servida por api/cartola-sap desde redtec-os-cartola/cartola-sap/.
+// 'rdtout' : la del proveedor, que es lo que habia antes. Se deja intacta.
+//
+// Volver atras es cambiar esta palabra y nada mas. No se borro el camino viejo
+// a proposito: mientras queden meses sin armar, es el unico que los tiene.
+//
+// DOS DIFERENCIAS QUE CONVIENE SABER AL MIRAR UNA CIFRA CON FUENTE 'sap':
+//   1. El grano es SEMANAL, no diario. La orden de venta declara un periodo y
+//      no un dia, asi que una semana a caballo del borde del rango entra
+//      COMPLETA. El rango efectivo viene en la cabecera X-Cartola-Desde/Hasta
+//      y puede ser mas ancho que el pedido.
+//   2. Solo existen los meses ya armados. Si el rango pide un mes que falta,
+//      la cabecera X-Cartola-Faltan lo nombra; con ?estricto=1 el endpoint
+//      falla en vez de devolver plata incompleta en silencio.
+var FUENTE = 'sap';
 
 var raw = [];
 var chartTop = null, chartTipo = null, chartCliente = null;
@@ -1620,7 +1639,9 @@ function loadData(forzar) {
   var btn = document.getElementById('btn-load');
   var d1 = document.getElementById('d1').value;
   var d2 = document.getElementById('d2').value;
-  var clave = d1 + '|' + d2;
+  // La fuente entra en la clave: si no, al cambiar de 'sap' a 'rdtout' la
+  // pagina mostraria las filas cacheadas de la otra fuente para el mismo rango.
+  var clave = FUENTE + '|' + d1 + '|' + d2;
 
   // ── Lectura instantánea: este período exacto ya se consultó hace poco ──
   var mem = (forzar !== true) ? _memLeer(clave) : null;
@@ -1644,9 +1665,16 @@ function loadData(forzar) {
     loaderHTML('Consultando la cartola…', rgEtiqueta(d1, d2));
   document.getElementById('content').style.display = 'none';
 
-  var url = (isLocal||isDev)
-    ? API_DIRECT + '?fechainicial=' + d1 + '&fechafinal=' + d2
-    : API_PROXY  + '?fechainicial=' + d1 + '&fechafinal=' + d2;
+  var url;
+  if (FUENTE === 'sap') {
+    // api/cartola-sap lee del storage, no sale a ninguna API del proveedor, y
+    // por eso no necesita el camino directo con llave que usa el otro.
+    url = API_SAP + '?fechainicial=' + d1 + '&fechafinal=' + d2;
+  } else {
+    url = (isLocal||isDev)
+      ? API_DIRECT + '?fechainicial=' + d1 + '&fechafinal=' + d2
+      : API_PROXY  + '?fechainicial=' + d1 + '&fechafinal=' + d2;
+  }
 
   fetch(url, {headers:{'Accept':'application/json'}})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })

@@ -1,0 +1,73 @@
+name: Sonda del portal (latencia, sin autenticarse)
+
+# POR QUE EXISTE
+#   Para responder con una serie, y no con una impresión, a "el portal está
+#   lento por culpa de REDTEC". Mide el tiempo de respuesta de
+#   api.portalredtec.cl y de accounts.portalredtec.cl SIN TOKEN: un request sin
+#   autenticar recibe 401, y el tiempo de ese 401 mide igual la capacidad de
+#   respuesta del servidor. No abre sesión en Keycloak, no consume
+#   credenciales, no baja datos: pesa unos cientos de bytes por muestra.
+#
+# ESTA ES LA SERIE DE AFUERA. La de adentro corre en una máquina de REDTEC por
+#   el Programador de tareas (ver docs/trafico-portal-medicion.md). El CRUCE de
+#   las dos es el diagnóstico:
+#     lento adentro Y afuera   -> es el servidor del portal
+#     lento sólo adentro       -> es el enlace de REDTEC
+#   Cada origen escribe su propio archivo, así que no se pisan.
+#
+# COSTO: 4 corridas al día de ~10 minutos. Si hace falta más resolución,
+#   subir --repetir antes que agregar corridas.
+
+on:
+  schedule:
+    # Repartidas para agarrar distintos momentos de carga, con minuto impar
+    # (los redondos son los que Actions encola y atrasa).
+    - cron: '23 2,8,14,20 * * *'
+  workflow_dispatch:
+    inputs:
+      repetir:
+        description: 'Cuántas muestras tomar (por omisión 10)'
+        required: false
+        default: ''
+      cada:
+        description: 'Segundos entre muestras (por omisión 60)'
+        required: false
+        default: ''
+
+concurrency:
+  group: sonda-portal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Instalar dependencia de Azure Blob
+        run: npm install @azure/storage-blob@^12 --no-save
+
+      - name: Medir
+        env:
+          OS_STORAGE_CONN: ${{ secrets.OS_STORAGE_CONN }}
+          IN_REPETIR: ${{ inputs.repetir }}
+          IN_CADA:    ${{ inputs.cada }}
+        run: |
+          set -euo pipefail
+          REP="${IN_REPETIR:-10}"
+          CAD="${IN_CADA:-60}"
+          # Lo que llega de un input se valida antes de usarlo, nunca se
+          # interpola suelto dentro de un run.
+          [[ $REP =~ ^[0-9]{1,3}$ ]] || { echo "::error::repetir inválido"; exit 1; }
+          [[ $CAD =~ ^[0-9]{1,4}$ ]] || { echo "::error::cada inválido"; exit 1; }
+          node scripts/sonda-portal.js --origen actions-afuera --repetir "$REP" --cada "$CAD"

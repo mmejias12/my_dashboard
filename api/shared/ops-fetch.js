@@ -47,7 +47,8 @@ async function desdeRdt(desde, hasta) {
 // { presupuestoMs }. Con el origen RDT el parámetro se ignora.
 async function consultarOps(desde, hasta, opts = {}) {
   if (origenActivo() === 'redlink') {
-    const r = await RL.consultarRedlink(desde, hasta, opts || {});
+    const r = await RL.consultarRedlink(desde, hasta,
+      Object.assign({ agente: 'ops-fetch' }, opts || {}));
     return r.filas;
   }
   return desdeRdt(desde, hasta);

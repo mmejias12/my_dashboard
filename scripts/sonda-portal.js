@@ -38,6 +38,8 @@
 //    node scripts/sonda-portal.js --origen redtec-lan    etiqueta de la serie
 //    node scripts/sonda-portal.js --salida sonda.jsonl   archivo local
 //    node scripts/sonda-portal.js --informe              lee y resume lo guardado
+//    node scripts/sonda-portal.js --informe --desde 2026-12-04   solo ese periodo
+//    node scripts/sonda-portal.js --formato              compresion y sangria, hoy
 //
 //  Si hay OS_STORAGE_CONN guarda en Blob (contenedor `redtec-os-hist`,
 //  `sonda-portal/AAAA-MM.jsonl`); si no, escribe el archivo local y listo. Sin
@@ -190,17 +192,26 @@ function pct(arr, p) {
 // resumir() devuelve DATOS; informe() los dibuja. Separados a proposito: una
 // evidencia que solo existe como texto formateado no se puede verificar, y
 // estas cifras van a una discusion con un proveedor.
-function resumir(lineas) {
+function resumir(lineas, desde, hasta) {
   const porClave = {};
   for (const l of lineas) {
     let m; try { m = JSON.parse(l); } catch (e) { continue; }
+    // Filtro por periodo: es lo que permite contrastar un dia contra otro.
+    // "hoy anduvo bien" no se evalua mirando hoy, se evalua comparandolo.
+    const dia = String(m.ts || '').slice(0, 10);
+    if (desde && dia < desde) continue;
+    if (hasta && dia > hasta) continue;
     for (const nombre in (m.destinos || {})) {
       const d = m.destinos[nombre] || {};
       const hora = String(m.ts).slice(0, 13);
       const clave = [m.origen || '-', nombre].join(' · ');
-      porClave[clave] = porClave[clave] || { ttfb: [], espera: [], conexion: [], red: [], handshake: [], fallas: 0, n: 0, porHora: {} };
+      porClave[clave] = porClave[clave] || { ttfb: [], espera: [], conexion: [], red: [], handshake: [], fallas: 0, n: 0, bytes: 0, porHora: {} };
       const g = porClave[clave];
       g.n++;
+      // La sonda declara lo que ella misma bajo. Una herramienta que mide
+      // trafico ajeno tiene que poder decir cuanto genero: si no, la primera
+      // pregunta en la reunion es "y cuanto consume eso", y no hay respuesta.
+      g.bytes += Number(d.bytes) || 0;
       // Una muestra fallida NO entra al ttfb: si entrara, una caida de 20 s se
       // promediaria como si el portal hubiera contestado, que es exactamente
       // la forma de mentir a favor del que mide.
@@ -263,6 +274,7 @@ function resumir(lineas) {
       // 3-dic, la espera del servidor varia 1,1x mientras la conexion varia
       // 8,4x. Toda la lentitud esta aca, asi que esconder el maximo detras de
       // una mediana ocultaba justamente el hallazgo.
+      bytes: g.bytes,
       conexion: pct(g.conexion, 0.5),
       conexion90: pct(g.conexion, 0.9),
       conexionMax: g.conexion.length ? Math.max.apply(null, g.conexion) : null,
@@ -277,9 +289,10 @@ function resumir(lineas) {
   return salida;
 }
 
-function informe(lineas) {
-  const r = resumir(lineas);
+function informe(lineas, desde, hasta) {
+  const r = resumir(lineas, desde, hasta);
   const out = [];
+  if (desde || hasta) out.push('PERIODO: ' + (desde || 'inicio') + ' a ' + (hasta || 'hoy') + '\n');
   out.push('                              |      ESPERA · el servidor |   CONEXIÓN · la red      |');
   out.push('origen · destino            n  f |   p50   p90   p99   max  |   p50   p90   max        |');
   out.push('---------------------------------+--------------------------+--------------------------+');
@@ -324,6 +337,14 @@ function informe(lineas) {
   out.push('  entre orígenes sin descontar esto da una conclusión falsa.');
   out.push('ttfb (ms) = p50 del total, para referencia.');
   out.push('');
+  const totB = Object.keys(r).reduce((a, k) => a + (r[k].bytes || 0), 0);
+  const totN = Object.keys(r).reduce((a, k) => a + (r[k].n || 0), 0);
+  out.push('TRÁFICO GENERADO POR ESTA SONDA: ' + totB.toLocaleString('es-CL') + ' bytes (' +
+    (totB / 1024).toFixed(1) + ' KB) en ' + totN + ' mediciones' +
+    (totN ? ', ' + Math.round(totB / totN) + ' bytes por medición' : '') + '.');
+  out.push('  Se declara a propósito: una herramienta que mide tráfico ajeno tiene');
+  out.push('  que poder decir cuánto generó ella misma.');
+  out.push('');
   out.push('Por hora (p90 de ESPERA) — cruzar con el horario de las corridas de REDTEC:');
   out.push('  intradía 09:07 11:07 13:07 15:07 17:07 19:07 21:07 23:07 UTC');
   out.push('  nocturno 06:13 09:13 11:13 UTC');
@@ -354,7 +375,62 @@ async function leerTodo() {
   return lineas;
 }
 
-module.exports = { medir, unaMuestra, informe, resumir, pct, rutaBlob, leerTodo, DESTINOS };
+/**
+ * Comprueba las DOS condiciones que el informe le atribuye al servidor:
+ * compresion HTTP y formato de la respuesta. Sin autenticarse.
+ *
+ * Usa el documento de configuracion de Keycloak porque es JSON de verdad y se
+ * sirve sin credenciales: el API contesta 401 y el cuerpo de un 401 no dice
+ * nada sobre como entrega los datos. Son dos servicios del MISMO servidor y
+ * normalmente comparten la configuracion del front, pero NO es el mismo
+ * endpoint que se factura: si se quiere verificar el API hay que mirar una
+ * respuesta autenticada, y eso no lo hace esta sonda.
+ */
+function comprobarFormato(url, timeoutMs) {
+  url = url || DESTINOS[1].url;
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    const mod = String(url).startsWith('http://') ? http : https;
+    let req;
+    try {
+      req = mod.request(url, { method: 'GET', headers: {
+        Accept: 'application/json',
+        // Se declara que SI se acepta comprimido: si aun asi llega sin
+        // comprimir, no es que el cliente no lo pidiera.
+        'Accept-Encoding': 'gzip, deflate, br'
+      } });
+    } catch (e) { return resolve({ ok: false, error: String(e.message || e) }); }
+    req.setTimeout(timeoutMs || 20000, () => { req.destroy(); resolve({ ok: false, error: 'timeout' }); });
+    req.on('error', e => resolve({ ok: false, error: String(e.code || e.message || e) }));
+    req.on('response', res => {
+      const trozos = [];
+      res.on('data', c => trozos.push(c));
+      res.on('end', () => {
+        const crudo = Buffer.concat(trozos);
+        const cod = String(res.headers['content-encoding'] || '');
+        // El cuerpo llega descomprimido por el runtime solo si se pide; aca no
+        // se descomprime, asi que lo que se mide es lo que viajo.
+        const texto = cod ? '' : crudo.toString('utf8');
+        // Sangria: una respuesta compacta no tiene saltos de linea seguidos de
+        // espacios. Solo se puede evaluar si el cuerpo vino en claro.
+        const sangrado = texto ? /\n\s{2,}"/.test(texto) : null;
+        resolve({
+          ok: true, estado: res.statusCode, ms: Date.now() - t0,
+          comprimido: !!cod, encoding: cod || null,
+          bytes: crudo.length,
+          declaraLargo: res.headers['content-length'] !== undefined,
+          sangrado: sangrado,
+          servidor: res.headers['server'] || null
+        });
+      });
+      res.on('error', e => resolve({ ok: false, error: String(e.message || e) }));
+    });
+    req.end();
+  });
+}
+
+module.exports = { medir, unaMuestra, informe, resumir, pct, rutaBlob, leerTodo,
+                   comprobarFormato, DESTINOS };
 
 /* ---- main ---------------------------------------------------------------- */
 if (require.main === module) (async () => {
@@ -363,6 +439,35 @@ if (require.main === module) (async () => {
   const cada    = entero(arg('cada', '60'), 60) * 1000;
   const timeout = entero(arg('timeout', '20'), 20) * 1000;
   const salida  = arg('salida', null);
+
+  if (arg('formato', false)) {
+    // La URL medida se imprime SIEMPRE, y es la que de verdad se midió: el
+    // encabezado mostraba la de por omisión aunque se pasara --url, lo que en
+    // un informe pegado a un correo diría que se midió el portal midiendo otra
+    // cosa.
+    const destino = typeof arg('url', null) === 'string' ? arg('url') : DESTINOS[1].url;
+    const r = await comprobarFormato(destino, timeout);
+    if (!r.ok) { console.error('No se pudo comprobar ' + destino + ': ' + r.error); process.exit(1); }
+    console.log('Comprobación de formato · ' + destino + '\n');
+    console.log('  HTTP            : ' + r.estado + '  (' + r.ms + ' ms)');
+    console.log('  servidor        : ' + (r.servidor || 'no declarado'));
+    console.log('  COMPRESIÓN      : ' + (r.comprimido
+      ? 'SÍ — ' + r.encoding
+      : 'NO (se pidió gzip, deflate, br y volvió sin comprimir)'));
+    console.log('  Content-Length  : ' + (r.declaraLargo ? 'sí' : 'no (chunked)'));
+    console.log('  SANGRÍA         : ' + (r.sangrado === null
+      ? 'no evaluable (el cuerpo vino comprimido)'
+      : (r.sangrado ? 'SÍ — el JSON viaja indentado' : 'no — formato compacto')));
+    console.log('  bytes recibidos : ' + r.bytes.toLocaleString('es-CL'));
+    console.log('\nLas dos condiciones del informe son "compresión apagada" y "JSON con');
+    console.log('sangría". Si alguna cambió, acá se ve.');
+    if (destino === DESTINOS[1].url) {
+      console.log('Medido sobre el servicio de autenticación, que es el único que entrega');
+      console.log('JSON sin credenciales. NO es el endpoint que se factura: para verificar');
+      console.log('ese hay que mirar una respuesta autenticada.');
+    }
+    return;
+  }
 
   if (arg('informe', false)) {
     let lineas;
@@ -373,8 +478,10 @@ if (require.main === module) (async () => {
     } else {
       lineas = await leerTodo();
     }
-    console.log(informe(lineas));
-    console.log(`\n(${lineas.length} muestras)`);
+    const d1 = typeof arg('desde', null) === 'string' ? arg('desde') : null;
+    const d2 = typeof arg('hasta', null) === 'string' ? arg('hasta') : null;
+    console.log(informe(lineas, d1, d2));
+    console.log(`\n(${lineas.length} muestras leídas)`);
     return;
   }
 

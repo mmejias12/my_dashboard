@@ -292,7 +292,21 @@ function resumir(lineas, desde, hasta) {
 function informe(lineas, desde, hasta) {
   const r = resumir(lineas, desde, hasta);
   const out = [];
-  if (desde || hasta) out.push('PERIODO: ' + (desde || 'inicio') + ' a ' + (hasta || 'hoy') + '\n');
+  if (desde || hasta) {
+    out.push('PERIODO: ' + (desde || 'inicio') + ' a ' + (hasta || 'hoy'));
+    // QUE HORAS CUBRE. Sin esto se comparan periodos que no son comparables:
+    // el 3-dic se midio a las 15h UTC (mediodia de Chile) y el 4-dic a las 10h
+    // (7 de la manana). Un servidor con la cola de conexiones saturada se ve
+    // impecable a primera hora aunque no le hayan tocado nada, asi que la
+    // mejora parecia real sin estar demostrada.
+    const horas = new Set();
+    for (const k of Object.keys(r)) for (const h of Object.keys(r[k].porHora)) horas.add(h.slice(11));
+    const lista = [...horas].sort();
+    out.push('HORAS CUBIERTAS (UTC): ' + (lista.length ? lista.join(' ') : 'ninguna'));
+    out.push('  Al contrastar dos periodos, mirar que compartan horas: a distinta');
+    out.push('  hora del dia la carga es otra y la comparacion no dice nada.');
+    out.push('');
+  }
   out.push('                              |      ESPERA · el servidor |   CONEXIÓN · la red      |');
   out.push('origen · destino            n  f |   p50   p90   p99   max  |   p50   p90   max        |');
   out.push('---------------------------------+--------------------------+--------------------------+');

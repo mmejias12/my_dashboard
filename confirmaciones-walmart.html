@@ -176,6 +176,18 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
 .resumen .f.mirar b{color:#f1d9a6}
 
 .acciones{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.correo{border:1px solid var(--line);border-radius:10px;padding:13px 14px;margin-top:11px;background:var(--surface-2)}
+.correo.apagado{opacity:.55;background:transparent}
+.correo-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.correo-cab b{font-size:13.5px}
+.correo-motivo{display:inline-block;margin-left:9px;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;
+  color:#f1d9a6;border:1px solid rgba(250,178,25,.4);background:rgba(250,178,25,.07);border-radius:20px;padding:2px 9px}
+.correo-motivo.ok{color:var(--muted);border-color:var(--line);background:transparent}
+.correo-btn{display:flex;gap:7px;flex-wrap:wrap}
+.correo-asunto{margin-top:9px;font-size:11.5px;color:var(--text-2);font-family:var(--mono);word-break:break-word}
+.correo-cifras{margin-top:7px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.correo-cifras .ojo{color:#f1d9a6}
+.correo-nota{margin-top:7px;font-size:11px;color:var(--muted)}
 .acciones .nota{font-size:11px;color:var(--muted)}
 
 .pie{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
@@ -266,6 +278,7 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
   <div class="tabs" id="tabs">
     <button class="tab act" data-p="p-conf">Por confirmar <span class="pill" id="t-conf">0</span></button>
     <button class="tab" data-p="p-avisar">Avisar al cliente <span class="pill" id="t-avisar">0</span></button>
+    <button class="tab" data-p="p-correo">Correos al cliente <span class="pill" id="t-correo">0</span></button>
     <button class="tab" data-p="p-recon">Reconfirmar <span class="pill" id="t-recon">0</span></button>
     <button class="tab" data-p="p-exc">Excepciones <span class="pill" id="t-exc">0</span></button>
     <button class="tab" data-p="p-pend">Sin cruce <span class="pill" id="t-pend">0</span></button>
@@ -298,6 +311,22 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
         <button id="btn-csv-avisar" disabled>Bajar CSV</button>
       </div>
       <div class="tabla-caja"><table id="tb-avisar"></table></div>
+    </div>
+  </div>
+
+  <div class="panel" id="p-correo">
+    <div class="card">
+      <div class="chead"><span class="eyebrow">Para enviar</span><h2>Correos al cliente</h2></div>
+      <p>Un correo por cliente con el formato que aprobó logística: todas sus citas del reporte con su total,
+      y un cuadro aparte con las diferencias por regularizar. <strong>Se arma sólo cuando el cliente tiene algo
+      abierto</strong> &mdash; Walmart declaró de más, hubo pallets rechazados, o una cita no tiene transferencia.
+      Los que calzan exacto igual aparecen en la lista, apagados, para que se vea que no se omitió a nadie.</p>
+      <p class="nota-regla">El m3link <strong>no envía</strong>: arma el correo y tú lo mandas desde Outlook.
+        <span>Para que la tabla y el logo lleguen enteros conviene <b>Ver</b> y copiar desde ahí con Ctrl+A y Ctrl+C.
+        <b>Copiar correo</b> es más rápido pero algunas versiones de Outlook pierden la imagen.</span></p>
+      <div class="resumen" id="resumen-correo"></div>
+      <div class="aviso" id="av-correo"></div>
+      <div id="lista-correos"></div>
     </div>
   </div>
 
@@ -358,6 +387,7 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
 </div>
 
 <script src="data/walmart-nucleo.js"></script>
+<script src="data/correo-walmart.js"></script>
 <script>
 (function () {
 'use strict';
@@ -810,6 +840,202 @@ var COLS_PEND = [{ t: 'Cliente', libre: true }, { t: 'Rut', mono: true }, { t: '
                  { t: 'Pallets en juego', n: true }, { t: 'Pasados los 7 días', n: true },
                  { t: 'La más vieja' }, { t: 'Citas' }];
 
+/* ── los correos al cliente ───────────────────────────────────────────────
+   El m3link NO envía. Arma el correo con el formato que aprobó logística y lo
+   deja listo para pegar en Outlook. Enviar solo hacia un cliente necesita un
+   emisor y una libreta de casillas que hoy no existen, y un aviso equivocado
+   que sale solo no se puede recoger.                                       */
+
+var CW = window.CorreoWalmart;
+
+// DD-MM-YYYY HH:MM en la hora del equipo, que es la de Chile. Va en el pie del
+// correo igual que en el formato de referencia.
+function selloLargo() {
+  var d = new Date(), z = function (n) { return ('0' + n).slice(-2); };
+  return z(d.getDate()) + '-' + z(d.getMonth() + 1) + '-' + d.getFullYear() +
+         ' ' + z(d.getHours()) + ':' + z(d.getMinutes());
+}
+
+function pintarCorreos() {
+  var caja = $('lista-correos');
+  caja.textContent = '';
+  S.correos = [];
+  if (!S.r) { $('t-correo').textContent = '0'; $('resumen-correo').textContent = ''; return; }
+  if (!CW) {
+    avisoCorreo('No se cargó data/correo-walmart.js: la bandeja de correos no está disponible.', 'err');
+    return;
+  }
+
+  S.correos = CW.correos(S.r, S.filas, { enviado: selloLargo() });
+  var van = S.correos.filter(function (c) { return c.corresponde; });
+  $('t-correo').textContent = num(van.length);
+
+  var pallets = van.reduce(function (a, c) { return a + c.totales.porAvisar; }, 0);
+  var cifras = [[van.length, 'correos por enviar'],
+                [S.correos.length - van.length, 'clientes sin nada abierto'],
+                [pallets, 'pallets por regularizar']];
+  var res = $('resumen-correo');
+  res.textContent = '';
+  cifras.forEach(function (c, i) {
+    var d = document.createElement('div');
+    d.className = 'f' + (i === 0 && c[0] ? ' mirar' : '');
+    var b = document.createElement('b'); b.textContent = num(c[0]);
+    var t = document.createElement('span'); t.textContent = c[1];
+    d.appendChild(b); d.appendChild(t); res.appendChild(d);
+  });
+
+  if (!S.correos.length) {
+    var v = document.createElement('div');
+    v.className = 'correo-nota';
+    v.textContent = 'Este reporte no trae citas de ningún cliente.';
+    caja.appendChild(v);
+    return;
+  }
+
+  // Los que SÍ van arriba. El que no lleva correo igual se muestra: "a este
+  // cliente no le escribimos y por qué" es información, y esconderla hace
+  // imposible darse cuenta de que a alguien se le pasó.
+  S.correos.slice().sort(function (a, b) {
+    return (b.corresponde ? 1 : 0) - (a.corresponde ? 1 : 0) ||
+           b.totales.porAvisar - a.totales.porAvisar ||
+           String(a.cliente).localeCompare(String(b.cliente));
+  }).forEach(function (c) { caja.appendChild(tarjetaCorreo(c)); });
+}
+
+function tarjetaCorreo(c) {
+  var i = S.correos.indexOf(c);
+  var caja = document.createElement('div');
+  caja.className = 'correo' + (c.corresponde ? '' : ' apagado');
+
+  var cab = document.createElement('div'); cab.className = 'correo-cab';
+  var izq = document.createElement('div');
+  var nom = document.createElement('b'); nom.textContent = c.cliente || '(sin cliente)';
+  izq.appendChild(nom);
+  var et = document.createElement('span');
+  et.className = 'correo-motivo' + (c.corresponde ? '' : ' ok');
+  et.textContent = c.corresponde ? c.motivos.join(' · ') : 'sin diferencias';
+  izq.appendChild(et);
+  cab.appendChild(izq);
+
+  if (c.corresponde) {
+    var der = document.createElement('div'); der.className = 'correo-btn';
+    [['Ver', 'ver', ''], ['Copiar correo', 'copiar', ''], ['Bajar .html', 'bajar', '']]
+      .forEach(function (b, k) {
+        var e = document.createElement('button');
+        e.textContent = b[0];
+        e.className = k === 0 ? 'pri' : '';
+        e.dataset.accion = b[1];
+        e.dataset.i = i;
+        der.appendChild(e);
+      });
+    cab.appendChild(der);
+  }
+  caja.appendChild(cab);
+
+  if (c.corresponde) {
+    var asu = document.createElement('div'); asu.className = 'correo-asunto';
+    asu.textContent = 'Asunto: ' + c.asunto;
+    caja.appendChild(asu);
+  }
+
+  var cif = document.createElement('div'); cif.className = 'correo-cifras';
+  cif.appendChild(document.createTextNode(
+    num(c.filas.length) + ' citas · ' + num(c.totales.pallets) + ' pallets · ' +
+    num(c.totales.confirmado) + ' confirmados'));
+  if (c.totales.porAvisar > 0) {
+    var o = document.createElement('span'); o.className = 'ojo';
+    o.textContent = ' · ' + num(c.totales.porAvisar) + ' por regularizar';
+    cif.appendChild(o);
+  }
+  if (c.rechazadas.length) {
+    cif.appendChild(document.createTextNode(' · ' + num(c.totales.rechazados) + ' rechazados'));
+  }
+  if (c.sinTransferencia.length) {
+    cif.appendChild(document.createTextNode(' · ' + num(c.sinTransferencia.length) + ' sin transferencia'));
+  }
+  caja.appendChild(cif);
+  return caja;
+}
+
+function avisoCorreo(texto, clase) {
+  var e = $('av-correo');
+  if (!e) return;
+  e.className = 'aviso' + (texto ? ' ver' : '') + (clase ? ' ' + clase : '');
+  e.textContent = texto || '';
+}
+
+function bajarHtml(nombre, html) {
+  var b = new Blob([html], { type: 'text/html;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(b);
+  a.download = nombre;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+}
+
+// Copiar CON FORMATO. Pegar texto plano en Outlook deja la tabla deshecha, así
+// que se escribe text/html al portapapeles. Si el navegador no deja (el API
+// pide contexto seguro y permiso), se cae a seleccionar un nodo oculto, que es
+// lo que funciona en el resto de los casos.
+async function copiarCorreo(html) {
+  try {
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html':  new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()],
+                               { type: 'text/plain' })
+      })]);
+      return true;
+    }
+  } catch (e) { /* se intenta el otro camino */ }
+
+  var d = document.createElement('div');
+  d.setAttribute('contenteditable', 'true');
+  d.style.cssText = 'position:fixed;left:-9999px;top:0;white-space:normal';
+  d.innerHTML = html;
+  document.body.appendChild(d);
+  var sel = window.getSelection(), rango = document.createRange();
+  rango.selectNodeContents(d);
+  sel.removeAllRanges(); sel.addRange(rango);
+  var listo = false;
+  try { listo = document.execCommand('copy'); } catch (x) { listo = false; }
+  sel.removeAllRanges();
+  document.body.removeChild(d);
+  return listo;
+}
+
+function nombreArchivoCorreo(c) {
+  var cl = String(c.cliente || 'cliente').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  return 'correo-walmart-' + cl + '-' + (c.desde || sello()) + '.html';
+}
+
+// Delegación: las tarjetas se vuelven a dibujar en cada cruce y volver a
+// enganchar botones uno por uno deja oyentes colgando.
+$('lista-correos').addEventListener('click', async function (ev) {
+  var b = ev.target.closest ? ev.target.closest('button[data-accion]') : null;
+  if (!b) return;
+  var c = S.correos[Number(b.dataset.i)];
+  if (!c || !c.html) { avisoCorreo('Ese correo ya no está en pantalla: vuelve a cruzar el reporte.', 'err'); return; }
+
+  if (b.dataset.accion === 'bajar') {
+    bajarHtml(nombreArchivoCorreo(c), c.html);
+    avisoCorreo('Bajado el correo de ' + (c.cliente || 'el cliente') + '.', 'ok');
+    return;
+  }
+  if (b.dataset.accion === 'ver') {
+    var u = URL.createObjectURL(new Blob([c.html], { type: 'text/html;charset=utf-8' }));
+    var w = window.open(u, '_blank');
+    setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+    avisoCorreo(w ? 'Abierto en otra pestaña: ahí puedes copiarlo con Ctrl+A y Ctrl+V en Outlook.'
+                  : 'El navegador bloqueó la ventana nueva. Usa "Bajar .html".', w ? 'ok' : 'ojo');
+    return;
+  }
+  var ok = await copiarCorreo(c.html);
+  avisoCorreo(ok ? 'Correo de ' + (c.cliente || 'el cliente') + ' copiado: pégalo en Outlook con Ctrl+V.'
+                 : 'El navegador no dejó copiar. Usa "Ver" y copia desde ahí, o "Bajar .html".',
+              ok ? 'ok' : 'err');
+});
+
 function pintarTodo() {
   var r = S.r;
   var hay = !!r;
@@ -817,6 +1043,7 @@ function pintarTodo() {
   $('tabs').className = 'tabs' + (hay ? ' ver' : '');
   if (!hay) {
     ['btn-csv', 'btn-tsv', 'btn-csv-avisar', 'btn-csv-exc'].forEach(function (b) { $(b).disabled = true; });
+    pintarCorreos();
     return;
   }
 
@@ -830,6 +1057,7 @@ function pintarTodo() {
   $('t-conf').textContent = num(r.porConfirmar.length);
   $('t-avisar').textContent = num(r.avisar.length);
   $('t-exc').textContent = num(r.excepciones.length);
+  pintarCorreos();
 
   // Subtotal por servicio: el circuito de Walmart llega por dos servicios
   // distintos ("Transferencias" y "Trans Diferenciada") y conviene verlo

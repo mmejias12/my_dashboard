@@ -117,7 +117,7 @@ async function guardarDia(container, fecha, filas) {
 // en dos tramos). `consultar` se inyecta en las pruebas para no tocar la red.
 async function recolectar(desde, hasta, opts) {
   opts = opts || {};
-  const consultar = opts.consultar || ((d, h) => RL.consultarRedlink(d, h, { bp: BP }));
+  const consultar = opts.consultar || ((d, h) => RL.consultarRedlink(d, h, { bp: BP, agente: 'backfill-operaciones' }));
   const margen    = opts.margen === undefined ? MARGEN_DIAS : Math.max(0, opts.margen);
   const tramo     = Math.max(1, opts.tramo || DIAS_TRAMO);
   const log       = opts.log || (() => {});

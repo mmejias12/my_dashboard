@@ -177,6 +177,12 @@ function filasWalmart(matriz) {
       cd: String(f[idx.cd] === null ? '' : Math.round(Number(f[idx.cd]))),
       recepcion: String(f[idx.recepcion] === null ? '' : Math.round(Number(f[idx.recepcion]))),
       fecha: typeof f[idx.cuando] === 'number' ? serialAFecha(f[idx.cuando]) : String(f[idx.cuando] || '').slice(0, 10),
+      // El MISMO dato sin cortar. `fecha` se queda con el día porque es lo
+      // único que el cruce necesita, pero `rcvr_final_ts` trae la hora en el
+      // decimal del serial (46347.3799537 = 21-11-2026 09:07) y el correo al
+      // cliente la muestra. Guardarlo acá evita que la página vuelva a abrir
+      // la matriz para buscar una columna que este módulo ya leyó.
+      cuandoTs: typeof f[idx.cuando] === 'number' ? f[idx.cuando] : 0,
       total: Number(f[idx.total]) || 0,
       malos: Number(f[idx.malos]) || 0,
       canje: Number(f[idx.canje]) || 0

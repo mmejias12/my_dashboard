@@ -202,7 +202,8 @@ module.exports = async function (context, req) {
       // 2) cola viva desde Redlink (misma fuente que el blob)
       let opsVivo = [];
       if (pideVivo) {
-        const r = await RL.consultarRedlink(liveDesde, liveHasta, { presupuestoMs: BUDGET_MS - 6000 });
+        const r = await RL.consultarRedlink(liveDesde, liveHasta,
+          { presupuestoMs: BUDGET_MS - 6000, agente: 'ops-colaviva' });
         opsVivo = r.filas;
         if (!quiereFullC) for (const o of opsVivo) { if (o && o._rl !== undefined) delete o._rl; }
       }

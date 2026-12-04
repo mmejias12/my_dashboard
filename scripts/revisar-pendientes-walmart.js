@@ -58,8 +58,37 @@ function miles(n) { return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{
     process.exit(2);
   }
 
+  // PRIMERO decir de dónde se está leyendo. Un "0 citas" sin esto es
+  // indistinguible de estar mirando otra cuenta de almacenamiento, que es
+  // justo lo que pasó la primera vez que se corrió.
+  const d = pendientes.diagnostico();
+  console.log('Leyendo de: cuenta "' + d.cuenta + '", contenedor "' + d.contenedor +
+              '", variable ' + d.variable);
+  console.log('Ventana de reconstrucción: ' + d.meses + ' meses, umbral ' + d.dias + ' días\n');
+
+  // Cuántos eventos crudos trae cada mes. Si todos dan cero, el problema no es
+  // que no haya pendientes: es que no se está leyendo el blob correcto.
+  const meses = pendientes.mesesRecientes(HOY, d.meses);
+  let crudos = 0;
+  for (const m of meses) {
+    const ev = await pendientes.leerMes(m);
+    crudos += ev.length;
+    console.log('  ' + m + ': ' + ev.length + ' evento(s)');
+  }
+  console.log('');
+  if (!crudos) {
+    console.log('NO HAY NINGUN EVENTO en ' + d.meses + ' meses. Si la pantalla sí muestra');
+    console.log('citas pendientes, entonces el api de producción está escribiendo en otra');
+    console.log('cuenta o en otro contenedor: compara el valor de arriba contra las');
+    console.log('Application Settings del Static Web App.');
+    return;
+  }
+
   const estados = await pendientes.leerEstado(HOY);
   const abiertas = estados.filter(e => e.estado === 'abierta');
+  const cerradasYa = estados.length - abiertas.length;
+  console.log('Citas en el registro: ' + estados.length + ' (' + abiertas.length +
+              ' abiertas, ' + cerradasYa + ' ya resueltas)');
   const pallets = abiertas.reduce((a, e) => a + (e.pallets || 0), 0);
   const urgentes = abiertas.filter(e => e.urgente).length;
 

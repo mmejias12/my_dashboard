@@ -56,6 +56,26 @@ const MESES_ATRAS = Math.max(1, parseInt(process.env.PENDIENTES_MESES || '6', 10
 const ACCIONES = ['vista', 'cruzo', 'cerrada'];
 
 function contenedor() { return BlobServiceClient.fromConnectionString(CONN).getContainerClient(CONTAINER); }
+
+// DE DONDE ESTA LEYENDO, sin la llave. Existe porque "0 citas abiertas" y
+// "estoy mirando la cuenta equivocada" se ven exactamente igual desde afuera,
+// y ya pasó: el script de revisión devolvió 0 mientras la pantalla mostraba
+// 251. La cuenta y el contenedor NO son secretos; la llave sí, y no sale de
+// acá. Es la misma precedencia de variables de arriba: si una cambia, cambia
+// también la lista de esta función.
+const VARIABLES = ['PENDIENTES_STORAGE_CONN', 'CONFIRMACIONES_STORAGE_CONN',
+                   'BLOB_CONNECTION_STRING', 'OS_STORAGE_CONN', 'ANDEN_STORAGE_CONN'];
+function diagnostico() {
+  const usada = VARIABLES.find(function (v) { return !!process.env[v]; }) || '';
+  const m = /AccountName=([^;]+)/i.exec(CONN || '');
+  return {
+    variable: usada,
+    cuenta: m ? m[1] : (CONN ? '(no se pudo leer el nombre de cuenta)' : ''),
+    contenedor: CONTAINER,
+    meses: MESES_ATRAS,
+    dias: DIAS_PARA_PREGUNTAR
+  };
+}
 function blobMes(mes) { return 'pendientes/' + mes + '.jsonl'; }
 function hayStorage() { return !!CONN; }
 
@@ -264,5 +284,5 @@ async function registrar(eventos) {
 
 module.exports = { registrar, leerMes, leerEstado, estadoVigente, armarEvento, filaLimpia,
                    abiertas, porCliente, diasEntre, mesesRecientes, esCita, texto, entero,
-                   hayStorage, blobMes, esNoExiste, ACCIONES, CAMPOS_FILA,
+                   hayStorage, diagnostico, VARIABLES, blobMes, esNoExiste, ACCIONES, CAMPOS_FILA,
                    DIAS_PARA_PREGUNTAR, MESES_ATRAS, CONTAINER };

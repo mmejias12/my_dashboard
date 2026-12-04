@@ -36,6 +36,24 @@ const ESPERA_MS   = Math.max(0, parseInt(process.env.REDLINK_ESPERA_MS || '2000'
 
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 
+// ---- quien llama -----------------------------------------------------------
+// MEDIDO el 3-dic en el access.log del portal: TODAS nuestras peticiones salen
+// con User-Agent "node", o sea indistinguibles entre si. Cuando aparecio una
+// consulta de 31 dias repetida cinco veces en tres minutos, no hubo forma de
+// saber que componente la hacia: ni para nosotros, ni para ellos.
+//
+// Con un identificador por componente, el propio log del portal responde esa
+// pregunta. Sirve de diagnostico y, en una discusion sobre quien consume que,
+// deja a REDTEC completamente identificable en el registro del proveedor.
+//
+// Nunca lleva datos de nadie: solo el nombre del componente.
+const AGENTE_BASE = 'm3link';
+function agenteDe(etiqueta) {
+  const e = String(etiqueta || process.env.REDLINK_AGENTE || 'desconocido')
+    .replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 40);
+  return AGENTE_BASE + '/' + e;
+}
+
 /**
  * Aplana la cadena de `cause` de un error de red en una linea legible.
  * Es LO QUE FALTABA: undici pone el motivo (UND_ERR_BODY_TIMEOUT, ECONNRESET,
@@ -304,8 +322,10 @@ function traducir(reg) {
 // contestó con código, sin httpStatus si fue la red).
 async function unIntento(url, t, cortarEnMs, opts) {
   let tk = await token(false);
+  const agente = agenteDe(opts && opts.agente);
   const pedir = clave => fetch(url, {
-    headers: { Authorization: 'Bearer ' + clave, Accept: 'application/json' },
+    headers: { Authorization: 'Bearer ' + clave, Accept: 'application/json',
+               'User-Agent': agente },
     signal: AbortSignal.timeout(cortarEnMs)
   });
   let r = await pedir(tk);
@@ -427,6 +447,7 @@ async function consultarRedlink(desdeIso, hastaIso, opts) {
     const lote = await traerTramo(bp, lista[i], {
       reintentos: opts.reintentos,
       timeoutMs:  opts.timeoutMs,
+      agente:     opts.agente,
       restanteMs: presup ? Math.max(0, presup - (Date.now() - t0)) : 0,
       // Suma, no asignacion: si hubo reintentos, el portal nos mando el cuerpo
       // mas de una vez y ESO tambien se facturo. Medir solo el intento bueno
@@ -449,4 +470,4 @@ async function consultarRedlink(desdeIso, hastaIso, opts) {
 module.exports = { consultarRedlink, traducir, tramos, aUS, aIso, validarIso,
                    faltantes, configurado, TRAMO, BP_DEF,
                    detalleCausa, esDeRed, traerTramo, TIMEOUT_MS, REINTENTOS,
-                   cerrarSesion, estadoToken, LOGOUT_URL };
+                   cerrarSesion, estadoToken, LOGOUT_URL, agenteDe };

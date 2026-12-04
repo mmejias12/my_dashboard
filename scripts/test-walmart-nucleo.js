@@ -311,6 +311,19 @@ async function correr(N) {
     const f = N.filasWalmart([CAB, filaWM(42704805, 3, { rcvr_final_ts: '2026-10-28 14:30:00' })]);
     igual(f[0].fecha, '2026-10-28');
   });
+  await prueba('T23b el serial crudo se guarda entero, con su hora', () => {
+    // El correo al cliente muestra la hora de recepcion y la hora vive en el
+    // decimal: 46347.379953703705 es el 21-11-2026 a las 09:07. `fecha` corta
+    // al dia a proposito, asi que si el serial no se guarda, la hora se pierde
+    // y no hay de donde recuperarla sin volver a abrir el .xlsx.
+    const f = N.filasWalmart([CAB, filaWM(42704805, 3, { rcvr_final_ts: 46347.379953703705 })]);
+    igual(f[0].cuandoTs, 46347.379953703705);
+    igual(f[0].fecha, '2026-11-21', 'y la fecha sigue siendo el dia');
+  });
+  await prueba('T23c una fecha de texto deja el serial en cero, no en NaN', () => {
+    const f = N.filasWalmart([CAB, filaWM(42704805, 3, { rcvr_final_ts: '2026-10-28 14:30:00' })]);
+    igual(f[0].cuandoTs, 0);
+  });
 
   /* ---- las citas, que son campo libre ----------------------------------- */
 
@@ -845,6 +858,9 @@ async function correr(N) {
 /* ======================================================================== */
 
 const MUTACIONES = [
+  ['N90 el serial crudo se pierde',                /cuandoTs: typeof f\[idx\.cuando\] === 'number' \? f\[idx\.cuando\] : 0,/, 'cuandoTs: 0,'],
+  ['N91 el serial se guarda ya cortado al dia',    /cuandoTs: typeof f\[idx\.cuando\] === 'number' \? f\[idx\.cuando\] : 0,/, 'cuandoTs: typeof f[idx.cuando] === \'number\' ? Math.floor(f[idx.cuando]) : 0,'],
+  ['N92 una fecha de texto deja NaN en el serial', /cuandoTs: typeof f\[idx\.cuando\] === 'number' \? f\[idx\.cuando\] : 0,/, 'cuandoTs: Number(f[idx.cuando]),'],
   ['T90m el PO no se arrastra',                     /po: idx\.po < 0 \? '' : String\(f\[idx\.po\] === null/, "po: '' && String(f[idx.po] === null"],
   ['T91m el PO se vuelve obligatorio',              /const COLUMNAS_OPCIONALES = \{ po: 'po_nbr' \};/, 'const COLUMNAS_OPCIONALES = {};'],
   ['T92m el PO se pierde al agrupar por cita',      /po: f\.po \|\| '', recepciones: \[\]/, "po: '', recepciones: []"],

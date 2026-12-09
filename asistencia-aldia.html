@@ -329,6 +329,9 @@ body{zoom:var(--escala,1)}
 .cal-mini.lic{background:var(--blue-bg);color:var(--blue)}
 .cal-mini.vac{background:var(--cyan-bg);color:var(--cyan)}
 .cal-mini.empty{background:transparent;color:var(--t4)}
+.cal-mini.feriado{background:color-mix(in srgb,var(--pink) 16%,transparent);color:var(--pink)}
+.cal-daycol.feriado-col{background:color-mix(in srgb,var(--pink) 12%,transparent)}
+.cal-daycol.feriado-col .cal-dnum{color:var(--pink);font-weight:700}
 .cal-cell.alerta .cal-mini{box-shadow:0 0 0 1.5px var(--red)}
 .cal-cell.alerta::after{content:'';position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--red);box-shadow:0 0 5px var(--red)}
 .cal-pin{position:absolute;bottom:0;left:1px;font-size:9px;line-height:1;pointer-events:none;filter:drop-shadow(0 0 1px var(--bg))}
@@ -443,6 +446,7 @@ body{zoom:var(--escala,1)}
 .emc-ps{background:var(--purple-bg);border-color:color-mix(in srgb,var(--purple) 25%,transparent)} .emc-ps .emc-num{color:var(--purple)}
 .emc-lic{background:var(--blue-bg);border-color:color-mix(in srgb,var(--blue) 25%,transparent)} .emc-lic .emc-num{color:var(--blue)}
 .emc-vac{background:var(--cyan-bg);border-color:color-mix(in srgb,var(--cyan) 25%,transparent)} .emc-vac .emc-num{color:var(--cyan)}
+.emc-feriado{background:color-mix(in srgb,var(--pink) 14%,transparent);border-color:color-mix(in srgb,var(--pink) 28%,transparent)} .emc-feriado .emc-num{color:var(--pink)}
 .emc-fut,.emc-nada{opacity:.35}
 .emc-pin{position:absolute;bottom:-1px;right:1px;font-size:8px;line-height:1}
 .emc-leyenda{display:flex;flex-wrap:wrap;gap:10px;margin-top:11px;font-size:10.5px;color:var(--t2)}
@@ -453,6 +457,7 @@ body{zoom:var(--escala,1)}
 .emc-lg.emc-pe{background:var(--amber-bg);border:1px solid var(--amber)}
 .emc-lg.emc-ps{background:var(--purple-bg);border:1px solid var(--purple)}
 .emc-lg.emc-lic{background:var(--blue-bg);border:1px solid var(--blue)}
+.emc-lg.emc-feriado{background:color-mix(in srgb,var(--pink) 14%,transparent);border:1px solid var(--pink)}
 .emc-hint{font-size:10px;color:var(--t3);margin-top:6px;font-style:italic}
 .cm-coment-wrap{border-top:1px solid var(--br);padding-top:14px}
 .cm-coment-lbl{font-size:10.5px;color:var(--t2);font-weight:600;display:block;margin-bottom:6px}
@@ -642,6 +647,7 @@ body{zoom:var(--escala,1)}
         <span class="cal-lg"><span class="cal-mini ps">P/S</span> Sin salida</span>
         <span class="cal-lg"><span class="cal-mini lic">Lic</span> Licencia</span>
         <span class="cal-lg"><span class="cal-mini vac">Vac</span> Vacaciones</span>
+        <span class="cal-lg"><span class="cal-mini feriado">Fer</span> Feriado</span>
         <span class="cal-lg"><span style="font-size:11px">📍</span> Marcó fuera de zona</span>
       </div>
 
@@ -749,6 +755,7 @@ body{zoom:var(--escala,1)}
           <div class="ay-li"><span class="cal-mini a">A</span><span>Ausente (no marcó, sin justificar)</span></div>
           <div class="ay-li"><span class="cal-mini lic">Lic</span><span>Licencia</span></div>
           <div class="ay-li"><span class="cal-mini vac">Vac</span><span>Vacaciones</span></div>
+          <div class="ay-li"><span class="cal-mini feriado">Fer</span><span>Feriado (día festivo, no se trabaja)</span></div>
           <div class="ay-li"><span class="ay-pin">📍</span><span>Marcó fuera de la zona del recinto (+120 m)</span></div>
         </div>
       </div>
@@ -3225,7 +3232,7 @@ function abrirModalEmpleado(code) {
   // ── Calendario del mes de esta persona ──
   html += '<div class="modal-section"><h3>Calendario de ' + mesLbl + '</h3>';
   html += calendarioMesEmpleado(code);
-  html += '<div class="emc-leyenda"><span><i class="emc-lg emc-p"></i>Presente</span><span><i class="emc-lg emc-a"></i>Ausente</span><span><i class="emc-lg emc-pe"></i>Sin entrada</span><span><i class="emc-lg emc-ps"></i>Sin salida</span><span><i class="emc-lg emc-lic"></i>Lic/Vac</span><span>📍 Fuera de zona</span></div>';
+  html += '<div class="emc-leyenda"><span><i class="emc-lg emc-p"></i>Presente</span><span><i class="emc-lg emc-a"></i>Ausente</span><span><i class="emc-lg emc-pe"></i>Sin entrada</span><span><i class="emc-lg emc-ps"></i>Sin salida</span><span><i class="emc-lg emc-lic"></i>Lic/Vac</span><span><i class="emc-lg emc-feriado"></i>Feriado</span><span>📍 Fuera de zona</span></div>';
   html += '<div class="emc-hint">Clic en un día para ver sus marcas y el mapa</div></div>';
 
   // ── Contrato y organización ──
@@ -3530,6 +3537,12 @@ function calEstadoDia(code, fecha){
 
   // ── REGLA 1: "A" (ausente) SÓLO si no hubo NINGUNA marca durante el turno ──
   if (n === 0){
+    // Feriado legal: no se esperaba trabajo, así que NO es ausencia. Se muestra
+    // como "Feriado" (no como A) aunque el turno teórico diga que tocaba.
+    if (esFeriado(fecha)){
+      return { edo:'feriado', et:et, st:st, er:'—', sr:'—', srPost:null, atr:'', atrasado:false,
+               enTurno:false, turno:turno, com:'Feriado — ' + (nombreFeriado(fecha)||'día feriado') };
+    }
     return { edo:'a', et:et, st:st, er:'—', sr:'—', srPost:null, atr:'', atrasado:false,
              enTurno:false, turno:turno, com:'Sin marca en todo el turno' };
   }
@@ -3710,7 +3723,7 @@ function poblarFiltrosArea(){
   }
 }
 
-function pillTxt(edo){ return {p:'P',a:'A',pe:'P/E',ps:'P/S',lic:'Lic',vac:'Vac'}[edo]||'·'; }
+function pillTxt(edo){ return {p:'P',a:'A',pe:'P/E',ps:'P/S',lic:'Lic',vac:'Vac',feriado:'Fer'}[edo]||'·'; }
 
 /* ── Agrupación por área en el calendario ── */
 // Colapso en DOS niveles: gerencia (área1) y subárea (área2). Las claves llevan
@@ -3779,6 +3792,7 @@ function resumenMesEmpleado(code){
     if(fecha > hoyStr) break;
     var st = calEstadoDia(code, fecha);
     if(!st) continue;
+    if(st.edo==='feriado') continue;   // feriado: día neutro, no cuenta como asistencia ni ausencia
     r.dias++;
     if(st.edo==='p' || st.edo==='ps' || st.edo==='pe'){
       r.presentes++;
@@ -3864,8 +3878,10 @@ function renderCalendario(preservarScroll){
     var f = new Date(fecha+'T12:00:00'); var dow=f.getDay(); var dia=f.getDate(); var mo=f.getMonth();
     var esHoy = (f.getFullYear()===hoyD.getFullYear()&&f.getMonth()===hoyD.getMonth()&&f.getDate()===hoyD.getDate());
     var tag = (mo!==_mesPrev) ? '<span class="cal-dmes">'+CAL_MES3[mo]+'</span>' : ''; _mesPrev=mo;
-    var cls='cal-daycol'+((dow===0||dow===6)?' finde':'')+(esHoy?' hoy':'');
-    head += '<div class="'+cls+'" id="daycol-'+fecha+'"><span class="cal-dow">'+CAL_DOW[dow]+'</span><span class="cal-dnum">'+dia+'</span>'+tag+'</div>';
+    var fer = esFeriado(fecha);
+    var cls='cal-daycol'+((dow===0||dow===6)?' finde':'')+(esHoy?' hoy':'')+(fer?' feriado-col':'');
+    var ferTip = fer ? ' title="Feriado: '+esc(nombreFeriado(fecha)||'')+'"' : '';
+    head += '<div class="'+cls+'" id="daycol-'+fecha+'"'+ferTip+'><span class="cal-dow">'+CAL_DOW[dow]+'</span><span class="cal-dnum">'+dia+'</span>'+tag+'</div>';
   });
   head += '</div>';
 

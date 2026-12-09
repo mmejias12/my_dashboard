@@ -1743,8 +1743,11 @@ function render(){
     sinCamara.length ? `<div class="grupo"><b>Sin registro de cámara</b> · ${sinCamara.length}
       <span class="exp">despachados y confirmados en Redlink; el camión ya salió${
         aceptadas ? ` · ${aceptadas} ya aceptada${aceptadas>1?'s':''}` : ''}</span></div>` + tarjetas(sinCamara) : '',
-  ].join('') : `<div class="vacio">Todas las emisiones del período tienen su paso registrado${
-      aceptadas ? ` · ${aceptadas} salida${aceptadas>1?'s':''} aceptada${aceptadas>1?'s':''} sin registro de cámara` : ''}</div>`;
+  ].join('') : (S.guiasCaidas
+      ? `<div class="vacio" style="color:var(--warning)">No se pudieron cargar las guías de Redlink.<br>
+           <span style="color:var(--muted)">Los pasos de la cámara de la derecha siguen registrándose.</span></div>`
+      : `<div class="vacio">Todas las emisiones del período tienen su paso registrado${
+          aceptadas ? ` · ${aceptadas} salida${aceptadas>1?'s':''} aceptada${aceptadas>1?'s':''} sin registro de cámara` : ''}</div>`);
 
   // --- feed de pasos ---
   $('#cnt-ev').textContent = S.eventos.length;
@@ -1956,6 +1959,16 @@ if(DEMO){
     p.style.borderColor = ''; p.style.color = '';
     p.querySelector('.viva').style.background = ''; p.lastChild.textContent = 'EN LÍNEA';
   };
+  // Una consulta caída y el resto en pie. Antes esto no existía porque el ciclo
+  // era todo o nada; ahora hay que poder decir QUÉ se cayó sin apagar la
+  // pantalla entera.
+  const marcarParcial = (que)=>{
+    const p = $('#pill-vivo');
+    p.style.borderColor = 'rgba(250,178,25,.55)'; p.style.color = 'var(--warning)';
+    p.querySelector('.viva').style.background = 'var(--warning)';
+    p.lastChild.textContent = 'SIN ' + que.join(' NI ').toUpperCase();
+    p.title = 'El resto de la pantalla sigue actualizándose';
+  };
 
   // S.arranque se apaga sólo cuando un ciclo COMPLETÓ bien. Si se apagara con
   // el primer intento aunque hubiera fallado (RDTOut responde lento y a veces
@@ -2010,16 +2023,51 @@ if(DEMO){
      evaluaría con el motor pelado y una relocalización ya confirmada volvería
      a entrar como "camión sin guía": sonido, pop-up y correo por algo que el
      supervisor cerró ayer. */
-  const ciclo = ()=> cargarRegistro()
-    .then(()=>cargarGuiasReales())
-    .then(()=>pollPasosReales())
-    .then(()=>reintentarPendientes())
-    .then(()=>{
-      if(esHoy()){ marcarViva(); S.arranque = false; }   // sólo el día en curso alerta
-      else { HIST_CARGADO = true; pintarDia(); }
-      render();
-    })
-    .catch(marcarCaida);
+  /* CADA CONSULTA CAE SOLA.
+     Esto era una cadena: registro → guías → pasos → pendientes, y un fallo en
+     cualquier eslabón cortaba los siguientes. El 09-12 /api/guias-pendientes
+     empezó a responder 500 y con eso dejó de correr pollPasosReales: la
+     pantalla no registró NINGÚN paso en todo el día, y desde el andén se vio
+     como "no está cruzando nada". Las guías y los pasos son dos sistemas
+     distintos — Redlink y SPOTVISION — y no hay razón para que la caída de uno
+     apague al otro. Ahora se piden en paralelo y cada uno falla por su cuenta. */
+  const intentar = (nombre, fn) => Promise.resolve()
+    .then(fn).then(()=>null)
+    .catch((e)=>{ console.error('[ciclo]', nombre, e); return nombre; });
+
+  const ciclo = async ()=>{
+    // La bitácora se lee primero y se espera: sin ella una relocalización ya
+    // cerrada volvería a entrar como alerta. Si falla, se sigue igual, pero el
+    // arranque no se apaga para no alertar con el registro incompleto.
+    const falloRegistro = await intentar('registro', cargarRegistro);
+
+    const [falloGuias, falloPasos] = await Promise.all([
+      intentar('guías', cargarGuiasReales),
+      intentar('pasos', pollPasosReales),
+    ]);
+    if(!falloPasos) await intentar('reenvíos', reintentarPendientes);
+
+    const caidos = [falloRegistro, falloGuias, falloPasos].filter(Boolean);
+
+    // Que no quede una columna vacía sin explicación: el operador tiene que
+    // saber que lo que falta es el dato, no los camiones. Es una bandera y no
+    // un innerHTML porque el render del final volvería a pisarlo.
+    S.guiasCaidas = !!falloGuias;
+
+    if(caidos.length === 3) marcarCaida(new Error('las tres consultas fallaron'));
+    else if(caidos.length)  marcarParcial(caidos);
+    else if(esHoy())        marcarViva();
+
+    // La alerta se habilita cuando están los PASOS y la BITÁCORA, que son lo
+    // que decide si algo merece pop-up. Las guías no entran en esa condición a
+    // propósito: el cruce ya viene resuelto desde el servidor, y si se exigiera
+    // que también cargaran, un Redlink caído dejaría al andén sin alertas todo
+    // el día — que es justo lo contrario de lo que esta pantalla existe para
+    // hacer.
+    if(esHoy()){ if(!falloPasos && !falloRegistro) S.arranque = false; }
+    else if(!falloPasos){ HIST_CARGADO = true; pintarDia(); }
+    render();
+  };
 
   // La primera consulta tarda unos segundos (RDTOut devuelve el mes completo).
   // Sin este aviso la pantalla queda en blanco y parece que no funciona.

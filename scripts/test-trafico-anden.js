@@ -1,5 +1,5 @@
 /**
- * test-trafico-anden.js — pruebas del arreglo de consumo del 10-dic-2026.
+ * test-trafico-anden.js — pruebas del arreglo de consumo del 10-dic-2026. ok
  *
  * Qué se prueba, y por qué cada una existe:
  *   1. La ventana larga es UN tramo. Dos tramos con presupuesto corto es la

@@ -1,5 +1,5 @@
 /**
- * guias-fetch.js — lado REDTEC del cruce: lo que el camión declara llevar.
+ * guias-fetch.js — lado REDTEC del cruce: lo que el camión declara llevar. version 10-12-2026
  *
  * FUENTE: RDTOut /api/RDTOut/OpsXRangoFechas, el MISMO endpoint que ya usan
  * m3link-viajes-proxy, consulta-transporte y transportes-pagos. No hace falta

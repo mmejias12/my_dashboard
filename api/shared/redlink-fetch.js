@@ -106,6 +106,69 @@ function esDeRed(e) {
 let _tok = { valor: null, vence: 0, refresco: null, refrescoVence: 0, sesiones: 0, refrescos: 0 };
 let _enVuelo = null;          // candado: N llamadas en paralelo = UN solo login
 
+// ============================================================================
+//  CONTADOR DE TRAFICO DEL PROCESO
+//
+//  POR QUE EXISTE. El 10-dic Holux mostro dos consultas nuestras con 708 y 661
+//  repeticiones en un dia, 13,0 GB entre las dos, y no pudimos confirmarlo ni
+//  desmentirlo con numeros propios: consultarRedlink ya devolvia bytes en su
+//  resultado, pero shared/ops-fetch.js se queda solo con r.filas y lo tira. O
+//  sea: el camino de las Functions —el anden, el calendario, los tableros—
+//  nunca se midio, y los 44 GB/mes que habiamos informado contaban SOLO los
+//  backfills programados. Subestimado nueve veces.
+//
+//  Este contador vive en el modulo, asi que cuenta TODO lo que sale por este
+//  cliente, venga de donde venga, incluidos los reintentos y los cuerpos de
+//  error: esos tambien bajaron por el cable y tambien se facturan.
+//
+//  Es por instancia y se reinicia cuando la Function recicla. No pretende ser
+//  contabilidad: pretende que la proxima discusion sobre consumo tenga una
+//  cifra nuestra al lado de la de ellos.
+// ============================================================================
+let _trafico = { llamadas: 0, fallidas: 0, bytes: 0, bytesRed: 0, desde: Date.now() };
+
+function medir(m, opts) {
+  _trafico.bytes    += m.bytes || 0;
+  _trafico.bytesRed += m.bytesRed || 0;
+  if (opts && opts.onMedida) opts.onMedida(m);
+}
+
+/* bytes    = JSON ya descomprimido, siempre disponible.
+   bytesRed = content-length, lo que viajo por el cable. Hoy el portal responde
+              sin gzip, asi que los dos coinciden; si algun dia lo habilitan,
+              bytesRed es el que se factura. */
+function estadoTrafico() {
+  return { llamadas: _trafico.llamadas, fallidas: _trafico.fallidas,
+           bytes: _trafico.bytes, bytesRed: _trafico.bytesRed,
+           desde: _trafico.desde, ms: Date.now() - _trafico.desde };
+}
+function reiniciarTrafico() {
+  _trafico = { llamadas: 0, fallidas: 0, bytes: 0, bytesRed: 0, desde: Date.now() };
+}
+
+// ---- cierre de sesion al apagarse ------------------------------------------
+// MEDIDO el 10-dic en el Keycloak del portal: 22 sesiones abiertas del usuario
+// mmesias, todas del cliente apiportalredtec, iniciadas entre 9:18 y 10:16 y
+// desde 22 IP distintas. No son 22 personas: es UNA sesion por instancia de
+// Function, que queda viva porque cerrarSesion() solo la llaman los procesos
+// que terminan (backfill, rollups) y una Function no "termina", la reciclan.
+//
+// SIGTERM es la senal con la que el host apaga la instancia, y ahi si hay algo
+// que hacer. A proposito NO se engancha 'beforeExit': en un host que sigue vivo
+// puede dispararse entre pedidos, y cerrar la sesion ahi forzaria un
+// grant_type=password nuevo en el pedido siguiente — o sea MAS sesiones, justo
+// lo contrario. Mejor esfuerzo: cerrarSesion() nunca lanza.
+let _hookSalida = false;
+function registrarCierreAlSalir() {
+  if (_hookSalida) return;
+  _hookSalida = true;
+  const cerrar = () => { try { cerrarSesion().catch(() => {}); } catch (e) {} };
+  try {
+    process.once('SIGTERM', cerrar);
+    process.once('SIGINT', cerrar);
+  } catch (e) { /* entorno sin senales: no es critico */ }
+}
+
 function faltantes() {
   return ['REDLINK_CLIENT_SECRET', 'REDLINK_USER', 'REDLINK_PASS'].filter(k => !process.env[k]);
 }
@@ -172,6 +235,7 @@ async function renovar() {
     scope: 'openid'
   });
   _tok.sesiones++;             // ESTA es la que abre sesion en Keycloak
+  registrarCierreAlSalir();    // hay sesion que cerrar: engancha SIGTERM una vez
   return guardar(j);
 }
 
@@ -323,16 +387,19 @@ function traducir(reg) {
 async function unIntento(url, t, cortarEnMs, opts) {
   let tk = await token(false);
   const agente = agenteDe(opts && opts.agente);
-  const pedir = clave => fetch(url, {
-    headers: { Authorization: 'Bearer ' + clave, Accept: 'application/json',
-               'User-Agent': agente },
-    signal: AbortSignal.timeout(cortarEnMs)
-  });
+  const pedir = clave => {
+    _trafico.llamadas++;      // una peticion al portal, termine bien o mal
+    return fetch(url, {
+      headers: { Authorization: 'Bearer ' + clave, Accept: 'application/json',
+                 'User-Agent': agente },
+      signal: AbortSignal.timeout(cortarEnMs)
+    });
+  };
   let r = await pedir(tk);
   if (r.status === 401) {                      // el token pudo vencer a mitad de camino
     // El 401 tambien bajo por el cable; se cuenta antes de reintentar.
     const c401 = await r.text().catch(() => '');
-    if (opts && opts.onMedida) opts.onMedida({ bytes: Buffer.byteLength(c401, 'utf8'), bytesRed: 0 });
+    medir({ bytes: Buffer.byteLength(c401, 'utf8'), bytesRed: 0 }, opts);
     tk = await token(true);
     r = await pedir(tk);
   }
@@ -340,7 +407,7 @@ async function unIntento(url, t, cortarEnMs, opts) {
     const cuerpo = await r.text().catch(() => '');
     // El cuerpo de un error TAMBIEN viajo por el cable y tambien se factura:
     // si no se cuenta, una racha de 500 se ve como trafico cero.
-    if (opts && opts.onMedida) opts.onMedida({ bytes: Buffer.byteLength(cuerpo, 'utf8'), bytesRed: 0 });
+    medir({ bytes: Buffer.byteLength(cuerpo, 'utf8'), bytesRed: 0 }, opts);
     const e = new Error('Redlink respondió HTTP ' + r.status + ' en ' +
       aIso(t.desde) + '..' + aIso(t.hasta) + ' ' + cuerpo.slice(0, 150));
     e.httpStatus = r.status;
@@ -356,9 +423,7 @@ async function unIntento(url, t, cortarEnMs, opts) {
   // siempre esta disponible. Se informan los dos y se dice cual es cual.
   const texto = await r.text();
   const largoRed = Number(r.headers && r.headers.get ? r.headers.get('content-length') : 0) || 0;
-  if (opts && opts.onMedida) {
-    opts.onMedida({ bytes: Buffer.byteLength(texto, 'utf8'), bytesRed: largoRed });
-  }
+  medir({ bytes: Buffer.byteLength(texto, 'utf8'), bytesRed: largoRed }, opts);
   let data;
   try { data = JSON.parse(texto); }
   catch (e) {
@@ -398,6 +463,7 @@ async function traerTramo(bp, t, opts) {
   // El mensaje nombra la ventana, el intento y EL MOTIVO REAL. Antes decía
   // "terminated" y nada más, que no alcanza para decidir si acortar el tramo
   // o si el portal está cortando la conexión.
+  _trafico.fallidas++;
   const e = new Error('Redlink falló en ' + aIso(t.desde) + '..' + aIso(t.hasta) +
     ' tras ' + intentos + ' intento(s) en ' + (Date.now() - t0) + ' ms: ' +
     detalleCausa(ultimo));
@@ -444,11 +510,26 @@ async function consultarRedlink(desdeIso, hastaIso, opts) {
     }
     const ti = Date.now();
     let bytes = 0, bytesRed = 0;
+    /* EL CORTE DEL REQUEST NO PUEDE SOBREVIVIR AL PRESUPUESTO.
+       Este era el agujero caro. El chequeo de arriba es `i > 0`, asi que el
+       PRIMER tramo nunca se revisaba, y traerTramo caia a TIMEOUT_MS (120 s)
+       porque el llamador pasa presupuestoMs pero no timeoutMs. Resultado medido
+       el 10-dic en el log del portal: traerProgramadas, con presupuesto de 22 s,
+       bajaba un tramo de 31 dias completo —16,4 MB, del orden de 70 s— y recien
+       entonces lanzaba "agotado". El memo quedaba sin escribir, asi que no habia
+       caché y la consulta se repetia a cada pasada del anden: 661 veces en un
+       dia, 10,85 GB tirados a la basura.
+       Con el corte acotado al presupuesto, un tramo que no cabe se ABORTA al
+       llegar al limite en vez de bajarse entero para descartarlo despues. */
+    const restanteMs = presup ? Math.max(0, presup - (Date.now() - t0)) : 0;
+    const corteBase  = opts.timeoutMs || TIMEOUT_MS;
+    const corteTramo = restanteMs ? Math.max(1000, Math.min(corteBase, restanteMs))
+                                  : corteBase;
     const lote = await traerTramo(bp, lista[i], {
       reintentos: opts.reintentos,
-      timeoutMs:  opts.timeoutMs,
+      timeoutMs:  corteTramo,
       agente:     opts.agente,
-      restanteMs: presup ? Math.max(0, presup - (Date.now() - t0)) : 0,
+      restanteMs: restanteMs,
       // Suma, no asignacion: si hubo reintentos, el portal nos mando el cuerpo
       // mas de una vez y ESO tambien se facturo. Medir solo el intento bueno
       // seria subestimar justo en el caso que nos conviene.
@@ -470,4 +551,5 @@ async function consultarRedlink(desdeIso, hastaIso, opts) {
 module.exports = { consultarRedlink, traducir, tramos, aUS, aIso, validarIso,
                    faltantes, configurado, TRAMO, BP_DEF,
                    detalleCausa, esDeRed, traerTramo, TIMEOUT_MS, REINTENTOS,
-                   cerrarSesion, estadoToken, LOGOUT_URL, agenteDe };
+                   cerrarSesion, estadoToken, LOGOUT_URL, agenteDe,
+                   estadoTrafico, reiniciarTrafico };

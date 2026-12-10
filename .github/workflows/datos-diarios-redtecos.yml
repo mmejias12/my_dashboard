@@ -33,7 +33,7 @@ on:
     #
     # Por eso: minuto impar (:13) y los tres intentos ADELANTADOS, para que el
     # atraso típico los deje igual dentro de la madrugada. Declarado
-    # 03:13 / 06:13 / 08:13 de Chile.
+    # 03:13 / 06:13 / 08:13 de Chile.update 10-12-26
     - cron: '13 6,9,11 * * *'
   workflow_dispatch:
     inputs:
@@ -61,7 +61,7 @@ permissions:
 jobs:
   actualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       OS_STORAGE_CONN: ${{ secrets.OS_STORAGE_CONN }}
       REDTEC_API_KEY: ${{ secrets.REDTEC_API_KEY }}
@@ -123,6 +123,7 @@ jobs:
       # Escribe en su propio contenedor (redtec-os-operaciones); no toca lo demás.
       - name: 2b) Operaciones del pool (Redlink → Blob)
         env:
+          OS_BACKFILL_TRAMO_DIAS: '10'
           REDLINK_USER:          ${{ secrets.REDLINK_USER }}
           REDLINK_PASS:          ${{ secrets.REDLINK_PASS }}
           REDLINK_CLIENT_SECRET: ${{ secrets.REDLINK_CLIENT_SECRET }}

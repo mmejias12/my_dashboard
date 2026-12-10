@@ -137,11 +137,57 @@ const VIVO_MS = Math.max(5000, Number(process.env.GUIAS_VIVO_MS) || 12000);
        1 día de ingreso →  3,1 s /   837 filas
       11 días           →  7,0 s / 6.974 filas
       16 días           →  8,9 s / 9.585 filas
-   O sea 35 días son del orden de 15 s, una vez cada PROG_MS por instancia,
-   dentro del corte de 45 s de Static Web Apps. */
-const PROG_DIAS = Math.max(0, Number(process.env.GUIAS_PROG_DIAS) || 35);
-const PROG_MS   = Math.max(0, Number(process.env.GUIAS_PROG_MS) || 900000);
+   O sea 35 días eran del orden de 15 s, una vez cada PROG_MS por instancia,
+   dentro del corte de 45 s de Static Web Apps.
+
+   ── POR QUÉ HOY SON 7 Y NO 35 (corregido el 10-dic-2026) ─────────────────
+
+   Esa medición dejó de ser cierta y el costo se disparó sin que nadie tocara
+   una línea. La cadena, reconstruida contra el log del propio portal:
+
+     · 35 días pide una ventana de 36, y REDLINK_TRAMO_DIAS es 31, así que
+       tramos() la parte en DOS: [hoy-35 .. hoy-5] y [hoy-4 .. hoy]. Hoy eso
+       emite exactamente ?fechainicio=11-05-2026&fechafin=12-05-2026.
+     · El 2-nov los dos tramos cabían en el presupuesto de 22 s, la consulta
+       terminaba y SE GUARDABA en el memo: 4 consultas por hora por instancia.
+     · Redlink se puso lento —14 días tardan 26 s medidos el 9-dic—, así que
+       el primer tramo solo ya pasa los 22 s. Al llegar al segundo se lanza
+       "agotado", el catch devuelve vacío y memoProg.set NUNCA SE EJECUTA.
+       Sin caché, la consulta vuelve a salir a cada pasada del andén.
+     · Medido por Holux el 10-dic: 661 consultas de esa URL en un día,
+       10.851 MB, todos descartados. Más la cola viva, 13,0 GB en el día.
+
+   O sea: la red de seguridad que este bloque puso el 2-nov llevaba semanas
+   devolviendo vacío SIEMPRE, y costando 10,85 GB diarios por no estar
+   cacheando su propio fracaso.
+
+   7 días es la ventana que de verdad funciona hoy: un tramo único, 12 s
+   medidos el 10-dic contra producción, cabe en el presupuesto, termina y
+   queda en caché. Y lo que 7 días no alcanzan a cubrir ya no hace falta
+   buscarlo acá: el blob lo reescribe el backfill con 45 días desde Redlink
+   tres veces al día. Este bloque nació porque el 2-nov el blob venía del
+   RDTOut muerto; esa causa está resuelta.
+
+   Si algún día hay que volver a subirlo, subir también
+   GUIAS_PROG_PRESUPUESTO_MS y comprobar que la ventana sigue siendo UN tramo
+   (ventana <= REDLINK_TRAMO_DIAS): dos tramos con presupuesto corto es
+   justamente lo que produjo este desastre. */
+const PROG_DIAS = Math.max(0, Number(process.env.GUIAS_PROG_DIAS) || 7);
+/* CADA 6 HORAS, NO CADA 15 MINUTOS.
+   Esta ventana mira emisiones ingresadas dias o semanas antes: no cambia de
+   minuto a minuto, y el cierre del dia —lo unico que si se mueve rapido— lo
+   trae la cola viva, que sigue con su propio memo de 60 s.
+   OJO ANTES DE BAJARLO: el 10-dic se le informo a Holux que esta consulta pasa
+   a ejecutarse una vez cada 6 horas por proceso. Subir la frecuencia aca es
+   romper un compromiso escrito con el proveedor del portal, en medio de una
+   discusion de facturacion por trafico. Si hace falta mas frescura, la via es
+   compartir el memo entre instancias (blob), no acortar el intervalo. */
+const PROG_MS   = Math.max(0, Number(process.env.GUIAS_PROG_MS) || 21600000);
 const PROG_PRESUPUESTO_MS = Math.max(5000, Number(process.env.GUIAS_PROG_PRESUPUESTO_MS) || 22000);
+/* Cuánto se espera antes de reintentar una ventana que falló. Es el tope de
+   daño: aunque la ventana vuelva a no caber en el presupuesto, el portal ve
+   una consulta cada 5 minutos en vez de una por pasada del andén. */
+const PROG_FALLA_MS = Math.max(0, Number(process.env.GUIAS_PROG_FALLA_MS) || 300000);
 /* La ventana larga sólo tiene sentido para los días RECIENTES. Un día cerrado
    hace una semana ya está completo en el blob, así que pedirle a Redlink 35
    días de ingreso para consultarlo es puro costo: medido en producción, la
@@ -159,6 +205,7 @@ function hoyCL() {
 
 const memo = new Map();
 const memoProg = new Map();
+const memoFalla = new Map();   // ventanas que no cupieron: ver PROG_FALLA_MS
 
 /* El registro Redlink crudo pesa y no lo usa nadie de este lado; sacarlo antes
    de guardar en el memo es lo que hace que caber 35 días de ingreso en memoria
@@ -188,10 +235,29 @@ async function traerProgramadas(hasta) {
   const guardado = memoProg.get(clave);
   if (guardado && ahora - guardado.ts < PROG_MS) return guardado.filas;
 
-  let filas;
-  try { filas = sinRl(await consultarOps(desdeIng, hasta, { presupuestoMs: PROG_PRESUPUESTO_MS })); }
-  catch (e) { return guardado ? guardado.filas : []; }
+  /* CACHÉ NEGATIVA. Sin esto, una ventana que no cabe en el presupuesto se
+     reintenta en CADA pasada del andén —una por minuto por instancia— y cada
+     reintento baja el tramo entero para descartarlo. Eso fue lo que generó los
+     10,85 GB del 10-dic. El fracaso también se recuerda. */
+  const falla = memoFalla.get(clave);
+  if (falla && ahora - falla.ts < PROG_FALLA_MS) return guardado ? guardado.filas : [];
 
+  let filas;
+  try {
+    /* timeoutMs además de presupuestoMs: sin él, traerTramo cae a TIMEOUT_MS
+       (120 s) y un solo tramo puede correr seis veces lo que dura el
+       presupuesto antes de que a nadie le sirva el resultado. */
+    filas = sinRl(await consultarOps(desdeIng, hasta, {
+      presupuestoMs: PROG_PRESUPUESTO_MS,
+      timeoutMs:     PROG_PRESUPUESTO_MS
+    }));
+  } catch (e) {
+    memoFalla.set(clave, { ts: ahora, motivo: e.message });
+    for (const [k, v] of memoFalla) if (ahora - v.ts > PROG_FALLA_MS * 4) memoFalla.delete(k);
+    return guardado ? guardado.filas : [];
+  }
+
+  memoFalla.delete(clave);
   memoProg.set(clave, { ts: ahora, filas });
   for (const [k, v] of memoProg) if (ahora - v.ts > PROG_MS * 2) memoProg.delete(k);
   return filas;
@@ -371,6 +437,19 @@ async function obtenerGuias(desde, hasta) {
         OPERACIONES_DESPACHO.includes(g.operacion.toLowerCase())));
 }
 
+/* Estado de la ventana larga, para poder responder "¿la red de seguridad está
+   sirviendo?" sin leer el log. Con 35 días estuvo semanas en ventanas:0 y
+   fallas creciendo, y nadie lo vio porque no había dónde mirarlo. */
+function estadoProgramadas() {
+  const vivas = [];
+  for (const [k, v] of memoProg) vivas.push({ ventana: k, filas: v.filas.length, edadMs: Date.now() - v.ts });
+  const fallas = [];
+  for (const [k, v] of memoFalla) fallas.push({ ventana: k, motivo: v.motivo, edadMs: Date.now() - v.ts });
+  return { dias: PROG_DIAS, soloDias: PROG_SOLO_DIAS, presupuestoMs: PROG_PRESUPUESTO_MS,
+           memoMs: PROG_MS, fallaMs: PROG_FALLA_MS, ventanas: vivas, fallas: fallas };
+}
+
 module.exports = { obtenerGuias, traerFilas, normalizarPatente, clasificar,
   PALLETS_POR_FILA, OPERACIONES_DESPACHO, VIVO_DIAS, MEMO_MS, VIVO_MS,
-  traerProgramadas, PROG_DIAS, PROG_MS, PROG_PRESUPUESTO_MS, PROG_SOLO_DIAS, hoyCL };
+  traerProgramadas, PROG_DIAS, PROG_MS, PROG_PRESUPUESTO_MS, PROG_SOLO_DIAS,
+  PROG_FALLA_MS, estadoProgramadas, hoyCL };

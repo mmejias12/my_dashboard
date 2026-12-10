@@ -28,7 +28,7 @@ const { mil, conSigno, pct, pct1, esc, clasePos, esNumero, sinBom,
         svgFlujoDia, svgNivelDia, tablaDeDias, sinCierreDeScript, jsonSeguro,
         serieCompacta, rehidratar, altoVisible, ejeDeDias, MESES } = T;
 
-const OPCIONES = ['datos', 'salida'];
+const OPCIONES = ['datos', 'salida', 'ubicaciones'];
 
 /*  EL RECORRIDO DEL PALLET.
  *
@@ -586,6 +586,72 @@ function sociosHtml(p, rotulo, nota) {
          (p.residuo ? 'Hay <b>' + mil(p.residuo) + '</b> más en la bodega que ninguna ubicación ' +
                       'atribuye a un socio. ' : '') +
          esc(nota || '') + '</p></details>';
+}
+
+/*  DESGLOSE POR BODEGA · DE DONDE SALE Y POR QUE VA APARTE
+ *
+ *  QUE CONTESTA. "Los 8.033 de Demaria, ¿en cuál de sus bodegas están?" — la
+ *  pregunta que hace alguien con el teléfono en la mano parado en un recinto,
+ *  a punto de contar.
+ *
+ *  POR QUE NO SALE DE LO NUESTRO. El cockpit calcula el nivel de cada socio
+ *  como semilla(31-12-2025) + movimientos. La semilla es POR SOCIO: la
+ *  ubicación se suelta en deltaDiario(). Para Demaria el 77% del saldo de hoy
+ *  viene de esa semilla, así que repartirlo por movimiento sería inventar tres
+ *  cuartas partes del número. El reparto real sólo lo tiene SAP, en el saldo
+ *  por ubicación (OIBQ), y ese acceso todavía no es nuestro.
+ *
+ *  POR QUE VA EN UN BLOQUE APARTE Y NO DENTRO DE LA TABLA DE SOCIOS. Son dos
+ *  cosas con distinta naturaleza y distinta fecha:
+ *    · el nivel del socio es una SERIE, se recalcula cada día y el cajón deja
+ *      elegir el día;
+ *    · el desglose es una FOTO de un día, la del corte que entregó TI.
+ *  Meterlo en la misma tabla los haría parecer el mismo dato. Además
+ *  pintarSociosAlDia() reescribe `.socw` entero al cambiar de día: adentro, el
+ *  desglose desaparecería al primer toque. Como hermano con su propio
+ *  data-socios, el mismo toggle de pata lo muestra y nada lo borra.
+ *
+ *  LA FECHA VA EN EL TÍTULO, NO EN UNA NOTA AL PIE. Si el corte es de otro día
+ *  que el de la página, los dos totales no tienen por qué coincidir, y quien
+ *  está en terreno tiene que ver eso antes que el número.  */
+/*  La foto por ubicacion. En el build la fija pagina(); en el navegador viaja
+ *  como var del paquete, para que tarjetaHtml() dibuje lo mismo al re-pintar.
+ *  null = no hay corte cargado y el bloque sencillamente no existe. */
+let UBIC_SOCIO = null;
+
+function desgloseBodegasHtml(ubic, socios, pata) {
+  if (!ubic || !ubic.socios || !socios || !socios.top || !socios.top.length) return '';
+  const corte = String(ubic.corte || '').slice(0, 10);
+  const bloques = [];
+  for (const s of socios.top) {
+    const u = ubic.socios[String(s.cod || '').trim()];
+    if (!u || !u.bodegas || !u.bodegas.length) continue;
+    const conSaldo = u.bodegas.filter(b => Number(b.pallets) > 0);
+    const enCero   = u.bodegas.length - conSaldo.length;
+    const tot = u.bodegas.reduce((a, b) => a + (Number(b.pallets) || 0), 0);
+    /*  SI EL TOTAL DE LA FOTO NO ES EL DE HOY, SE DICEN LOS DOS. Callarlo
+     *  dejaría a alguien sumando una columna que no da el número de arriba. */
+    const desfase = (s.nivel != null && tot !== s.nivel)
+      ? '<p class="mut">Al ' + fechaCl(corte) + ' eran <b>' + mil(tot) + '</b>; hoy el cockpit ' +
+        'le cuenta <b>' + mil(s.nivel) + '</b>. La diferencia es el movimiento posterior al corte.</p>'
+      : '';
+    const filas = u.bodegas.map(b =>
+      '<tr' + (Number(b.pallets) > 0 ? '' : ' class="m"') + '><td>' + esc(b.nom) + '</td>' +
+      '<td class="num">' + mil(Number(b.pallets) || 0) + '</td></tr>').join('');
+    bloques.push('<details class="bodp"><summary><span>' + esc(s.nom) + '</span>' +
+      '<b>' + mil(tot) + '</b></summary>' +
+      '<table class="bodm"><tbody>' + filas + '</tbody></table>' + desfase +
+      '<p class="mut">' + conSaldo.length + ' bodega' + (conSaldo.length === 1 ? '' : 's') +
+      ' con saldo' + (enCero ? ' y ' + enCero + ' en cero, que también hay que contar' : '') +
+      '.</p></details>');
+  }
+  if (!bloques.length) return '';
+  return '<div class="desgw" data-socios="' + esc(pata) + '" hidden>' +
+    '<details class="socp"><summary><span>Desglose por bodega' +
+    (corte ? ' \u00b7 al ' + fechaCl(corte) : '') + '</span>' +
+    '<b>' + bloques.length + '</b></summary>' + bloques.join('') +
+    '<p class="mut">Saldo por ubicación de SAP entregado por TI. No se recalcula con el ' +
+    'cierre diario: la fecha del título es la del corte.</p></details></div>';
 }
 
 /*  EL CABEZAL DEL CALENDARIO: qué pata se está mirando y en qué mes.
@@ -1639,6 +1705,16 @@ table.desg.ref tbody td{opacity:.8}
     calendario, y diez filas mas lo vuelven una pantalla de scroll para quien
     no vino a esto. */
 .socw{margin-top:14px}
+.desgw{margin-top:10px}
+.bodp{margin:8px 0 0;padding:8px 10px;border:1px solid var(--bd,#2a2a2a);border-radius:8px}
+.bodp>summary{display:flex;justify-content:space-between;gap:12px;cursor:pointer;
+  font-weight:600;align-items:baseline}
+.bodp>summary>b{font-variant-numeric:tabular-nums}
+.bodm{width:100%;border-collapse:collapse;margin-top:8px}
+.bodm td{padding:7px 4px;border-top:1px solid var(--bd,#2a2a2a);font-size:14px}
+.bodm td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bodm tr.m td{opacity:.55}
+@media (max-width:600px){.bodm td{padding:9px 4px;font-size:15px}}
 details.socp{border-top:1px solid var(--line);padding-top:4px}
 details.socp>summary{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
   cursor:pointer;list-style:none;padding:6px 0;font:700 10.5px Inter;letter-spacing:.4px;
@@ -2432,6 +2508,8 @@ function desgloseHtml(c) {
       const b = sociosHtml(c.socios[k], 'Quién tiene estos pallets',
                            (c.sociosNota && c.sociosNota[k]) || '');
       if (b) H.push('<div class="socw" data-socios="' + esc(k) + '" hidden>' + b + '</div>');
+      const dg = desgloseBodegasHtml(UBIC_SOCIO, c.socios[k], k);
+      if (dg) H.push(dg);
     }
   }
   if (c.cal) {
@@ -2453,7 +2531,10 @@ function desgloseHtml(c) {
  *  con un cuadro roto. */
 const LOGO_R = require('./marca-redtec.js').logoR;
 
-function pagina(d) {
+function pagina(d, ubic) {
+  /*  Se fija ANTES de armar nada: tarjetaHtml() la lee al vuelo, y dejarla
+   *  para despues dibujaria la primera carta sin desglose. */
+  UBIC_SOCIO = ubic || null;
   const serie = (d && d.planta_dias) || [];
   const bodegas = bodegasDelCockpit(serie);
   const m = matrizPlantaEtapa(bodegas);
@@ -2745,14 +2826,16 @@ function script(serie, mes0, desg, aper, datos) {
                matrizPlantaEtapa, matrizHtml, filaCartera, listaHtml, chipEstado,
                titular, contarSalud, nivelDiarioDePlanta, ultimaSemana,
                diasDeArreglo, serieDelPool, mesesComunes, serieDeCalendario,
-               chipsDeMesHtml, cabezalDeCalHtml, mayoresDePata, sociosHtml, fechaCl, hastaElDia,
+               chipsDeMesHtml, cabezalDeCalHtml, mayoresDePata, sociosHtml, desgloseBodegasHtml,
+               fechaCl, hastaElDia,
                nivelAlDia, pataAlDia, pintarSociosAlDia,
                diaDeSemana, mesDelCalendario, calendarioDeMes, filasDelDia, pieDeDia,
                capital, transitoDePlanta, trioDeTransito,
                notaDeDia, calendarioHtml, pintarDia, pintarMes, pintarPata,
                cierreDeBodegaEn, grillaBodegasHtml, infoHtml, queEs,
                serieDelPeriodo, tarjetas, tarjetaHtml];
-  const cuerpo = 'var MESES = ' + jsonSeguro(MESES) + ';\n' +
+  const cuerpo = 'var UBIC_SOCIO = ' + jsonSeguro(UBIC_SOCIO || null) + ';\n' +
+    'var MESES = ' + jsonSeguro(MESES) + ';\n' +
     'var ETAPAS = ' + jsonSeguro(ETAPAS) + ';\n' +
     'var DIA_CORTO = ' + jsonSeguro(DIA_CORTO) + ';\n' +
     'var QUE_ES = ' + jsonSeguro(QUE_ES) + ';\n' +
@@ -3015,11 +3098,22 @@ function main() {
   }
   const rDat = opcion('datos', 'data/datos-stock.json');
   const rSal = opcion('salida', 'cockpit-pool.html');
+  /*  ENTRADA OPCIONAL, igual que --planta= en armar-tablero-stock. Si no esta,
+   *  la pagina sale identica a la de antes: un corte que no llego no puede
+   *  dejar al area sin cockpit. */
+  const rUbi = opcion('ubicaciones', '');
   const d = leerJson(rDat);
   // Fallar cerrado: sin el json no hay pagina. Una pagina a medias se lee como
   // una pagina al dia.
   if (!d) { console.error('Falta ' + rDat + '. Corre antes armar-tablero-stock.js.'); process.exit(1); }
-  require('fs').writeFileSync(rSal, pagina(d), { encoding: 'utf8' });
+  let ubic = null;
+  if (rUbi) {
+    ubic = leerJson(rUbi);
+    if (!ubic) console.error('AVISO: no encontre ' + rUbi + '; el cockpit sale sin desglose por bodega.');
+    else console.log('  desglose por bodega: ' +
+      Object.keys((ubic && ubic.socios) || {}).length + ' socio(s), corte ' + (ubic.corte || 'sin fecha'));
+  }
+  require('fs').writeFileSync(rSal, pagina(d, ubic), { encoding: 'utf8' });
   const bs = bodegasDelCockpit(d.planta_dias || []);
   console.log('Cockpit armado.');
   console.log('  pool ' + mil(d.pool) + '  ·  ' + bs.length + ' estaciones  ·  ' +
@@ -3053,7 +3147,8 @@ module.exports = { ETAPAS, GLIFO, ORDEN_SALUD, HITOS, CSS,
                    notaDeDia, calendarioHtml, pintarDia, pintarMes,
                    pintarPata, cierreDeBodegaEn, grillaBodegasHtml, infoHtml, queEs, QUE_ES,
                    DIA_CORTO, diasDeArreglo, serieDelPool, mesesComunes, serieDeCalendario,
-                   chipsDeMesHtml, cabezalDeCalHtml, mayoresDePata, sociosHtml, fechaCl, hastaElDia,
+                   chipsDeMesHtml, cabezalDeCalHtml, mayoresDePata, sociosHtml, desgloseBodegasHtml,
+                   fechaCl, hastaElDia,
                    nivelAlDia, pataAlDia, pintarSociosAlDia,
                    titular, tarjetas, decisiones, diasHasta, hitos,
                    desglose, composiciones, desgloseHtml, porRecorrido,

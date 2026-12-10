@@ -99,6 +99,10 @@ h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.01em}
        padding:6px 3px 0;display:flex;align-items:baseline;gap:8px}
 .grupo b{color:var(--text-2);font-weight:600}
 .grupo .exp{font-size:11px;letter-spacing:0;text-transform:none;color:var(--muted)}
+.grupo.plegable{cursor:pointer;border-radius:7px;padding:7px 6px 7px 4px;margin-top:4px}
+.grupo.plegable:hover{background:var(--surface-2)}
+.grupo.plegable:focus-visible{outline:2px solid var(--series-1);outline-offset:2px}
+.grupo .chev{display:inline-block;width:12px;color:var(--text-2);font-size:11px}
 
 /* ---------- evento ---------- */
 .ev{background:var(--surface-2);border:1px solid var(--line);border-left:2px solid var(--good);border-radius:10px;padding:10px 13px;display:flex;align-items:center;gap:12px;animation:entra .3s ease;cursor:pointer}
@@ -553,6 +557,9 @@ const S = {
   atendidas: new Set(),     // marcadas por el operador (sobreviven a la recarga)
   retenidos: new Set(),
   registro: {},             // bitácora del servidor: carga_id -> estado vigente
+  // El grupo de despachos sin registro de cámara arranca plegado: no es
+  // trabajo del andén. Se recuerda la elección de quien mira la pantalla.
+  verSinCamara: (()=>{ try{ return localStorage.getItem('anden_ver_sincamara')==='1'; }catch(e){ return false; } })(),
   registroVivo: null,       // ¿la bitácora responde? null = todavía no se sabe
   pendientes: [],           // confirmaciones que no alcanzaron a llegar al servidor
   usuario: null,            // quién está mirando, según /.auth/me
@@ -1660,7 +1667,6 @@ function render(){
   // Las que el supervisor ya dio por salidas no se muestran: el punto de
   // aceptarlas es que la columna deje de acumular camiones que ya no están.
   const sinCamara = S.esperando.filter(g=>g.despacho_cerrado && !guiaAceptada(g));
-  const aceptadas = S.esperando.filter(g=>g.despacho_cerrado && guiaAceptada(g)).length;
 
   // --- KPIs de la jornada ---
   // Los pasos que no son despacho no entran en el conteo de la jornada: si
@@ -1737,17 +1743,37 @@ function render(){
       </div>`;
     }).join('');
 
+  /* UN DESPACHO YA CONFIRMADO NO ES TRABAJO DEL ANDÉN.
+     Redlink confirma el cierre DESPUÉS de que el camión salió, así que esas
+     guías no esperan a nadie: lo que falta es el registro de la cámara, que es
+     un problema de cobertura y no del andén. Ocupaban la columna como si
+     fueran pendientes. Ahora el grupo nace plegado: queda el número a la
+     vista — que es la medición que no queremos perder — y las tarjetas se
+     abren sólo cuando alguien va a revisarlas o a aceptarlas. */
+  const abierto = S.verSinCamara;
   $('#esperando').innerHTML = (porSalir.length + sinCamara.length) ? [
     porSalir.length ? `<div class="grupo"><b>Por salir</b> · ${porSalir.length}
       <span class="exp">el despacho aún no se cierra en Redlink</span></div>` + tarjetas(porSalir) : '',
-    sinCamara.length ? `<div class="grupo"><b>Sin registro de cámara</b> · ${sinCamara.length}
-      <span class="exp">despachados y confirmados en Redlink; el camión ya salió${
-        aceptadas ? ` · ${aceptadas} ya aceptada${aceptadas>1?'s':''}` : ''}</span></div>` + tarjetas(sinCamara) : '',
+    sinCamara.length ? `<div class="grupo plegable" id="g-sincam" role="button" tabindex="0"
+        aria-expanded="${abierto}" title="${abierto?'Ocultar':'Ver'} los despachos sin registro de cámara">
+      <span class="chev">${abierto?'▾':'▸'}</span><b>Sin registro de cámara</b> · ${sinCamara.length}
+      <span class="exp">ya salieron y están confirmados en Redlink${abierto?'':' · clic para revisarlos'}</span></div>`
+      + (abierto ? tarjetas(sinCamara) : '') : '',
   ].join('') : (S.guiasCaidas
       ? `<div class="vacio" style="color:var(--warning)">No se pudieron cargar las guías de Redlink.<br>
            <span style="color:var(--muted)">Los pasos de la cámara de la derecha siguen registrándose.</span></div>`
-      : `<div class="vacio">Todas las emisiones del período tienen su paso registrado${
-          aceptadas ? ` · ${aceptadas} salida${aceptadas>1?'s':''} aceptada${aceptadas>1?'s':''} sin registro de cámara` : ''}</div>`);
+      : `<div class="vacio">Todas las emisiones del período tienen su paso registrado</div>`);
+
+  const gsc = $('#g-sincam');
+  if(gsc){
+    const alternar = ()=>{
+      S.verSinCamara = !S.verSinCamara;
+      try{ localStorage.setItem('anden_ver_sincamara', S.verSinCamara ? '1' : '0'); }catch(e){}
+      render();
+    };
+    gsc.onclick = alternar;
+    gsc.onkeydown = e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); alternar(); } };
+  }
 
   // --- feed de pasos ---
   $('#cnt-ev').textContent = S.eventos.length;

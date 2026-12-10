@@ -1,5 +1,5 @@
 // ============================================================================
-//  shared/redlink-fetch.js  ·  Cliente único de la API del portal (Holux)
+//  shared/redlink-fetch.js  ·  Cliente único de la API del portal (Holux) version 10-12-2026
 //
 //  Fuente ÚNICA para hablar con Redlink. La usan api/redlink-ops (el endpoint
 //  explícito, para probar) y api/ops + shared/ops-fetch.js (el camino normal,

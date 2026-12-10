@@ -93,6 +93,7 @@ jobs:
 
       - name: Operaciones del pool (Redlink → Blob)
         env:
+          OS_BACKFILL_TRAMO_DIAS: '10'
           OS_STORAGE_CONN:       ${{ secrets.OS_STORAGE_CONN }}
           REDLINK_USER:          ${{ secrets.REDLINK_USER }}
           REDLINK_PASS:          ${{ secrets.REDLINK_PASS }}

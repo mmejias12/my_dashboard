@@ -18,6 +18,7 @@
 'use strict';
 
 const { BlobServiceClient } = require('@azure/storage-blob');
+const etapas = require('./etapas.js');
 // Reutilizamos dedup y diasDeOp de cache-ops: un solo criterio para todo el ops
 // path (dedupe por nroPedido, día por las tres fechas del contrato RDT).
 const { dedup, diasDeOp } = require('./cache-ops.js');
@@ -65,7 +66,18 @@ async function leerDia(container, fecha, opts) {
     // sinRl: soltar el registro crudo (_rl) de cada fila APENAS se parsea el día.
     // En un rango largo, arrastrar el _rl de todos los días hasta el final revienta
     // la memoria de la Function; soltándolo por día el acumulado queda liviano.
-    if (opts && opts.sinRl) for (const o of arr) { if (o && o._rl !== undefined) delete o._rl; }
+    // Dos cosas en UNA sola pasada sobre el día, porque recorrer 160 mil filas
+    // dos veces para hacer dos cosas chicas se nota en un rango largo.
+    const soltarRl = !!(opts && opts.sinRl);
+    for (const o of arr) {
+      if (!o) continue;
+      if (soltarRl && o._rl !== undefined) delete o._rl;
+      // El blob guarda el nombre de etapa que Redlink usaba el día que se
+      // escribió, y ese catálogo cambió en septiembre de 2026. Se traduce acá,
+      // al SERVIR, y no reescribiendo los blobs: así el histórico queda intacto
+      // y el mapeo se puede corregir o sacar sin volver a tocar 1.372 archivos.
+      etapas.aplicarAFila(o);
+    }
     return arr;
   } catch (e) {
     if (/BlobNotFound|ContainerNotFound|AuthenticationFailed/.test(e.message)) return null;
@@ -99,6 +111,6 @@ async function leerRango(container, desde, hasta, opts) {
 }
 
 module.exports = {
-  getContainer, hayStorage, leerDia, leerRango, rangoDias,
+  getContainer, hayStorage, leerDia, leerRango, rangoDias, etapas,
   dedup, diasDeOp, claveBlob, CONTAINER, PREFIJO
 };

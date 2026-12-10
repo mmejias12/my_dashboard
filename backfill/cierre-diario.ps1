@@ -212,9 +212,21 @@ if ($LASTEXITCODE -ne 0) { Muere 'fallo el armado del tablero' }
 #     tablero de detalle ya quedo bien y publicado, que es lo que no se puede
 #     perder. El cockpit se queda con el de ayer y se avisa.
 Paso '6/8' 'armando el cockpit del pool'
-node scripts/armar-cockpit-pool.js `
-  --datos="$dir/datos-stock.json" `
-  --salida='cockpit-pool.html'
+# El desglose por bodega de cada socio es una ENTRADA OPCIONAL: es un corte
+# de saldo por ubicacion que entrega TI (ver scripts/importar-oibq.js), no algo
+# que esta corrida calcule. Si el archivo no esta, el cockpit sale igual sin ese
+# bloque; nunca al reves. Un corte que no llego no puede dejar al area sin cockpit.
+$ubic = Join-Path $dir 'ubicaciones-socio.json'
+if (Test-Path $ubic) {
+  node scripts/armar-cockpit-pool.js `
+    --datos="$dir/datos-stock.json" `
+    --ubicaciones="$ubic" `
+    --salida='cockpit-pool.html'
+} else {
+  node scripts/armar-cockpit-pool.js `
+    --datos="$dir/datos-stock.json" `
+    --salida='cockpit-pool.html'
+}
 if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el armado del cockpit: queda el de la corrida anterior' }
 
 # 7 · la memoria. Sin esto no hay con que comparar mañana, y la comparacion

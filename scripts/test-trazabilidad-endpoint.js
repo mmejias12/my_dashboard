@@ -40,6 +40,7 @@ function planFalso() {
     universoCitas: realPlan.universoCitas,
     coberturaPorFecha: realPlan.coberturaPorFecha,
     diasFaltantes: realPlan.diasFaltantes,
+    archivosCargados: realPlan.archivosCargados,
     leerMes: async (m) => {
       if (REVIENTA) throw new Error('AuthorizationFailure');
       return FILAS.filter(function (f) { return String(f.ts).slice(0, 7) === m; });
@@ -480,6 +481,38 @@ async function correr(S) {
     cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
   });
 
+  pruebaAsync('T55 ?archivos=1 lista lo cargado SIN buscar una cita primero', async function () {
+    // Es la pregunta de logística: "qué reportes se subieron y cuándo". Antes
+    // había que buscar una cita para ver siquiera el nombre de un archivo.
+    FILAS = [ap(dia(5), '42800001', { archivo: 'r-viejo.xlsx' }),
+             ap(dia(2), '42800002', { archivo: 'r-nuevo.xlsx' })];
+    const r = await pedir(S, { archivos: '1' }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+    igual(r.body.archivos.map(function (a) { return a.archivo; }), ['r-nuevo.xlsx', 'r-viejo.xlsx'],
+          'del más nuevo al más viejo:');
+    igual(r.body.total, 2);
+    igual(r.body.archivos[0].recepcionDesde, dia(2), 'con la fecha de recepción del reporte');
+    cierto(!!r.body.archivos[0].ultimaCarga, 'y cuándo se subió');
+  });
+
+  pruebaAsync('T55b los archivos acotan los meses igual que la búsqueda', async function () {
+    FILAS = [ap(dia(2), '42800001')];
+    const r = await pedir(S, { archivos: '1', meses: '99' }, 'GET', null, ['logistica']);
+    igual(r.body.meses, S.MESES_TOPE, 'un 99 se acota al tope, no se cree');
+    const q = await pedir(S, { archivos: '1', meses: '2' }, 'GET', null, ['logistica']);
+    igual(q.body.meses, 2, 'y un valor razonable se respeta');
+  });
+
+  pruebaAsync('T56 los archivos respetan el permiso y el almacenamiento', async function () {
+    FILAS = [ap(dia(2), '42800001')];
+    igual((await pedir(S, { archivos: '1' }, 'GET', null, ['conteos'])).status, 403);
+    HAY = false;
+    const r = await pedir(S, { archivos: '1' }, 'GET', null, ['logistica']);
+    HAY = true;
+    igual([r.body.almacenamiento, r.body.archivos.length], [false, 0]);
+    cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
+  });
+
   pruebaAsync('T50 ?periodo=1 devuelve las filas del período, crudas', async function () {
     // Crudas a propósito: el armado y la deduplicación los hace
     // `filasDeHistorial` del núcleo, que es el módulo que la página ya carga y
@@ -587,6 +620,10 @@ async function correr(S) {
 }
 
 const MUTACIONES = [
+  ['Y56 los archivos no se listan',             /const archivos = planillas\.archivosCargados\(await leerPlanillas\(hoy, mesesA\)\);/, 'const archivos = [];'],
+  ['Y57 los archivos exigen termino de busqueda', /if \(\/\^\(1\|true\|si\|s\u00ed\)\$\/i\.test\(String\(\(req\.query \|\| \{\}\)\.archivos \|\| ''\)\)\) \{/, 'if (false) {'],
+  ['Y58 los archivos no acotan los meses',      /const mesesA = mesesPedidos\(\(req\.query \|\| \{\}\)\.meses\);/, 'const mesesA = 6;'],
+
   ['Y50 el período no filtra por fecha',         /return d >= String\(qp\.desde\) && d <= String\(qp\.hasta\);/, 'return true;'],
   ['Y51 el período corta por el día de carga',   /const d = planillas\.cuando\(f\);\n        return d >= String\(qp\.desde\)/, 'const d = String(f.dia || "");\n        return d >= String(qp.desde)'],
   ['Y52 un período sin fechas se acepta',         /if \(!ok\) return salir\(400, \{ error: 'un período necesita desde y hasta en formato AAAA-MM-DD' \}\);/, ''],

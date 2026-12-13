@@ -5,7 +5,11 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const RAIZ = '/home/claude/w/repo';
+// La raíz es la del PROPIO repo, no una ruta escrita a mano: con un absoluto
+// acá la prueba sirve 404 en cualquier otra máquina —y desde noviembre lo
+// estaba haciendo en ésta— así que pasaba o fallaba por el directorio y no por
+// la página. Las otras tres pruebas de navegador ya lo hacen así.
+const RAIZ = path.join(__dirname, '..');
 let fallos = 0;
 const ok = (c, m) => { if (!c) { fallos++; console.log('  FALLA ' + m); } else console.log('  ok   ' + m); };
 

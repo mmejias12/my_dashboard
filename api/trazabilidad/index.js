@@ -202,11 +202,26 @@ module.exports = async function (context, req) {
     if (/^(1|true|si|sí)$/i.test(String((req.query || {}).citas || ''))) {
       if (!planillas.hayStorage()) {
         return salir(200, { almacenamiento: false, citas: [], desdeHistoria: '', total: 0,
+          cobertura: [], faltan: null,
           aviso: 'el api no tiene almacenamiento configurado: no hay historia de citas' });
       }
       const mesesU = mesesPedidos((req.query || {}).meses);
-      const u = planillas.universoCitas(await leerPlanillas(hoy, mesesU));
-      return salir(200, Object.assign({ almacenamiento: true, meses: mesesU }, u));
+      const filasU = await leerPlanillas(hoy, mesesU);
+      const u = planillas.universoCitas(filasU);
+      // LA COBERTURA va siempre: son unas decenas de filas y es lo que
+      // distingue "ese día no hubo recepción" de "nadie subió el reporte".
+      const cobertura = planillas.coberturaPorFecha(filasU);
+      // `faltan` sólo si piden un rango, y **null** cuando no lo piden: no es lo
+      // mismo "no pregunté por un rango" que "pregunté y no falta ninguno". Con
+      // un arreglo vacío para los dos casos, una pantalla que muestre "sin
+      // huecos" estaría afirmando algo que nadie comprobó.
+      const q = req.query || {};
+      const rango = /^\d{4}-\d{2}-\d{2}$/.test(String(q.desde || '')) &&
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(q.hasta || ''));
+      const faltan = rango ? planillas.diasFaltantes(cobertura, q.desde, q.hasta) : null;
+      return salir(200, Object.assign({ almacenamiento: true, meses: mesesU,
+        cobertura: cobertura, faltan: faltan,
+        desde: rango ? String(q.desde) : '', hasta: rango ? String(q.hasta) : '' }, u));
     }
 
     const t = termino((req.query || {}).q);

@@ -174,6 +174,23 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
 .alarma .crece{flex:1}
 .alarma button{font-size:11.5px;padding:5px 10px}
 
+/* la "i" que explica las cifras y los motivos */
+.ayuda{background:none;border:1px solid var(--line);border-radius:999px;width:22px;height:22px;
+  padding:0;font-size:12px;line-height:1;color:var(--muted);flex-shrink:0;font-weight:600;
+  margin-left:auto}
+.ayuda:hover:not(:disabled){color:var(--text);background:var(--surface-3)}
+.ayuda[aria-expanded="true"]{color:var(--text);border-color:rgba(255,255,255,.28)}
+.leyenda-b{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:13px 15px;
+  background:var(--surface-2);font-size:11.5px;line-height:1.6}
+.leyenda-b[hidden]{display:none}
+.leyenda-b h4{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
+  margin:0 0 7px}
+.leyenda-b h4+dl{margin-bottom:13px}
+.leyenda-b dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline}
+.leyenda-b dt{color:var(--text);font-size:11.5px;font-weight:600;white-space:nowrap}
+.leyenda-b dd{margin:0;color:var(--text-2)}
+.leyenda-b .cierre{margin:0;color:var(--muted)}
+
 .resumen{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
 .resumen .f{display:flex;align-items:baseline;gap:7px;background:var(--surface-2);border:1px solid var(--line);
   border-radius:9px;padding:7px 11px}
@@ -338,7 +355,9 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
 
   <div class="panel" id="p-correo">
     <div class="card">
-      <div class="chead"><span class="eyebrow">Para enviar</span><h2>Correos al cliente</h2></div>
+      <div class="chead"><span class="eyebrow">Para enviar</span><h2>Correos al cliente</h2>
+        <button class="ayuda" id="c-ayuda" aria-expanded="false" aria-controls="c-ley"
+                title="Qué significa cada cifra y cada etiqueta">i</button></div>
       <p>Un correo por cliente con el formato que aprobó logística: todas sus citas del reporte con su total,
       y un cuadro aparte con las diferencias por regularizar. <strong>Se arma sólo cuando el cliente tiene algo
       abierto</strong> &mdash; Walmart declaró de más, hubo pallets rechazados, o una cita no tiene transferencia.
@@ -346,6 +365,7 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
       <p class="nota-regla">El m3link <strong>no envía</strong>: arma el correo y tú lo mandas desde Outlook.
         <span>Para que la tabla y el logo lleguen enteros conviene <b>Ver</b> y copiar desde ahí con Ctrl+A y Ctrl+C.
         <b>Copiar correo</b> es más rápido pero algunas versiones de Outlook pierden la imagen.</span></p>
+      <div class="leyenda-b" id="c-ley" hidden></div>
       <div class="resumen" id="resumen-correo"></div>
       <div class="aviso" id="av-correo"></div>
       <div id="lista-correos"></div>
@@ -1079,6 +1099,60 @@ function pintarCorreos() {
            String(a.cliente).localeCompare(String(b.cliente));
   }).forEach(function (c) { caja.appendChild(tarjetaCorreo(c)); });
 }
+
+/* ── qué significa cada cifra y cada etiqueta ──────────────────────────────
+   Las cinco cifras de arriba y las etiquetas naranjas de cada cliente son
+   vocabulario del cruce, no del área. "Pallets que Walmart no declaró" y
+   "pallets por regularizar" suenan parecido y son lo contrario: uno salió del
+   portal y el retail no lo reporta, el otro el retail lo declaró y no tiene
+   documento. Si se confunden, el cliente recibe el reclamo al revés. */
+var CIFRAS_CORREO = [
+  ['correos por enviar', 'Clientes con algo abierto. Son los que hay que mandar.'],
+  ['clientes sin nada abierto', 'Sus citas calzaron exacto. Igual aparecen abajo, apagados, para que se vea que no se omitió a nadie; a ellos no se les escribe.'],
+  ['pallets por regularizar', 'Walmart declaró MÁS de lo despachado. El cliente tiene que emitir otra transferencia por esa diferencia.'],
+  ['pallets que Walmart no declaró', 'Salieron del portal hacia un CD de Walmart y ningún reporte los nombra. El cliente recupera la POD con el retail.'],
+  ['pallets despachados sin cita', 'Salieron sin número de cita registrado, así que no hay con qué reclamar. Hay que registrar la cita en el portal.']
+];
+var MOTIVOS_CORREO = [
+  ['diferencia por regularizar', 'Walmart declaró más de lo que salió en la transferencia.'],
+  ['pallets rechazados', 'Walmart rechazó pallets de esa recepción; el cliente los gestiona con el retail.'],
+  ['sobrantes sin transferencia', 'Walmart declaró una cita que no tiene transferencia en Redlink: falta el documento.'],
+  ['transferencias que Walmart no declaró', 'Lo contrario: la transferencia salió del portal con su cita y Walmart no la reporta.'],
+  ['transferencias sin número de cita', 'Despachadas a un CD de Walmart sin cita registrada.'],
+  ['sin diferencias', 'Todo calzó. No lleva correo.']
+];
+
+function bloqueLeyenda(titulo, pares) {
+  var out = document.createDocumentFragment();
+  var h = document.createElement('h4'); h.textContent = titulo; out.appendChild(h);
+  var dl = document.createElement('dl');
+  pares.forEach(function (x) {
+    var dt = document.createElement('dt'); dt.textContent = x[0];
+    var dd = document.createElement('dd'); dd.textContent = x[1];
+    dl.appendChild(dt); dl.appendChild(dd);
+  });
+  out.appendChild(dl);
+  return out;
+}
+
+function pintarLeyendaCorreo() {
+  var el = $('c-ley');
+  if (el.childNodes.length) return;                 // se arma una sola vez
+  el.appendChild(bloqueLeyenda('Las cifras de arriba', CIFRAS_CORREO));
+  el.appendChild(bloqueLeyenda('Las etiquetas de cada cliente', MOTIVOS_CORREO));
+  var c = document.createElement('p');
+  c.className = 'cierre';
+  c.textContent = 'Las tres cifras de pallets NO se suman entre sí: son cosas distintas. ' +
+                  'Sumarlas da un número que no significa nada.';
+  el.appendChild(c);
+}
+
+$('c-ayuda').addEventListener('click', function () {
+  pintarLeyendaCorreo();
+  var el = $('c-ley'), abrir = el.hidden;
+  el.hidden = !abrir;
+  $('c-ayuda').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+});
 
 function tarjetaCorreo(c) {
   var i = S.correos.indexOf(c);

@@ -279,7 +279,7 @@ function correr(S) {
   prueba('P31 cita sin transferencia: SI se le escribe', function () {
     const g = S.agrupar({ excepciones: [cr('1', { clave: 'sin-match', folio: null })] }, [wm('1')]);
     cierto(S.corresponde(g[0]));
-    igual(S.motivos(g[0]), ['citas sin transferencia']);
+    igual(S.motivos(g[0]), ['sobrantes sin transferencia']);
   });
 
   prueba('P32 tres motivos a la vez se nombran los tres', function () {
@@ -288,7 +288,7 @@ function correr(S) {
       cr('2', { totalWM: 20, canjeWM: 15, malosWM: 5, despachada: 20, aConfirmar: 15 }),
       cr('3', { clave: 'sin-match', folio: null })
     ] }, [wm('1'), wm('2'), wm('3')]);
-    igual(S.motivos(g[0]), ['diferencia por regularizar', 'pallets rechazados', 'citas sin transferencia']);
+    igual(S.motivos(g[0]), ['diferencia por regularizar', 'pallets rechazados', 'sobrantes sin transferencia']);
   });
 
   /* ---- el HTML -------------------------------------------------------- */
@@ -324,11 +324,18 @@ function correr(S) {
     contiene(h, 'Total por regularizar');
   });
 
-  prueba('P37 las citas sin transferencia se cuentan en su propio aviso', function () {
+  prueba('P37 el sobrante se cuenta y manda a REGISTRAR la transferencia', function () {
+    // El texto viejo decía "deben gestionarse directamente con Walmart" y
+    // mandaba al cliente al lugar equivocado: la recepción no está en duda
+    // —Walmart la declaró—, lo que falta es el documento, y lo emite él.
     const g = S.agrupar({ excepciones: [cr('1', { clave: 'sin-match', folio: null }),
                                         cr('2', { clave: 'sin-match', folio: null })] },
                         [wm('1'), wm('2')]);
-    contiene(S.armarHtml(g[0], {}), '<b>2</b> cita(s) informadas por Walmart');
+    const h = S.armarHtml(g[0], {});
+    contiene(h, 'Walmart informa <b>2</b> cita(s)');
+    contiene(h, 'registrar la transferencia pendiente');
+    contiene(h, 'Sobrantes: recepciones sin transferencia');
+    noContiene(h, 'Deben gestionarse\ndirectamente', 'el texto viejo no puede quedar');
   });
 
   prueba('P38 el pie sólo lleva fecha de envío si se la pasan', function () {
@@ -406,6 +413,139 @@ function correr(S) {
     contiene(r[0].asunto, '20-11-2026 al 22-11-2026');
   });
 
+  /* ---- el cruce al revés en el correo --------------------------------- */
+
+  // Las dos listas que devuelve transferenciasSinCita, con el nombre que trae
+  // Redlink y no el del reporte: ése es justo el caso que hay que puentear.
+  const hf = (folio, extra) => Object.assign({
+    folio: folio, docId: 800000 + folio, cliente: 'CAMBIASO', bodega: 'ZWM01 CD WM LO AGUIRRE',
+    operacion: 'Transferencias', etapa: 'Pendiente de Confirmación',
+    despachada: 18, confirmada: 0, citas: ['42800001'], salida: '2026-11-10', dias: 11,
+    clave: 'no-reportada', motivo: 'la cita 42800001 no aparece en ningún reporte de Walmart'
+  }, extra || {});
+
+  prueba('P50 las huérfanas caen en el correo del MISMO cliente', function () {
+    // El reporte dice "CAMBIASO HNOS S A C" y Redlink dice "CAMBIASO". Sin el
+    // puente de nombres el cliente recibiría dos correos el mismo día.
+    const g = S.agrupar({ porConfirmar: [cr('1')] }, [wm('1')],
+      { sinCita: { podPendiente: [hf(4150001)], sinCitaRegistrada: [] } });
+    igual(g.length, 1, 'un solo grupo:');
+    igual(g[0].cliente, 'CAMBIASO HNOS S A C');
+    igual(g[0].sinDeclarar.map(f => f.folio), [4150001]);
+    igual(g[0].palletsSinDeclarar, 18);
+  });
+
+  prueba('P51 el puente no junta dos clientes que sólo difieren en la forma', function () {
+    // "X SPA" y "X LTDA" normalizan a la misma llave corta. Antes que mandarle
+    // a uno el correo del otro, cada uno queda con el nombre de Redlink.
+    const m = S.mapaNombres({ porConfirmar: [cr('1', { cliente: 'ALFA SPA', clienteRedlink: 'ALFA S.P.A.' }),
+                                             cr('2', { cliente: 'ALFA LTDA', clienteRedlink: 'ALFA LIMITADA' })] });
+    igual(S.nombreDeRedlink('ALFA', m), 'ALFA', 'ambiguo: no se elige ninguno');
+    // Con la llave exacta sí hay respuesta, aunque la corta sea ambigua.
+    igual(S.nombreDeRedlink('ALFA LIMITADA', m), 'ALFA LTDA', 'la llave exacta resuelve lo que la corta no');
+    igual(S.nombreDeRedlink('ALFA S.P.A.', m), 'ALFA SPA');
+  });
+
+  prueba('P52 el puente salva el punto y la forma societaria', function () {
+    const m = S.mapaNombres({ porConfirmar: [cr('1', { cliente: 'EMPRESAS DEMARIA S.A.', clienteRedlink: 'DEMARIA SA' })] });
+    igual(S.nombreDeRedlink('DEMARIA SA', m), 'EMPRESAS DEMARIA S.A.', 'llave exacta');
+    igual(S.nombreDeRedlink('Demaria', m), 'EMPRESAS DEMARIA S.A.', 'llave corta, sin ambigüedad');
+    igual(S.llaveNombre('Empresas Demaría S.A.'), 'EMPRESAS DEMARIA SA', 'el punto se borra, no se vuelve espacio');
+    // La forma societaria se saca sólo si va suelta: a MASISA no se le puede
+    // comer el final.
+    igual(S.llaveCorta('MASISA'), 'MASISA');
+    igual(S.llaveCorta('CAMBIASO HNOS S A C'), 'CAMBIASO HNOS');
+  });
+
+  prueba('P53 las dos listas van a bandejas distintas', function () {
+    const g = S.agrupar({ porConfirmar: [cr('1')] }, [wm('1')], { sinCita: {
+      podPendiente: [hf(4150001)],
+      sinCitaRegistrada: [hf(4150002, { citas: [], clave: 'sin-cita', despachada: 7 })] } });
+    igual(g[0].sinDeclarar.map(f => f.folio), [4150001]);
+    igual(g[0].sinCitaRedlink.map(f => f.folio), [4150002]);
+    igual([g[0].palletsSinDeclarar, g[0].palletsSinCitaRedlink], [18, 7]);
+  });
+
+  prueba('P54 cada lista dispara el correo por su cuenta', function () {
+    const soloPod = S.agrupar({}, [], { sinCita: { podPendiente: [hf(4150001)] } });
+    cierto(S.corresponde(soloPod[0]), 'una huérfana sola ya amerita correo');
+    igual(S.motivos(soloPod[0]), ['transferencias que Walmart no declaró']);
+    const soloSinCita = S.agrupar({}, [], { sinCita: { sinCitaRegistrada: [hf(4150002, { citas: [], clave: 'sin-cita' })] } });
+    cierto(S.corresponde(soloSinCita[0]), 'una transferencia sin cita sola ya amerita correo');
+    igual(S.motivos(soloSinCita[0]), ['transferencias sin número de cita']);
+  });
+
+  prueba('P55 el bloque de no declaradas dice recuperar la POD', function () {
+    const g = S.agrupar({ porConfirmar: [cr('1')] }, [wm('1')],
+      { sinCita: { podPendiente: [hf(4150001)] } });
+    const h = S.armarHtml(g[0], {});
+    contiene(h, 'Transferencias no informadas por Walmart');
+    contiene(h, 'recuperar la POD');
+    contiene(h, '<b>18</b> pallet(s)');
+    contiene(h, '42800001', 'la cita que hay que reclamar tiene que estar escrita');
+    noContiene(h, 'Transferencias sin número de cita', 'sin esa lista, ese bloque no sale');
+  });
+
+  prueba('P56 el bloque sin cita manda a REGISTRAR la cita, no a Walmart', function () {
+    const g = S.agrupar({ porConfirmar: [cr('1')] }, [wm('1')],
+      { sinCita: { sinCitaRegistrada: [hf(4150002, { citas: [], clave: 'sin-cita', despachada: 7 })] } });
+    const h = S.armarHtml(g[0], {});
+    contiene(h, 'Transferencias sin número de cita');
+    contiene(h, 'registrar la cita');
+    contiene(h, 'Sin registrar', 'la columna de cita lo dice');
+    noContiene(h, 'recuperar la POD', 'sin número no se reclama nada');
+  });
+
+  prueba('P57 un cliente sin ninguna cita no muestra una tabla de ceros', function () {
+    // Entra al correo sólo por las huérfanas. La tabla de recepciones saldría
+    // con encabezado y una fila de ceros, que se lee como si Walmart hubiera
+    // recibido cero de algo.
+    const g = S.agrupar({}, [], { sinCita: { podPendiente: [hf(4150001)] },
+                                  periodo: { desde: '2026-11-09', hasta: '2026-11-15' } });
+    const h = S.armarHtml(g[0], {});
+    contiene(h, 'no registramos recepciones confirmadas por Walmart');
+    noContiene(h, 'Aceptados', 'la tabla de recepciones no tiene que salir');
+    contiene(h, '09-11-2026 al 15-11-2026', 'el encabezado igual lleva el período del reporte');
+  });
+
+  prueba('P58 el período del reporte sale de sus fechas y respalda el encabezado', function () {
+    igual(S.periodoDe([{ fecha: '2026-11-21' }, { fecha: '2026-11-09' }, { fecha: 'x' }]),
+          { desde: '2026-11-09', hasta: '2026-11-21' });
+    igual(S.periodoDe([]), { desde: '', hasta: '' });
+    const g = S.agrupar({}, [{ cita: '1', fecha: '2026-11-09' }, { cita: '2', fecha: '2026-11-15' }],
+                        { sinCita: { podPendiente: [hf(4150001)] } });
+    igual([g[0].desde, g[0].hasta], ['2026-11-09', '2026-11-15']);
+  });
+
+  prueba('P59 la tabla de huérfanas trae folio, cita, CD, fecha, días y despachado', function () {
+    const h = S.tablaTransferencias([hf(4150001)]);
+    ['Nro Pedido', 'Cita', 'CD destino', 'Fecha despacho', 'Días', 'Despachado']
+      .forEach(function (c) { contiene(h, c); });
+    contiene(h, '10-11-2026');
+    contiene(h, '>11<', 'los días de espera');
+    contiene(h, 'ZWM01 CD WM LO AGUIRRE');
+  });
+
+  prueba('P60 la tabla de huérfanas suma su propio total', function () {
+    const h = S.tablaTransferencias([hf(1, { despachada: 10 }), hf(2, { despachada: 15 })]);
+    contiene(h, '>25<', 'diez más quince');
+  });
+
+  prueba('P61 sin huérfanas el correo queda exactamente como antes', function () {
+    const g1 = S.agrupar({ porConfirmar: [cr('1')] }, [wm('1')]);
+    const g2 = S.agrupar({ porConfirmar: [cr('1')] }, [wm('1')], { sinCita: {} });
+    igual(S.armarHtml(g1[0], {}), S.armarHtml(g2[0], {}), 'el tercer argumento vacío no cambia nada');
+    igual([g1[0].sinDeclarar.length, g1[0].sinCitaRedlink.length], [0, 0]);
+  });
+
+  prueba('P62 correos() pasa las huérfanas por opciones', function () {
+    const cs = S.correos({ porConfirmar: [cr('1')] }, [wm('1')],
+      { sinCita: { podPendiente: [hf(4150001)] } });
+    igual(cs.length, 1);
+    cierto(cs[0].corresponde);
+    contiene(cs[0].html, 'recuperar la POD');
+  });
+
   return { ok: ok, fallos: fallos };
 }
 
@@ -413,6 +553,27 @@ function correr(S) {
 // Cada una es un error que alguien podría cometer de verdad al tocar esto.
 // Si una sobrevive, la prueba que debería haberla matado no existe.
 const MUTACIONES = [
+  // el cruce al revés dentro del correo
+  ['X80 las huérfanas no se reparten a nadie',      /repartirSinCita\(o\.sinCita, porCliente, mapaNombres\(cruce\), periodo\);/, ''],
+  ['X81 las dos listas de huérfanas se juntan',     /\[\['podPendiente', 'sinDeclarar'\], \['sinCitaRegistrada', 'sinCitaRedlink'\]\]/, "[['podPendiente', 'sinDeclarar'], ['sinCitaRegistrada', 'sinDeclarar']]"],
+  ['X82 las huérfanas abren un grupo aparte siempre', /const nombre = nombreDeRedlink\(f\.cliente, mapa\);/, "const nombre = String(f.cliente || '').trim();"],
+  ['X83 el puente de nombres junta clientes distintos', /if \(ns\.length === 1\) return ns\[0\];/, 'return ns[0];'],
+  ['X84 el puente exacto no se usa',                /if \(ex\[k\]\) return ex\[k\];/, ''],
+  ['X85 el punto de "S.A." se vuelve espacio',      /\.replace\(\/\[\.'\\u2019\\u0060\]\+\/g, ''\)/, ''],
+  ['X86 la forma societaria no se saca',            /for \(let i = 0; i < 3 && FORMAS\.test\(k\); i\+\+\) k = k\.replace\(FORMAS, ''\)\.trim\(\);/, ''],
+  ['X87 la forma se saca sin exigir que vaya suelta', /const FORMAS = \/\\s\+\(/, 'const FORMAS = /('],
+  ['X88 el disparador ignora las que Walmart no declaró', /\(g\.sinDeclarar \|\| \[\]\)\.length > 0 \|\|/, 'false ||'],
+  ['X89 el disparador ignora las sin número de cita', /\(g\.sinCitaRedlink \|\| \[\]\)\.length > 0;/, 'false;'],
+  ['X90 los pallets huérfanos no se suman',         /return l\.reduce\(function \(a, f\) \{ return a \+ \(Number\(f\.despachada\) \|\| 0\); \}, 0\);/, 'return 0;'],
+  ['X91 el bloque de no declaradas no sale',        /function bloqueSinDeclarar\(g\) \{\n  if \(!\(g\.sinDeclarar \|\| \[\]\)\.length\) return '';/, "function bloqueSinDeclarar(g) {\n  if (true) return '';"],
+  ['X92 el bloque de sin cita no sale',             /function bloqueSinCitaRedlink\(g\) \{\n  if \(!\(g\.sinCitaRedlink \|\| \[\]\)\.length\) return '';/, "function bloqueSinCitaRedlink(g) {\n  if (true) return '';"],
+  ['X93 la cita que falta no se muestra',           /td\(citas\.length \? citas\.join\(', '\) : 'Sin registrar',/, "td('',"],
+  ['X94 el total de la tabla huérfana no suma',     /tot \+= num\(f\.despachada\);/, ''],
+  ['X95 un cliente sin citas igual muestra la tabla vacía', /if \(\(g\.filas \|\| \[\]\)\.length\) return bloque\(tablaConfirmado\(g\)\);/, 'return bloque(tablaConfirmado(g));'],
+  ['X96 el período del reporte no respalda el encabezado', /const periodo = o\.periodo \|\| periodoDe\(filasWM\);/, "const periodo = { desde: '', hasta: '' };"],
+  ['X97 el período sale de la fecha más nueva al revés', /return f\.length \? \{ desde: f\[0\], hasta: f\[f\.length - 1\] \} : \{ desde: '', hasta: '' \};/, "return f.length ? { desde: f[f.length - 1], hasta: f[0] } : { desde: '', hasta: '' };"],
+  ['X98 el sobrante vuelve a mandar al cliente a Walmart', /se debe <b>registrar la transferencia pendiente<\/b> por esa /, 'se debe <b>gestionar con Walmart</b> por esa '],
+
   ['X01 el serial se lee en hora local',            /\.toISOString\(\);\n  return iso\.slice\(8, 10\)/, ".toString();\n  return iso.slice(8, 10)"],
   ['X02 el serial pierde la hora',                  /' ' \+ iso\.slice\(11, 16\)/, "''"],
   ['X03 el corrimiento del serial de Excel cambia', /\(v - 25569\)/, '(v - 25568)'],
@@ -436,16 +597,16 @@ const MUTACIONES = [
   ['X20b el pedido se pierde cuando no hay match',   /const pedido = \(f\.folio === null \|\| f\.folio === undefined\) \? '' : String\(f\.folio\);/, "const pedido = sinTransferencia ? '' : String(f.folio);"],
   ['X21 sin hora del reporte no cae en la fecha',   /fechaHoraDeSerial\(g\.ts\) \|\| fechaChilena\(f\.fecha\)/, 'fechaHoraDeSerial(g.ts)'],
   ['X22 el cliente del reporte pierde a la razón social de Redlink', /String\(f\.cliente \|\| f\.clienteRedlink \|\| ''\)/, "String(f.cliente || '')"],
-  ['X23 los clientes se mezclan en un solo grupo',  /const clave = nombre \|\| '\(sin cliente\)';/, "const clave = '(sin cliente)';"],
+  ['X23 los clientes se mezclan en un solo grupo',  /const nombre = nombreCliente\(f\) \|\| \(ix\[fila\.cita\] \|\| \{\}\)\.cliente \|\| '';\n    const clave = nombre \|\| '\(sin cliente\)';/, "const nombre = nombreCliente(f) || (ix[fila.cita] || {}).cliente || '';\n    const clave = '(sin cliente)';"],
   ['X24 las filas no se ordenan por pedido',        /return \(Number\(a\.pedido\) \|\| 0\) - \(Number\(b\.pedido\) \|\| 0\) \|\| a\.cita\.localeCompare\(b\.cita\);/, 'return 0;'],
   ['X25 el total de confirmado no suma',            /t\.despachado \+= f\.despachado; t\.confirmado \+= f\.confirmado;/, 't.despachado += f.despachado;'],
   ['X26 el total de rechazados no suma',            /t\.aceptados \+= f\.aceptados; t\.rechazados \+= f\.rechazados;/, 't.aceptados += f.aceptados;'],
-  ['X27 el rango de fechas sale al revés',          /desde: dias\[0\] \|\| '', hasta: dias\[dias\.length - 1\] \|\| ''/, "desde: dias[dias.length - 1] || '', hasta: dias[0] || ''"],
+  ['X27 el rango de fechas sale al revés',          /desde: dias\[0\] \|\| per\.desde \|\| '', hasta: dias\[dias\.length - 1\] \|\| per\.hasta \|\| ''/, "desde: dias[dias.length - 1] || per.hasta || '', hasta: dias[0] || per.desde || ''"],
   ['X28 las diferencias incluyen las negativas',    /return f\.porAvisar > 0; \}\),\n    sinTransferencia/, 'return f.porAvisar >= 0; }),\n    sinTransferencia'],
   ['X29 el disparador ignora los rechazados',       /\(g\.rechazadas \|\| \[\]\)\.length > 0 \|\|/, ''],
-  ['X30 el disparador ignora las citas sin transferencia', /\(g\.sinTransferencia \|\| \[\]\)\.length > 0;/, 'false;'],
+  ['X30 el disparador ignora los sobrantes sin transferencia', /\(g\.sinTransferencia \|\| \[\]\)\.length > 0 \|\|/, 'false ||'],
   ['X31 el disparador ignora las diferencias',      /\(g\.diferencias \|\| \[\]\)\.length > 0 \|\|/, ''],
-  ['X32 el correo sale siempre, calce o no',        /return \(g\.diferencias \|\| \[\]\)\.length > 0 \|\|\n         \(g\.rechazadas \|\| \[\]\)\.length > 0 \|\|\n         \(g\.sinTransferencia \|\| \[\]\)\.length > 0;/, 'return true;'],
+  ['X32 el correo sale siempre, calce o no',        /return \(g\.diferencias \|\| \[\]\)\.length > 0 \|\|/, 'return true || ('],
   ['X33 el motivo de rechazados no se nombra',      /if \(\(g\.rechazadas \|\| \[\]\)\.length\) m\.push\('pallets rechazados'\);/, ''],
   ['X34 se le arma el HTML también al que no va',   /html: va \? armarHtml\(g, opciones\) : ''/, 'html: armarHtml(g, opciones)'],
   ['X35 la columna Confirmado desaparece',          /th\('Confirmado'\), '<\/tr><\/thead><tbody>'/, "'</tr></thead><tbody>'"],

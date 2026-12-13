@@ -440,6 +440,16 @@ async function correr(S, fuente) {
     igual(S.universoCitas(null), { citas: [], desdeHistoria: '', total: 0 });
   });
 
+  prueba('P49 armarFila guarda el serial con hora, y un cero si no viene', function () {
+    // El correo al cliente muestra la hora de recepción igual que el formato
+    // aprobado; `fecha` la corta al día porque para cruzar basta.
+    igual(S.armarFila({ cita: '42800001', cuandoTs: 46347.379953703705 }, {}).cuandoTs,
+          46347.379953703705);
+    igual(S.armarFila({ cita: '42800001' }, {}).cuandoTs, 0, 'sin el campo, cero');
+    igual(S.armarFila({ cita: '42800001', cuandoTs: 'x' }, {}).cuandoTs, 0, 'basura, cero');
+    igual(S.armarFila({ cita: '42800001', cuandoTs: -3 }, {}).cuandoTs, 0, 'un serial negativo no existe');
+  });
+
   /* ---- la cobertura: qué días tenemos y cuáles faltan ----------------- */
 
   const cb = (cita, fecha, archivo, ts) => ({ cita: cita, fecha: fecha, archivo: archivo, ts: ts });
@@ -523,6 +533,9 @@ async function correr(S, fuente) {
 let FUENTE_ACTUAL = FUENTE;
 
 const MUTACIONES = [
+  ['X48 el serial con hora no se guarda',          /cuandoTs: \(function \(v\) \{ const n = Number\(v\); return Number\.isFinite\(n\) && n > 0 \? n : 0; \}\)\(\(f \|\| \{\}\)\.cuandoTs\),/, 'cuandoTs: 0,'],
+  ['X49 un serial basura entra como NaN',          /return Number\.isFinite\(n\) && n > 0 \? n : 0;/, 'return n;'],
+
   ['X50 la cobertura no deduplica la cita del día', /if \(!g\._vistas\[f\.cita\]\) \{ g\._vistas\[f\.cita\] = 1; g\.citas\+\+; \}/, 'g.citas++;'],
   ['X51 la cobertura no cuenta las filas',         /    g\.filas\+\+;/, ''],
   ['X52 la cobertura no ordena los días',          /return Object\.keys\(porFecha\)\.sort\(\)\.map/, 'return Object.keys(porFecha).reverse().map'],

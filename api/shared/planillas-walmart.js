@@ -82,6 +82,12 @@ function armarFila(f, ctx) {
     cd: texto((f || {}).cd),
     recepcion: texto((f || {}).recepcion),
     fecha: texto((f || {}).fecha),          // fecha de recepción en el CD
+    // El serial de Excel CON HORA (`rcvr_final_ts`). `fecha` lo corta al día
+    // porque para cruzar basta, pero el correo al cliente muestra la hora igual
+    // que el formato aprobado. Se guarda desde el 13-dic-2026: las apariciones
+    // anteriores no lo traen y un correo armado sobre ellas muestra el día
+    // solo, que es mejor que inventarle una hora.
+    cuandoTs: (function (v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; })((f || {}).cuandoTs),
     total: entero((f || {}).total) || 0,
     malos: entero((f || {}).malos) || 0,
     canje: entero((f || {}).canje) || 0,

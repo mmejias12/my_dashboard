@@ -253,6 +253,24 @@ th .fl{margin-left:5px;font-size:9px}
 </style>
 <style>
 /* ── lo propio de esta pantalla ───────────────────────────────────────── */
+/* el selector de período */
+.rango{position:relative}
+.rango-btn{display:flex;align-items:center;gap:10px;background:var(--surface-3);
+  border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 12px;
+  font:inherit;font-size:12.5px;cursor:pointer}
+.rango-btn b{font-weight:600}
+.rango-btn .ch{color:var(--muted);font-size:10px}
+.rango-pan{position:absolute;z-index:40;top:calc(100% + 6px);left:0;background:var(--surface-2);
+  border:1px solid var(--line);border-radius:12px;padding:13px;min-width:330px;
+  box-shadow:0 18px 44px rgba(0,0,0,.55)}
+.rango-pan[hidden]{display:none}
+.rango-pan .atajos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rango-pan .atajos button{width:100%;justify-content:flex-start;text-align:left;font-size:12px;
+  padding:8px 11px}
+.rango-pan .atajos button.act{border-color:rgba(224,43,32,.55);background:rgba(224,43,32,.1);
+  color:var(--text)}
+.rango-pan .manual{display:flex;gap:10px;margin-top:12px;padding-top:12px;
+  border-top:1px solid var(--line)}
 .campo{display:flex;flex-direction:column;gap:3px}
 .campo label{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .campo input[type=date]{background:var(--surface-3);border:1px solid var(--line);color:var(--text);
@@ -293,8 +311,19 @@ td.tot{font-weight:600}
     exactamente lo que quedó después del reproceso.</p>
     <div class="leyenda-b" id="h-ley" hidden></div>
     <div class="busca">
-      <div class="campo"><label for="d1">Desde</label><input type="date" id="d1"></div>
-      <div class="campo"><label for="d2">Hasta</label><input type="date" id="d2"></div>
+      <div class="rango">
+        <button class="rango-btn" id="btn-rango" aria-expanded="false" aria-controls="pan-rango">
+          <span class="ch">‹</span><b id="rango-txt">—</b><span class="ch">›</span>
+        </button>
+        <div class="rango-pan" id="pan-rango" hidden>
+          <div class="atajos" id="atajos"></div>
+          <div class="manual">
+            <div class="campo"><label for="d1">Desde</label><input type="date" id="d1"></div>
+            <div class="campo"><label for="d2">Hasta</label><input type="date" id="d2"></div>
+            <div class="campo"><label>&nbsp;</label><button class="pri" id="btn-aplicar">Aplicar</button></div>
+          </div>
+        </div>
+      </div>
       <select id="concepto" aria-label="Concepto">
         <option value="transferencias" selected>Transferencias</option>
         <option value="retiros">Retiros</option>
@@ -348,6 +377,118 @@ function hoyLocal() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
          String(d.getDate()).padStart(2, '0');
 }
+
+/* ── el selector de período ────────────────────────────────────────────────
+   Los atajos se calculan contra el HOY local, no contra `new Date()` en UTC:
+   en Chile toISOString() adelanta el día desde las 21:00 y "este mes" se
+   habría corrido al siguiente la noche del último día. */
+var INICIO_HISTORICO = '2024-01-01';   // el primer día que cubre el reproceso
+
+function masMeses(iso, n) {
+  var p = String(iso).split('-');
+  var d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1 + n, Number(p[2])));
+  return d.toISOString().slice(0, 10);
+}
+function masDias(iso, n) {
+  var d = new Date(String(iso) + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function finDeMes(iso) {
+  var p = String(iso).split('-');
+  return new Date(Date.UTC(Number(p[0]), Number(p[1]), 0)).toISOString().slice(0, 10);
+}
+
+var ATAJOS = [
+  ['este-mes', 'Este mes'],
+  ['mes-pasado', 'Mes pasado'],
+  ['90-dias', 'Últimos 90 días'],
+  ['este-anio', 'Este año'],
+  ['12-meses', 'Últimos 12 meses'],
+  ['todo', 'Todo el histórico']
+];
+
+// Puro y probado: dado un atajo y el día de hoy, el rango que le toca.
+function rangoDe(atajo, hoy) {
+  var mes = hoy.slice(0, 7);
+  if (atajo === 'este-mes')    return { desde: mes + '-01', hasta: hoy };
+  if (atajo === 'mes-pasado') {
+    var ant = masMeses(mes + '-01', -1);
+    return { desde: ant, hasta: finDeMes(ant) };
+  }
+  // 90 días CONTANDO hoy: de otro modo "90 días" devuelve 91.
+  if (atajo === '90-dias')     return { desde: masDias(hoy, -89), hasta: hoy };
+  if (atajo === 'este-anio')   return { desde: hoy.slice(0, 4) + '-01-01', hasta: hoy };
+  if (atajo === '12-meses')    return { desde: masDias(masMeses(hoy, -12), 1), hasta: hoy };
+  if (atajo === 'todo')        return { desde: INICIO_HISTORICO, hasta: hoy };
+  return null;
+}
+
+var MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun',
+                    'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+function fechaCorta(iso) {
+  var p = String(iso || '').split('-');
+  if (p.length !== 3) return '—';
+  return Number(p[2]) + ' ' + MESES_CORTOS[Number(p[1]) - 1] + ' ' + p[0];
+}
+
+// Qué atajo describe el rango que está puesto, si alguno. Sirve para marcar
+// el botón activo: sin esto el panel no dice dónde está uno parado.
+function atajoActual(desde, hasta, hoy) {
+  for (var i = 0; i < ATAJOS.length; i++) {
+    var r = rangoDe(ATAJOS[i][0], hoy);
+    if (r && r.desde === desde && r.hasta === hasta) return ATAJOS[i][0];
+  }
+  return '';
+}
+
+function pintarRango() {
+  var d1 = $('d1').value, d2 = $('d2').value;
+  $('rango-txt').textContent = fechaCorta(d1) + ' → ' + fechaCorta(d2);
+  var act = atajoActual(d1, d2, hoyLocal());
+  var caja = $('atajos');
+  if (!caja.childNodes.length) {
+    ATAJOS.forEach(function (a) {
+      var b = document.createElement('button');
+      b.textContent = a[1];
+      b.dataset.atajo = a[0];
+      b.addEventListener('click', function () {
+        var r = rangoDe(a[0], hoyLocal());
+        if (!r) return;
+        $('d1').value = r.desde; $('d2').value = r.hasta;
+        pintarRango();
+        cerrarRango();
+        cargar();
+      });
+      caja.appendChild(b);
+    });
+  }
+  Array.prototype.forEach.call(caja.children, function (b) {
+    b.className = b.dataset.atajo === act ? 'act' : '';
+  });
+}
+
+function cerrarRango() {
+  $('pan-rango').hidden = true;
+  $('btn-rango').setAttribute('aria-expanded', 'false');
+}
+$('btn-rango').addEventListener('click', function (ev) {
+  ev.stopPropagation();
+  var abrir = $('pan-rango').hidden;
+  $('pan-rango').hidden = !abrir;
+  $('btn-rango').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+  if (abrir) pintarRango();
+});
+$('pan-rango').addEventListener('click', function (ev) { ev.stopPropagation(); });
+// Cerrar con un clic afuera y con Esc: un panel que sólo cierra con su botón
+// tapa la tabla y se siente trabado.
+document.addEventListener('click', function () { if (!$('pan-rango').hidden) cerrarRango(); });
+document.addEventListener('keydown', function (ev) {
+  if (ev.key === 'Escape' && !$('pan-rango').hidden) cerrarRango();
+});
+$('btn-aplicar').addEventListener('click', function () {
+  pintarRango(); cerrarRango(); cargar();
+});
 
 function aviso(clase, txt, detalle) {
   var e = $('av');
@@ -593,11 +734,14 @@ $('vista').addEventListener('change', function () { if (S.datos) pintarTabla(); 
 $('q-cli').addEventListener('input', function () { if (S.datos) pintarTabla(); });
 
 // El período por omisión es el que pidió logística: de 2024 a hoy.
-$('d1').value = '2024-01-01';
+$('d1').value = INICIO_HISTORICO;
 $('d2').value = hoyLocal();
+pintarRango();
 
 window.__prueba = { S: S, cargar: cargar, pintarTodo: pintarTodo, csv: csv,
-                    columnas: columnas, valorDe: valorDe, hoyLocal: hoyLocal };
+                    columnas: columnas, valorDe: valorDe, hoyLocal: hoyLocal,
+                    rangoDe: rangoDe, atajoActual: atajoActual, fechaCorta: fechaCorta,
+                    ATAJOS: ATAJOS };
 })();
 </script>
 </body>

@@ -38,6 +38,8 @@ function planFalso() {
     cambios: realPlan.cambios,
     cuando: realPlan.cuando,
     universoCitas: realPlan.universoCitas,
+    coberturaPorFecha: realPlan.coberturaPorFecha,
+    diasFaltantes: realPlan.diasFaltantes,
     leerMes: async (m) => {
       if (REVIENTA) throw new Error('AuthorizationFailure');
       return FILAS.filter(function (f) { return String(f.ts).slice(0, 7) === m; });
@@ -478,6 +480,50 @@ async function correr(S) {
     cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
   });
 
+  pruebaAsync('T45 ?citas=1 trae la cobertura por fecha de recepción', async function () {
+    // Es lo que distingue "ese día no hubo recepción" de "nadie subió el
+    // reporte", y es el punto 3 de Juan Carlos: que se vea lo cargado con su
+    // fecha de Walmart y su fecha de subida.
+    FILAS = [ap(dia(5), '42800001'), ap(dia(5), '42800002'), ap(dia(3), '42800003')];
+    const r = await pedir(S, { citas: '1' }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+    igual(r.body.cobertura.map(function (g) { return [g.fecha, g.citas]; }),
+          [[dia(5), 2], [dia(3), 1]], 'ordenada por fecha, con sus citas:');
+    cierto(r.body.cobertura[0].archivos.length > 0, 'y con el archivo que la cubre');
+    cierto(!!r.body.cobertura[0].ultimaCarga, 'y cuándo se subió');
+  });
+
+  pruebaAsync('T46 sin rango NO se listan días faltantes', async function () {
+    // Sin rango no hay contra qué comparar: devolver "faltan todos los días
+    // desde 2023" no informa nada.
+    FILAS = [ap(dia(3), '42800001')];
+    const r = await pedir(S, { citas: '1' }, 'GET', null, ['logistica']);
+    igual(r.body.faltan, null, 'null y no [] : no es lo mismo no preguntar que no faltar');
+    igual([r.body.desde, r.body.hasta], ['', '']);
+  });
+
+  pruebaAsync('T47 con rango, los días sin reporte salen nombrados', async function () {
+    FILAS = [ap(dia(5), '42800001'), ap(dia(3), '42800002')];
+    const r = await pedir(S, { citas: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['logistica']);
+    igual(r.body.faltan, [dia(4)], 'el del medio es el hueco:');
+    igual([r.body.desde, r.body.hasta], [dia(5), dia(3)]);
+  });
+
+  pruebaAsync('T48 un rango a medias se ignora, no se adivina', async function () {
+    FILAS = [ap(dia(3), '42800001')];
+    const r = await pedir(S, { citas: '1', desde: dia(5) }, 'GET', null, ['logistica']);
+    igual(r.body.faltan, null);
+    igual(r.body.desde, '', 'sin hasta, no hay rango');
+  });
+
+  pruebaAsync('T49 sin almacenamiento la cobertura sale vacía y lo dice', async function () {
+    HAY = false;
+    const r = await pedir(S, { citas: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['logistica']);
+    HAY = true;
+    igual([r.body.cobertura, r.body.faltan], [[], null]);
+    cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
+  });
+
   pruebaAsync('T44 el universo acota los meses igual que la búsqueda', async function () {
     FILAS = [ap(dia(2), '42800001')];
     const r = await pedir(S, { citas: '1', meses: '99' }, 'GET', null, ['logistica']);
@@ -492,6 +538,12 @@ async function correr(S) {
 }
 
 const MUTACIONES = [
+  ['Y45 la cobertura no se calcula',            /const cobertura = planillas\.coberturaPorFecha\(filasU\);/, 'const cobertura = [];'],
+  ['Y46 los huecos se calculan sin rango',      /const faltan = rango \? planillas\.diasFaltantes\(cobertura, q\.desde, q\.hasta\) : null;/, 'const faltan = planillas.diasFaltantes(cobertura, q.desde, q.hasta);'],
+  ['Y47 un rango a medias se da por bueno',     /const rango = \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(String\(q\.desde \|\| ''\)\) &&/, "const rango = true ||"],
+  ['Y48 los huecos no se devuelven',            /cobertura: cobertura, faltan: faltan,/, 'cobertura: cobertura, faltan: null,'],
+  ['Y49 la cobertura no se devuelve',           /cobertura: cobertura, faltan: faltan,/, 'cobertura: [], faltan: faltan,'],
+
   ['Y40 el universo exige término de búsqueda',  /\.test\(String\(\(req\.query \|\| \{\}\)\.citas \|\| ''\)\)\) \{/, ".test('no') ) {"],
   ['Y41 el universo se lee sin almacenamiento', /if \(!planillas\.hayStorage\(\)\) \{\n        return salir\(200, \{ almacenamiento: false, citas: \[\], desdeHistoria: '', total: 0,/, "if (false) {\n        return salir(200, { almacenamiento: false, citas: [], desdeHistoria: '', total: 0,"],
   ['Y42 el universo no acota los meses',        /const mesesU = mesesPedidos\(\(req\.query \|\| \{\}\)\.meses\);/, 'const mesesU = Number((req.query || {}).meses) || 6;'],

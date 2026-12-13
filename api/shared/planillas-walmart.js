@@ -209,6 +209,79 @@ function universoCitas(filas) {
   return { citas: citas, desdeHistoria: desde, total: citas.length };
 }
 
+// LA COBERTURA: qué días de recepción tenemos guardados, con qué archivo y
+// cuándo se subió. Responde dos preguntas distintas con el mismo dato.
+//
+// 1. Si se puede armar el correo SEMANAL desde el historial. El reporte de
+//    Walmart cubre UN día, así que una semana son cinco a siete archivos; si
+//    falta uno, el correo sale incompleto y nadie lo nota. Antes de confiar en
+//    un período hay que poder ver qué días tiene.
+// 2. El punto 3 de Juan Carlos: "mostrar el detalle de lo cargado para fechas
+//    Walmart y cuándo se subió". Es la misma tabla.
+//
+// LAS DOS FECHAS NO SON LA MISMA y por eso van las dos: `fecha` es cuándo
+// Walmart recibió —la que manda para el período del correo— y `ts` es cuándo
+// alguien subió el archivo. Los reportes no se suben en orden: el 19-nov se
+// cargó el del 17 a las 14:06 y el del 16 a las 16:53. Mostrar sólo una de las
+// dos ya nos costó una falsa alarma.
+function coberturaPorFecha(filas) {
+  const porFecha = Object.create(null);
+  (filas || []).forEach(function (f) {
+    if (!f || !esCita(f.cita)) return;
+    const d = cuando(f);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    if (!porFecha[d]) porFecha[d] = { fecha: d, citas: 0, filas: 0, archivos: [],
+                                      primeraCarga: '', ultimaCarga: '', _vistas: Object.create(null) };
+    const g = porFecha[d];
+    g.filas++;
+    // Una cita puede traer varias filas (POs distintas en la misma visita) y
+    // puede repetirse entre archivos: se cuenta UNA vez por día.
+    if (!g._vistas[f.cita]) { g._vistas[f.cita] = 1; g.citas++; }
+    const a = texto(f.archivo);
+    if (a && g.archivos.indexOf(a) < 0) g.archivos.push(a);
+    const t = String(f.ts || '');
+    if (t) {
+      if (!g.primeraCarga || t < g.primeraCarga) g.primeraCarga = t;
+      if (!g.ultimaCarga  || t > g.ultimaCarga)  g.ultimaCarga  = t;
+    }
+  });
+  return Object.keys(porFecha).sort().map(function (d) {
+    const g = porFecha[d];
+    delete g._vistas;
+    g.archivos.sort();
+    return g;
+  });
+}
+
+// Los días de recepción que FALTAN en un rango. Es el que decide si un período
+// se puede informar: un hueco acá es un día que Walmart recibió y del que no
+// tenemos reporte, así que el correo de esa semana saldría corto.
+//
+// No se filtran domingos ni feriados a propósito: que un día no tenga reporte
+// porque no hubo recepción y que no lo tenga porque nadie lo subió se ven
+// igual desde acá, y decidir cuál es requiere mirar el calendario del CD. Se
+// nombran todos y que quien mire decida.
+function diasFaltantes(cobertura, desde, hasta) {
+  // Explícita aunque sea inalcanzable, igual que la de `ventanasDe` en
+  // walmart-nucleo: una fecha mal escrita ya deja `new Date` inválido y el
+  // `while` de abajo no corre, así que el resultado sería vacío de todos
+  // modos. Se deja escrita porque una guarda que se lee vale más que un vacío
+  // que hay que deducir — y por eso NO lleva mutación: no se puede matar.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(desde)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(hasta))) return [];
+  const hay = Object.create(null);
+  (cobertura || []).forEach(function (g) { if (g && g.fecha) hay[g.fecha] = 1; });
+  const out = [];
+  const d = new Date(String(desde) + 'T12:00:00Z');
+  const fin = new Date(String(hasta) + 'T12:00:00Z');
+  if (isNaN(d) || isNaN(fin)) return [];
+  while (d <= fin) {
+    const iso = d.toISOString().slice(0, 10);
+    if (!hay[iso]) out.push(iso);
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+}
+
 // Lo que cambió entre una aparición y la siguiente. Es la pregunta que trajo
 // logística: la misma cita vuelve con otra cantidad.
 function cambios(apar) {
@@ -232,6 +305,6 @@ function cambios(apar) {
 }
 
 module.exports = { registrar, leerMes, mesesRecientes, apariciones, cambios, cuando, armarFila,
-                   universoCitas,
+                   universoCitas, coberturaPorFecha, diasFaltantes,
                    hayStorage, blobMes, esNoExiste, esCita, texto, entero,
                    MAX_FILAS, MESES_ATRAS, CONTAINER };

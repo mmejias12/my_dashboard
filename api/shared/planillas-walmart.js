@@ -339,6 +339,56 @@ function archivosCargados(filas) {
   });
 }
 
+/* EL CONTENIDO DE UN REPORTE CARGADO. Lo pidió Juan Carlos para contrastar lo
+   que la plataforma leyó contra el archivo que él tiene en la mano.
+
+   OJO, Y LA PANTALLA TIENE QUE DECIRLO: el .xlsx original NO se guarda. Esto
+   son las filas que extrajimos al cargarlo, que es exactamente lo que entró al
+   cruce. Si el lector del .xlsx se hubiera equivocado, acá se ve el error —
+   que es justamente para lo que sirve mirar esto.
+
+   Se filtra igual que `archivosCargados` (sólo filas con número de cita) y el
+   resumen se calcula LLAMÁNDOLO a él, no repitiendo su cuenta: que la tarjeta
+   diga 63 filas y el detalle muestre 61 destruiría la confianza en las dos. */
+function filasDeArchivo(filas, nombre) {
+  const n = texto(nombre);
+  const vacio = { archivo: n, hallado: false, filas: [], total: 0, citas: 0,
+                  recepcionDesde: '', recepcionHasta: '', primeraCarga: '', ultimaCarga: '',
+                  quien: [], pallets: { total: 0, malos: 0, canje: 0 } };
+  // Esta guarda es INALCANZABLE a prop\u00f3sito y por eso no tiene mutaci\u00f3n, con
+  // el mismo criterio que `ventanasDe` en el n\u00facleo: el filtro de abajo nunca
+  // calza con '' porque un archivo sin nombre se mapea a '(sin nombre)'. Est\u00e1
+  // para no recorrer meses de planillas cuando no se pidi\u00f3 ning\u00fan archivo.
+  if (!n) return vacio;
+  // `archivosCargados` nombra "(sin nombre)" al archivo sin nombre: si acá no
+  // se hiciera lo mismo, esa fila de la tabla no se podría abrir nunca.
+  const mias = (filas || []).filter(function (f) {
+    return f && esCita(f.cita) && (texto(f.archivo) || '(sin nombre)') === n;
+  });
+  if (!mias.length) return vacio;
+
+  const pallets = mias.reduce(function (a, f) {
+    a.total += entero(f.total) || 0;
+    a.malos += entero(f.malos) || 0;
+    a.canje += entero(f.canje) || 0;
+    return a;
+  }, { total: 0, malos: 0, canje: 0 });
+
+  // De la recepción más nueva a la más vieja y, dentro de un día, por cita:
+  // así las dos filas de una misma visita (dos POs) quedan juntas.
+  const orden = mias.slice().sort(function (a, b) {
+    return String(cuando(b)).localeCompare(String(cuando(a))) ||
+           String(a.cita).localeCompare(String(b.cita)) ||
+           String(a.po || '').localeCompare(String(b.po || ''));
+  });
+
+  const resumen = archivosCargados(mias)[0];
+  const cuantas = resumen.filas;
+  delete resumen.filas;
+  return Object.assign({ hallado: true }, resumen,
+                       { total: cuantas, filas: orden, pallets: pallets });
+}
+
 // Lo que cambió entre una aparición y la siguiente. Es la pregunta que trajo
 // logística: la misma cita vuelve con otra cantidad.
 function cambios(apar) {
@@ -363,5 +413,6 @@ function cambios(apar) {
 
 module.exports = { registrar, leerMes, mesesRecientes, apariciones, cambios, cuando, armarFila,
                    universoCitas, coberturaPorFecha, diasFaltantes, archivosCargados,
+                   filasDeArchivo,
                    hayStorage, blobMes, esNoExiste, esCita, texto, entero,
                    MAX_FILAS, MESES_ATRAS, CONTAINER };

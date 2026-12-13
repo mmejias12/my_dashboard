@@ -84,8 +84,15 @@ function hoyChile() {
 function iso(d) { return d.toISOString().slice(0, 10); }
 function addDias(isoStr, n) { const d = new Date(isoStr + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return iso(d); }
 
-const DESDE = process.argv[2] || addDias(iso(hoyChile()), -VENTANA_DIAS);
-const HASTA = process.argv[3] || iso(hoyChile());
+// Las fechas son los argumentos que NO son banderas, para que `--fusionar`
+// pueda ir en cualquier posición sin correrle el lugar a las fechas.
+const ARGS     = process.argv.slice(2);
+const BANDERAS = ARGS.filter(a => a.startsWith('--'));
+const FECHAS   = ARGS.filter(a => !a.startsWith('--'));
+const FUSIONAR = BANDERAS.indexOf('--fusionar') >= 0;
+
+const DESDE = FECHAS[0] || addDias(iso(hoyChile()), -VENTANA_DIAS);
+const HASTA = FECHAS[1] || iso(hoyChile());
 
 function fmt(n) { return Number(n).toLocaleString('es-CL'); }
 function mb(n)  { return (Number(n) / 1048576).toFixed(1) + ' MB'; }
@@ -126,6 +133,13 @@ async function recolectar(desde, hasta, opts) {
   const consultaDesde = addDias(desde, -margen);
 
   const porDia = {};   // fecha -> Map(formHeaderiD -> fila)
+  // TODOS los formHeaderiD que Redlink devolvió en esta consulta, dentro y
+  // FUERA del rango que se escribe. Es lo que hace posible fusionar sin
+  // duplicar: si una operación se reprogramó a otro día, su id aparece acá y
+  // la copia vieja del día original se puede soltar sabiendo que no se pierde.
+  // Sólo guarda el id, no la fila: tres años de ids son decenas de MB, tres
+  // años de filas no caben.
+  const vistos = new Set();
   let leidas = 0, descartadas = 0, bytes = 0, bytesRed = 0;
   let ini = consultaDesde;
   while (ini <= hasta) {
@@ -134,13 +148,14 @@ async function recolectar(desde, hasta, opts) {
     const filas = (r && r.filas) || [];
     leidas += filas.length;
     for (const fila of filas) {
+      vistos.add(llave(fila.formHeaderiD));
       const fr = (fila.fechaRequerida || '').slice(0, 10) || 'sin-fecha';
       // Lo que cae fuera del rango pedido se suelta acá mismo: con 60 días de
       // margen encima, guardarlo para filtrarlo al final sería cargar en memoria
       // dos meses de operaciones que esta corrida no va a escribir.
       if (fr < desde || fr > hasta) { descartadas++; continue; }
       if (!porDia[fr]) porDia[fr] = new Map();
-      porDia[fr].set(fila.formHeaderiD, fila);
+      porDia[fr].set(llave(fila.formHeaderiD), fila);
     }
     // El peso va en el log de cada tramo: sumado al final es exactamente lo que
     // REDTEC baja del portal, que es el numero que hay que poner sobre la mesa
@@ -159,7 +174,156 @@ async function recolectar(desde, hasta, opts) {
     const ing = String(fila.horaIngreso || '').slice(0, 10);
     if (ing && ing < desde) rescatadas++;
   }
-  return { porDia, consultaDesde, leidas, descartadas, rescatadas, totOps, bytes, bytesRed };
+  return { porDia, vistos, consultaDesde, leidas, descartadas, rescatadas, totOps, bytes, bytesRed };
+}
+
+/* ── la guarda del modo: un rango ancho no corre a ciegas ────────────────── */
+
+// POR QUÉ EXISTE, y no es paranoia: en la primera prueba de humo del driver de
+// PowerShell la bandera `--fusionar` se desplegó LETRA POR LETRA por un arreglo
+// de un solo elemento que PowerShell desenvolvió a string. node no vio ninguna
+// bandera y la corrida de tres años habría salido sobrescribiendo. El error no
+// se nota en la salida: los días se escriben igual, sólo que cortos.
+//
+// Así que la decisión no puede depender de que una bandera llegue bien. Un
+// rango más ancho que la ventana del diario EXIGE decir el modo con todas las
+// letras — `--fusionar` o `--sobrescribir` — y si no viene ninguno, no corre.
+// El diario y las reparaciones de pocos días siguen funcionando sin cambiar
+// nada, que es justo lo que no hay que romper.
+function diasDeRango(desde, hasta) {
+  const d0 = new Date(String(desde) + 'T00:00:00Z').getTime();
+  const d1 = new Date(String(hasta) + 'T00:00:00Z').getTime();
+  if (!isFinite(d0) || !isFinite(d1) || d1 < d0) return 0;
+  return Math.round((d1 - d0) / 86400000) + 1;
+}
+
+function revisarModo(desde, hasta, banderas, ventana) {
+  const b = banderas || [];
+  const v = ventana === undefined ? VENTANA_DIAS : ventana;
+  const dias = diasDeRango(desde, hasta);
+  if (dias <= v) return { ok: true, dias: dias, motivo: '' };
+  if (b.indexOf('--fusionar') >= 0 || b.indexOf('--sobrescribir') >= 0) return { ok: true, dias: dias, motivo: '' };
+  return { ok: false, dias: dias, motivo:
+    'el rango pedido son ' + dias + ' días y la ventana del diario es ' + v + '. ' +
+    'Un rango así reescribe historia: cada día se sobrescribe COMPLETO, y un día que ' +
+    'Redlink hoy devuelva corto queda corto para siempre.\n' +
+    '  Para reprocesar sin perder nada:  --fusionar     (conserva lo que el origen ya no trae)\n' +
+    '  Para sobrescribir de verdad:      --sobrescribir (hazlo sólo si sabes por qué)\n' +
+    '  Para toda la historia, mejor:     .\\backfill\\historico-operaciones.ps1 (va por tramos y retoma)' };
+}
+
+// La clave de identidad de una operación, SIEMPRE como texto. El id llega como
+// número desde Redlink y puede volver como número o como texto desde el blob
+// según cómo se serializó: comparar 123 con '123' daría dos operaciones donde
+// hay una, y la fusión duplicaría la fila en vez de refrescarla.
+function llave(id) { return String(id === null || id === undefined ? '' : id); }
+
+/* ── la fusión: reescribir el día sin perder lo que Redlink ya no trae ───── */
+
+// POR QUÉ EXISTE. `guardarDia` sobrescribe el blob del día ENTERO, así que
+// reprocesar es destructivo por diseño: si Redlink hoy devuelve menos filas que
+// las que el blob ya tiene, la corrida deja el día peor que antes y no hay
+// vuelta atrás. Eso está medido y no es teórico — `scripts/dias-sin-reconstruir.json`
+// documenta el 2024-02-13, donde un retiro de 640 pallets de Walmart ya no está
+// en el origen (se volvió a pedir con 60 y con 365 días de margen y las dos
+// corridas devolvieron exactamente lo mismo).
+//
+// Para la ventana de 45 días del diario eso no importa: lo que no vuelve es
+// porque se reprogramó, y sobrescribir es justo lo que lo mueve de día. Para
+// una carga histórica de tres años SÍ importa, porque un día de 2024 que vuelva
+// corto queda corto para siempre.
+//
+// LA REGLA, y la razón de que haga falta `vistos`:
+//   · la operación que Redlink ubica HOY en este día          → entra (refresca el estado)
+//   · la del blob que Redlink devolvió en OTRO día            → se suelta: se reprogramó,
+//                                                               y su copia nueva ya quedó allá
+//   · la del blob que Redlink NO devolvió en ninguna parte    → se CONSERVA
+// Sin `vistos` la segunda y la tercera son indistinguibles, y conservar las dos
+// dejaría la misma operación contada en dos días.
+// QUE CAMBIO de verdad entre lo guardado y lo que Redlink dice hoy. Es la
+// medida de si el reproceso sirve: una corrida que refresca 60.000 filas y no
+// cambia ninguna es trafico puro. Y al reves, es el numero que se le puede
+// mostrar a logistica — "se alinearon N transferencias" — en vez de pedirles
+// que confien.
+//
+// Se miran los dos campos por los que reclamo Juan Carlos: la ETAPA (Anulada,
+// Reversada, Reconfirmada) y la CANTIDAD CONFIRMADA. La etapa se compara
+// normalizada, porque el renombre de Hollux (Transferencia Cerrada →
+// Transferencia Confirmada, ver api/shared/etapas.js) es un cambio de rotulo y
+// no del negocio: contarlo acá inflaría el resultado con 659 casos por tramo
+// que no le sirven a nadie.
+const normEtapa = (v) => String(v === null || v === undefined ? '' : v)
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/\s+/g, ' ').trim()
+  .replace(/^transferencia cerrada$/, 'transferencia confirmada');
+
+function queCambio(previa, nueva) {
+  const ea = normEtapa(previa && previa.etapaOperacion);
+  const eb = normEtapa(nueva && nueva.etapaOperacion);
+  const ca = Number((previa && previa.cantidadConfirmada) || 0);
+  const cb = Number((nueva  && nueva.cantidadConfirmada)  || 0);
+  return { etapa: ea !== eb, cantidad: ca !== cb,
+           de: String((previa && previa.etapaOperacion) || ''),
+           a:  String((nueva  && nueva.etapaOperacion)  || ''),
+           confDe: ca, confA: cb };
+}
+
+function fusionarDia(previas, nuevas, vistos) {
+  const ver = vistos || new Set();
+  const nuevasPorId = new Map();
+  for (const f of (nuevas || [])) if (f) nuevasPorId.set(llave(f.formHeaderiD), f);
+
+  const salida = new Map(nuevasPorId);
+  let refrescadas = 0, movidas = 0, conservadas = 0;
+  let cambioEtapa = 0, cambioCantidad = 0;
+  const muestra = [];
+  for (const f of (previas || [])) {
+    if (!f) continue;
+    const id = llave(f.formHeaderiD);
+    if (nuevasPorId.has(id)) {
+      refrescadas++;
+      const c = queCambio(f, nuevasPorId.get(id));
+      if (c.etapa)    cambioEtapa++;
+      if (c.cantidad) cambioCantidad++;
+      // Unas pocas por día, para poder mirar un caso concreto sin volcar miles.
+      if ((c.etapa || c.cantidad) && muestra.length < 3) {
+        muestra.push({ folio: f.nroPedido, id: id, de: c.de, a: c.a,
+                       confDe: c.confDe, confA: c.confA });
+      }
+      continue;
+    }
+    if (ver.has(id))         { movidas++;    continue; }
+    salida.set(id, f);         conservadas++;
+  }
+  return { filas: [...salida.values()], refrescadas, movidas, conservadas,
+           agregadas: nuevasPorId.size - refrescadas,
+           cambioEtapa, cambioCantidad, muestra };
+}
+
+// Lo que el blob del día ya tiene. Un día que no existe devuelve lista vacía:
+// para la fusión "no hay nada guardado" y "hay cero operaciones" son lo mismo.
+async function leerDia(container, fecha) {
+  try {
+    const dl = await container.getBlobClient(`${PREFIJO}${fecha}.json`).download();
+    const trozos = [];
+    for await (const c of dl.readableStreamBody) trozos.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+    const j = JSON.parse(Buffer.concat(trozos).toString('utf8'));
+    return Array.isArray(j && j.operaciones) ? j.operaciones : [];
+  } catch (e) {
+    const cod = String((e && (e.code || (e.details && e.details.errorCode))) || '');
+    if (e && (e.statusCode === 404 || /BlobNotFound|ContainerNotFound|does not exist/i.test(cod + ' ' + (e.message || ''))))
+      return [];
+    throw e;
+  }
+}
+
+// Todos los días del rango, existan o no en lo que trajo Redlink. Con fusión
+// hace falta recorrerlos igual: el día que vuelve VACÍO es justo el que más
+// daño hace si se sobrescribe, y sin enumerarlo no se lo visita nunca.
+function diasDelRango(desde, hasta) {
+  const out = [];
+  for (let d = desde; d <= hasta; d = addDias(d, 1)) out.push(d);
+  return out;
 }
 
 // Los días que esta corrida escribe. El filtro está repetido a propósito: es la
@@ -169,10 +333,18 @@ function diasAEscribir(porDia, desde, hasta) {
   return Object.keys(porDia).filter(f => f >= desde && f <= hasta).sort();
 }
 
-module.exports = { recolectar, diasAEscribir, addDias, MARGEN_DIAS, DIAS_TRAMO };
+module.exports = { recolectar, diasAEscribir, diasDelRango, fusionarDia, leerDia, llave,
+                   queCambio, normEtapa,
+                   revisarModo, diasDeRango, VENTANA_DIAS, addDias, MARGEN_DIAS, DIAS_TRAMO };
 
 // ── main ──────────────────────────────────────────────────────────────────────
 if (require.main === module) (async () => {
+  const modo = revisarModo(DESDE, HASTA, BANDERAS);
+  if (!modo.ok) {
+    console.error('\nNo se corrió nada: ' + modo.motivo);
+    process.exit(2);
+  }
+
   const container = getContainer();
   await container.createIfNotExists();
 
@@ -181,11 +353,49 @@ if (require.main === module) (async () => {
 
   const r = await recolectar(DESDE, HASTA, { log: console.log });
 
-  // un blob por día (sólo días dentro del rango pedido; sobrescribe = idempotente)
-  const fechas = diasAEscribir(r.porDia, DESDE, HASTA);
-  let escritos = 0, totOps = 0;
+  // Un blob por día (sólo días dentro del rango pedido; sobrescribe = idempotente).
+  //
+  // Con --fusionar, antes de escribir se lee lo que el día ya tenía y se mezcla:
+  // nada que Redlink ya no devuelva se pierde. Para la ventana de 45 días del
+  // diario NO se usa —ahí sobrescribir es lo correcto, porque una operación que
+  // no vuelve es una que se reprogramó—; es para las cargas históricas, donde un
+  // día viejo que vuelva corto queda corto para siempre.
+  //
+  // OJO: con --fusionar se escriben también los días que el rango pide y Redlink
+  // no trajo, si el blob ya existía. No es un caso de borde: es el día entero
+  // que vuelve vacío, justo el que más daño hace al sobrescribirse.
+  const fechas = FUSIONAR
+    ? Array.from(new Set(diasAEscribir(r.porDia, DESDE, HASTA)
+        .concat(diasDelRango(DESDE, HASTA)))).sort()
+    : diasAEscribir(r.porDia, DESDE, HASTA);
+  let escritos = 0, totOps = 0, conservadas = 0, movidas = 0, agregadas = 0, refrescadas = 0;
+  let diasConservando = 0, cambioEtapa = 0, cambioCantidad = 0, diasConCambio = 0;
+  const muestras = [];
   for (const f of fechas) {
-    const filas = [...r.porDia[f].values()];
+    const nuevas = r.porDia[f] ? [...r.porDia[f].values()] : [];
+    let filas = nuevas;
+    if (FUSIONAR) {
+      const previas = await leerDia(container, f);
+      // Un día que no existía y que Redlink tampoco trae no se crea vacío.
+      if (!previas.length && !nuevas.length) continue;
+      const fus = fusionarDia(previas, nuevas, r.vistos);
+      filas = fus.filas;
+      conservadas += fus.conservadas; movidas += fus.movidas;
+      agregadas   += fus.agregadas;   refrescadas += fus.refrescadas;
+      cambioEtapa += fus.cambioEtapa; cambioCantidad += fus.cambioCantidad;
+      if (fus.cambioEtapa || fus.cambioCantidad) {
+        diasConCambio++;
+        if (muestras.length < 10) muestras.push({ fecha: f, casos: fus.muestra });
+      }
+      // Una línea por día SOLO si hay algo que mirar: con 90 días por tramo,
+      // imprimir todos esconde justo los que importan.
+      if (fus.conservadas || fus.cambioEtapa || fus.cambioCantidad) {
+        console.log(`  ${f}  blob ${fmt(previas.length)} · redlink ${fmt(nuevas.length)} → ${fmt(filas.length)}` +
+                    (fus.cambioEtapa    ? `  ETAPA ${fmt(fus.cambioEtapa)}`       : '') +
+                    (fus.cambioCantidad ? `  CANT ${fmt(fus.cambioCantidad)}`     : '') +
+                    (fus.conservadas    ? `  conserva ${fmt(fus.conservadas)}`    : ''));
+      }
+    }
     await guardarDia(container, f, filas);
     totOps += filas.length; escritos++;
   }
@@ -194,6 +404,31 @@ if (require.main === module) (async () => {
   console.log(`  Días    : ${fmt(escritos)}  (${fechas[0] || '-'} → ${fechas[fechas.length - 1] || '-'})`);
   console.log(`  Ops tot : ${fmt(totOps)}`);
   console.log(`  Rescatadas por el margen (ingresadas antes del ${DESDE}): ${fmt(r.rescatadas)}`);
+  if (FUSIONAR) {
+    console.log(`  Fusión  : ${fmt(refrescadas)} refrescadas · ${fmt(agregadas)} nuevas · ` +
+                `${fmt(movidas)} reprogramadas a otro día`);
+    // El número que hay que mirar: si es alto, Redlink dejó de devolver historia
+    // y la ventana de consulta o el margen están cortos. Si es bajo, son los
+    // huecos conocidos del origen.
+    console.log(`  Conservadas del blob porque el origen ya no las trae: ${fmt(conservadas)} ` +
+                `en ${fmt(diasConservando)} día(s)`);
+    // LO QUE JUSTIFICA LA CORRIDA. Si esto da cero, el tramo no tenía nada
+    // desalineado y lo único que dejó es tráfico.
+    console.log(`  ALINEADAS: ${fmt(cambioEtapa)} cambiaron de etapa y ${fmt(cambioCantidad)} ` +
+                `de cantidad confirmada, en ${fmt(diasConCambio)} día(s)`);
+    if (!cambioEtapa && !cambioCantidad) {
+      console.log('    (ninguna: este tramo ya estaba alineado)');
+    }
+    for (const m of muestras.slice(0, 5)) {
+      for (const c of m.casos) {
+        console.log(`    ${m.fecha}  folio ${c.folio}  "${c.de}" → "${c.a}"` +
+                    (c.confDe !== c.confA ? `  conf ${c.confDe} → ${c.confA}` : ''));
+      }
+    }
+  } else if (escritos) {
+    console.log('  OJO: sin --fusionar, cada día escrito reemplaza al anterior. ' +
+                'Para rango histórico usar --fusionar.');
+  }
   console.log(`  Bajado  : ${mb(r.bytes)} de JSON` +
               (r.bytesRed ? `  ·  ${mb(r.bytesRed)} por el cable (comprimido)` : ''));
   const st = RL.estadoToken ? RL.estadoToken() : null;

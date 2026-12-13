@@ -411,6 +411,129 @@ function cruzar(filasWM, ops, opciones) {
            reconfirmar: reconfirmar, citas: grupos.length };
 }
 
+/* ── el corte semanal ─────────────────────────────────────────────────────── */
+
+// LA REGLA, tal como la pidió Juan Carlos el 11-dic-2026: "confirmación Walmart
+// debe tener corte semana anterior a la ya vencida, ejemplo: el 21 de diciembre
+// mando la info de la semana 7-13". O sea NO la semana que acaba de cerrar, sino
+// la anterior a ésa.
+//
+// Está medido que la regla aguanta: sobre los 20 reportes de oct-nov (1.435
+// citas) el 99,4% de las citas se declara UNA sola vez y nunca vuelve, y el
+// máximo entre la primera y la última declaración de una misma cita son 7 días.
+// Con una semana de colchón, el corte cubre el 100% de lo observado.
+//
+// La semana va de LUNES a DOMINGO. El cálculo es uno solo y se lee: el lunes de
+// la semana en curso, menos dos semanas.
+//   · lunes 21-dic → lunes de su semana 21-dic → menos 14 → 7-dic .. 13-dic ✓
+//   · lunes 14-dic → 30-nov .. 6-dic
+//   · domingo 13-dic → su semana arranca el lunes 7 → 23-nov .. 29-nov, que es
+//     correcto: el domingo 13 la semana 7-13 todavía no cerró
+// Correr una fecha en días, en UTC y anclando al mediodía. UTC a propósito y
+// no hora local: el corte semanal se calcula igual lo corra el navegador de
+// alguien en Santiago o un script en un runner en otro huso. El mediodía evita
+// que un cambio de horario de verano mueva el día.
+function masDias(iso, n) {
+  const d = new Date(String(iso) + 'T12:00:00Z');
+  if (isNaN(d)) return '';
+  d.setUTCDate(d.getUTCDate() + Number(n || 0));
+  return d.toISOString().slice(0, 10);
+}
+
+function lunesDe(iso) {
+  const d = new Date(String(iso) + 'T12:00:00Z');
+  if (isNaN(d)) return '';
+  // getUTCDay da 0 para domingo; acá la semana arranca el LUNES, así que el
+  // domingo tiene que valer 6 y no 0 — si no, el domingo saltaría a la semana
+  // siguiente y el corte se correría siete días.
+  const dow = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - dow);
+  return d.toISOString().slice(0, 10);
+}
+
+function semanaCorte(hoy, semanasAtras) {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(hoy || '')) ? String(hoy) : '';
+  if (!base) return null;
+  const atras = Number.isFinite(Number(semanasAtras)) ? Number(semanasAtras) : 2;
+  const lun = lunesDe(base);
+  if (!lun) return null;
+  const desde = masDias(lun, -7 * atras);
+  const hasta = masDias(desde, 6);
+  return { desde: desde, hasta: hasta, semanasAtras: atras };
+}
+
+/* ── armar el reporte de una semana desde el historial ────────────────────── */
+
+// POR QUÉ ESTO EXISTE. El .xlsx de Walmart cubre UN día, así que un correo
+// semanal son cinco a siete archivos. Pedirle al operador que los cargue juntos
+// es frágil: si falta uno, el correo sale corto y nadie se entera. El historial
+// de planillas ya tiene cada fila de cada reporte cargado, con su fecha de
+// recepción, así que la semana se arma de ahí y el correo sale con un botón.
+//
+// DOS COSAS QUE HAY QUE HACER BIEN O EL CORREO MIENTE:
+//
+// 1. DEDUPLICAR. `agruparPorCita` SUMA total/malos/canje de las filas de una
+//    cita, así que si el mismo reporte se cargó dos veces —y pasa: dos personas
+//    lo suben sin saber una de la otra— las cantidades saldrían al doble. La
+//    llave de identidad de una recepción es cita + recepción + PO: dos filas
+//    con esa misma llave son la misma recepción contada de nuevo.
+//
+// 2. QUE GANE LA MÁS NUEVA. Cuando una cita vuelve con otra cantidad (el caso
+//    9→20 que trajo logística), la declaración que vale es la ÚLTIMA. Se ordena
+//    por fecha de RECEPCIÓN y recién después por `ts`: los reportes no se suben
+//    en orden —el 19-nov se cargó el del 17 a las 14:06 y el del 16 a las
+//    16:53— y ordenar por carga ya nos costó una falsa alarma.
+const cuandoDe = (f) => String((f && f.fecha) || (f && f.dia) || '');
+
+function filasDeHistorial(filas, desde, hasta) {
+  const d1 = String(desde || ''), d2 = String(hasta || '');
+  // La guarda es explícita aunque el filtro de abajo ya dejaría todo afuera con
+  // un rango inválido o dado vuelta: se lee mejor que deducir un vacío, y de
+  // paso evita recorrer el historial entero para nada. Por lo mismo no lleva
+  // mutación: no se puede matar.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d1) || !/^\d{4}-\d{2}-\d{2}$/.test(d2) || d2 < d1) {
+    return { filas: [], apariciones: 0, repetidas: 0, reemplazadas: 0, archivos: [] };
+  }
+  const mejor = new Map();
+  const archivos = [];
+  let apariciones = 0, repetidas = 0, reemplazadas = 0;
+
+  (filas || []).forEach(function (f) {
+    if (!f || !esCita(f.cita)) return;
+    const cu = cuandoDe(f);
+    if (cu < d1 || cu > d2) return;
+    apariciones++;
+    const a = norm(f.archivo);
+    if (a && archivos.indexOf(a) < 0) archivos.push(a);
+
+    const llave = [String(f.cita), norm(f.recepcion), norm(f.po)].join('|');
+    const previa = mejor.get(llave);
+    if (!previa) { mejor.set(llave, f); return; }
+    repetidas++;
+    const mas = cu > cuandoDe(previa) ||
+                (cu === cuandoDe(previa) && String(f.ts || '') > String(previa.ts || ''));
+    if (mas) { mejor.set(llave, f); reemplazadas++; }
+  });
+
+  // A la forma que devuelve filasWalmart, que es lo que comen cruzar() y el
+  // correo. `cuandoTs` es el serial con HORA del .xlsx: el historial sólo lo
+  // guarda desde el 13-dic-2026, así que para semanas viejas el correo muestra
+  // el día sin hora en vez de inventarla.
+  const salida = [...mejor.values()].map(function (f) {
+    return { cita: String(f.cita), po: norm(f.po), rut: norm(f.rut), cliente: norm(f.cliente),
+             cd: norm(f.cd), recepcion: norm(f.recepcion), fecha: cuandoDe(f),
+             total: Number(f.total) || 0, malos: Number(f.malos) || 0, canje: Number(f.canje) || 0,
+             cuandoTs: Number(f.cuandoTs) || 0 };
+  }).sort(function (a, b) {
+    return a.fecha.localeCompare(b.fecha) || a.cita.localeCompare(b.cita) ||
+           a.recepcion.localeCompare(b.recepcion);
+  });
+
+  archivos.sort();
+  return { filas: salida, apariciones: apariciones, repetidas: repetidas,
+           reemplazadas: reemplazadas, archivos: archivos };
+}
+
 /* ── el cruce al revés: transferencias que Walmart nunca declaró ──────────── */
 
 // POR QUÉ EXISTE. `cruzar()` camina las citas del reporte hacia Redlink y
@@ -649,6 +772,7 @@ const API = { entradasZip, leerXlsx, leerSharedStrings, leerHoja, columnaANumero
               reglaCantidad, etapaConfirmable, esAnulada, esTransferencia, estaConfirmada,
               cruzar, reglaReconfirmacion, FAMILIAS,
               transferenciasSinCita, esDestinoWalmart, fechaDeSalida, diasEntre,
+              semanaCorte, lunesDe, masDias, filasDeHistorial, cuandoDe,
               RE_BODEGA_WM, GRACIA_DIAS, resumenMotivos, csvDeConfirmar, tsvDeConfirmar, ventanaDeReporte,
               ventanasDe, seSolapan };
 

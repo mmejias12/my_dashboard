@@ -390,6 +390,26 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   const f1 = await pg.locator('#m-tb tbody tr').first().innerText();
   ok(/42800001/.test(f1) && /CAMBIASO/.test(f1), 'con la cita y el cliente: ' + f1.replace(/\t/g, ' | '));
 
+  // La "i": "excepcion:sin-match" no le dice nada a quien no escribió el código.
+  ok(await pg.locator('#m-ley').isHidden(), 'la leyenda arranca cerrada, sin estorbar');
+  await pg.locator('#m-ayuda').click();
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#m-ley').isVisible(), 'la "i" la abre');
+  ok((await pg.locator('#m-ayuda').getAttribute('aria-expanded')) === 'true', 'y queda marcada');
+  const ley = await pg.locator('#m-ley').innerText();
+  ok(/porConfirmar/.test(ley) && /lista para confirmar/.test(ley),
+     'explica la bandeja normal');
+  ok(/sin-match/.test(ley) && /no hay transferencia/.test(ley),
+     'y la que de verdad confunde: ' + (ley.match(/.*sin-match.*/) || [''])[0]);
+  // Todas las bandejas que el código puede escribir tienen que estar nombradas,
+  // o la leyenda deja fuera justo la que alguien vino a buscar.
+  ['avisar', 'reconfirmar', 'ya-confirmada', 'anulada', 'cita-ambigua', 'cita-invalida',
+   'no-transferencia', 'etapa', 'cantidad-cero', 'sin-folio', 'folio-repetido']
+    .forEach(function (b) { ok(ley.indexOf(b) >= 0, 'la leyenda nombra ' + b); });
+  await pg.locator('#m-ayuda').click();
+  await pg.waitForTimeout(120);
+  ok(await pg.locator('#m-ley').isHidden(), 'y el segundo clic la cierra');
+
   await pg.keyboard.press('Escape');
   await pg.waitForTimeout(150);
   ok(await pg.locator('#modal').isHidden(), 'Esc lo cierra');
@@ -488,6 +508,15 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   ok(apar === 2, 'las dos apariciones en planillas: ' + apar);
   const f0 = await pg.locator('#tb-apar tbody tr').first().innerText();
   ok(/wm-hoy\.xlsx/.test(f0), 'con el nombre del archivo: ' + f0.replace(/\t/g, ' | '));
+  // La misma columna "Bandeja" sale acá, así que la misma "i" tiene que estar.
+  ok(await pg.locator('#a-ley').isHidden(), 'la leyenda de apariciones arranca cerrada');
+  await pg.locator('#a-ayuda').click();
+  await pg.waitForTimeout(150);
+  const leyA = await pg.locator('#a-ley').innerText();
+  ok(/porConfirmar/.test(leyA) && /sin-match/.test(leyA),
+     'y explica lo mismo que en el diálogo');
+  await pg.locator('#a-ayuda').click();
+  await pg.waitForTimeout(120);
   ok((await pg.locator('#tb-conf tbody tr').count()) === 1, 'y nuestra confirmación en su tabla');
   const chips = await pg.locator('#chips .chip').count();
   ok(chips === 2, 'los chips resumen a qué cita y pedido se llegó: ' + chips);

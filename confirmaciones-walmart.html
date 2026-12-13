@@ -606,7 +606,18 @@ async function armarSemana() {
 }
 
 $('btn-semana').addEventListener('click', armarSemana);
-pintarSemanaSugerida();
+
+// SE LLAMA PROTEGIDO, y la razón la encontró una prueba: esto corre al cargar,
+// antes que todo lo de abajo. Si `data/walmart-nucleo.js` no llegara —un 404,
+// un deploy a medias— `N` queda undefined, la llamada revienta y el script
+// MUERE ahí: se pierden los manejadores que vienen después y la página queda a
+// medio armar sin decir por qué. Mejor un aviso que una pantalla muda.
+try {
+  pintarSemanaSugerida();
+} catch (e) {
+  $('sem-rango').textContent = 'no disponible';
+  aviso('av-semana', 'err', 'No se pudo calcular la semana sugerida.', (e && e.message) || String(e));
+}
 
 /* ── paso 2: Redlink ────────────────────────────────────────────────────── */
 

@@ -37,6 +37,7 @@ function planFalso() {
     apariciones: realPlan.apariciones,
     cambios: realPlan.cambios,
     cuando: realPlan.cuando,
+    universoCitas: realPlan.universoCitas,
     leerMes: async (m) => {
       if (REVIENTA) throw new Error('AuthorizationFailure');
       return FILAS.filter(function (f) { return String(f.ts).slice(0, 7) === m; });
@@ -443,6 +444,46 @@ async function correr(S) {
     cierto(/^\d{4}-\d{2}-01$/.test(r.body.desde), 'desde: ' + r.body.desde);
   });
 
+  /* ---- el universo de citas (para el cruce al revés) ------------------- */
+
+  pruebaAsync('T40 ?citas=1 devuelve las citas conocidas y desde cuándo', async function () {
+    FILAS = [ap(dia(30), '42800001'), ap(dia(3), '42800002'), ap(dia(3), '42800002')];
+    const r = await pedir(S, { citas: '1' }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+    igual(r.body.citas, ['42800001', '42800002'], 'sin repetir y ordenadas:');
+    igual(r.body.desdeHistoria, dia(30), 'el piso es la recepción más vieja:');
+    igual(r.body.total, 2);
+    cierto(r.body.almacenamiento);
+  });
+
+  pruebaAsync('T41 ?citas=1 no necesita término de búsqueda', async function () {
+    // Sin este camino el handler caería en termino() y devolvería 400.
+    FILAS = [ap(dia(2), '42800001')];
+    const r = await pedir(S, { citas: '1' }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+  });
+
+  pruebaAsync('T42 el universo respeta el permiso de lectura', async function () {
+    FILAS = [ap(dia(2), '42800001')];
+    igual((await pedir(S, { citas: '1' }, 'GET', null, ['conteos'])).status, 403);
+    igual((await pedir(S, { citas: '1' }, 'GET', null, ['comercial'])).status, 200, 'comercial puede mirar');
+  });
+
+  pruebaAsync('T43 sin almacenamiento el universo sale vacío y lo dice', async function () {
+    HAY = false;
+    const r = await pedir(S, { citas: '1' }, 'GET', null, ['logistica']);
+    HAY = true;
+    igual(r.status, 200);
+    igual([r.body.almacenamiento, r.body.citas.length, r.body.desdeHistoria], [false, 0, '']);
+    cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
+  });
+
+  pruebaAsync('T44 el universo acota los meses igual que la búsqueda', async function () {
+    FILAS = [ap(dia(2), '42800001')];
+    const r = await pedir(S, { citas: '1', meses: '99' }, 'GET', null, ['logistica']);
+    igual(r.body.meses, S.MESES_TOPE, 'un 99 se acota al tope, no se cree');
+  });
+
   for (const [n, fn] of pruebas) {
     FILAS = []; CONFS = []; EVENTOS = []; GUARDADO = null;
     try { await fn(); ok++; } catch (e) { fallos.push(n + ' -> ' + (e && e.message ? e.message : String(e))); }
@@ -451,6 +492,10 @@ async function correr(S) {
 }
 
 const MUTACIONES = [
+  ['Y40 el universo exige término de búsqueda',  /\.test\(String\(\(req\.query \|\| \{\}\)\.citas \|\| ''\)\)\) \{/, ".test('no') ) {"],
+  ['Y41 el universo se lee sin almacenamiento', /if \(!planillas\.hayStorage\(\)\) \{\n        return salir\(200, \{ almacenamiento: false, citas: \[\], desdeHistoria: '', total: 0,/, "if (false) {\n        return salir(200, { almacenamiento: false, citas: [], desdeHistoria: '', total: 0,"],
+  ['Y42 el universo no acota los meses',        /const mesesU = mesesPedidos\(\(req\.query \|\| \{\}\)\.meses\);/, 'const mesesU = Number((req.query || {}).meses) || 6;'],
+
   ['Y30 ultimoReporte informa el día de carga', /ultimoReporte: planillas\.cuando\(u\)/, 'ultimoReporte: u.dia'],
 
   ['Y01 comercial puede escribir',             /if \(!q\.roles\.some\(r => \['admin', 'logistica', 'jefatura'\]\.indexOf\(r\) >= 0\)\) \{\n        return salir\(403[\s\S]*?\n      \}/, ''],

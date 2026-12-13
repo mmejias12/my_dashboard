@@ -850,6 +850,178 @@ async function correr(N) {
     igual(N.reglaReconfirmacion(20, 0, 9).sobran, 9);
   });
 
+  /* ---- el cruce al revés: transferencias que Walmart nunca declaró ------- */
+
+  // El fixture es uno solo y cubre las doce salidas posibles, porque lo que se
+  // prueba acá no es cada rama por separado: es que la MISMA corrida reparta
+  // trece transferencias en las listas correctas sin perder ninguna.
+  const tzwm = (folio, o) => Object.assign({
+    nroPedido: folio, nroCita: '', operacion: 'Transferencia',
+    etapaOperacion: 'Pendiente de Confirmacion', cantidadDespachada: 20,
+    cantidadConfirmada: 0, bodegaDestinoStr: 'ZWM02 CD WM QUILICURA FRIO',
+    clienteOrigenStr: 'EMPRESAS DEMARIA', observacion: '',
+    fechaDespacho: '2026-11-20'
+  }, o || {});
+
+  const OPS_WM = [
+    tzwm(9001, { nroCita: '42800001' }),                                   // no-reportada
+    tzwm(9002, { nroCita: '42800002' }),                                   // Walmart SI la declaró
+    tzwm(9003, { nroCita: '' }),                                           // sin-cita
+    tzwm(9004, { nroCita: '42800004', fechaDespacho: '2026-12-02' }),      // reciente
+    tzwm(9005, { nroCita: '42800005', cantidadConfirmada: 20 }),           // ya-confirmada
+    tzwm(9006, { nroCita: '42800006', etapaOperacion: 'Transferencia Anulada' }),
+    tzwm(9007, { nroCita: '42800007', operacion: 'Despacho' }),            // no-transferencia
+    tzwm(9008, { nroCita: '42800008', bodegaDestinoStr: 'BOD CENTRAL' }),  // fuera del universo
+    tzwm(9009, { nroCita: '42800009', cantidadDespachada: 0 }),            // sin-despacho
+    tzwm(9010, { nroCita: '42800010', fechaDespacho: '' }),                // sin-fecha
+    tzwm(9011, { nroCita: '42800011', fechaDespacho: '2026-10-01' }),      // fuera-de-historia
+    // sin nroCita pero con la cita escrita en la observación, y sin
+    // fechaDespacho: se mide con fechaRequerida.
+    tzwm(9012, { nroCita: '', observacion: 'segun cita 42800012 del cliente',
+                 fechaDespacho: '', fechaRequerida: '2026-11-20' }),
+    tzwm(9013, { nroCita: '42800013', bodegaDestinoStr: 'BOD NO ZWM INTERNA' }),
+    tzwm(9014, { nroCita: '42800014', fechaDespacho: '2026-11-23' })       // madura con el corte real
+  ];
+  // El reporte trae DOS fechas distintas a propósito: el corte es la más
+  // nueva, y con la más vieja la 9014 cambiaría de lista.
+  const FWM = [
+    { cita: '42800002', rut: '1-9', cliente: 'EMPRESAS DEMARIA', cd: '6009', recepcion: '1',
+      fecha: '2026-11-28', po: '', total: 20, malos: 0, canje: 20 },
+    { cita: '42800099', rut: '1-9', cliente: 'EMPRESAS DEMARIA', cd: '6009', recepcion: '2',
+      fecha: '2026-12-04', po: '', total: 5, malos: 0, canje: 5 }
+  ];
+  const OPC = { desdeHistoria: '2026-11-01' };
+
+  await prueba('R01 el universo son sólo las operaciones hacia un CD de Walmart', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    igual(r.universo, 12, 'las 14 menos la de bodega central y la que sólo CONTIENE "ZWM":');
+  });
+  await prueba('R02 "ZWM" tiene que ir al principio del nombre, no en cualquier parte', () => {
+    const r = N.transferenciasSinCita([OPS_WM[12]], FWM, OPC);
+    igual(r.universo, 0, 'BOD NO ZWM INTERNA no es un CD de Walmart:');
+  });
+  await prueba('R03 la cita que Walmart nunca declaró sale a reclamar la POD', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    igual(r.podPendiente.map(f => f.folio), [9001, 9012, 9014]);
+    igual(r.palletsPod, 60, 'tres por veinte:');
+    cierto(/42800001/.test(r.podPendiente[0].motivo), r.podPendiente[0].motivo);
+  });
+  await prueba('R04 la que Walmart SÍ declaró no es huérfana', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    const todas = r.podPendiente.concat(r.sinCitaRegistrada, r.excluidas).map(f => f.folio);
+    falso(todas.indexOf(9002) >= 0, 'la 9002 no tiene que salir en ninguna lista');
+  });
+  await prueba('R05 la que no tiene número de cita va a OTRA lista', () => {
+    // Separadas a propósito: no se puede reclamar una POD sin número.
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    igual(r.sinCitaRegistrada.map(f => f.folio), [9003]);
+    igual(r.palletsSinCita, 20);
+    igual(r.sinCitaRegistrada[0].clave, 'sin-cita');
+  });
+  await prueba('R06 la cita escrita en la observación también cuenta', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    const f = r.podPendiente.filter(x => x.folio === 9012)[0];
+    cierto(!!f, 'la 9012 tiene que estar en podPendiente, no en sinCitaRegistrada');
+    igual(f.citas, ['42800012']);
+  });
+  await prueba('R07 cada descarte sale nombrado, ninguno en silencio', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    igual(r.excluidas.map(f => f.clave).sort(),
+          ['anulada', 'fuera-de-historia', 'no-transferencia', 'reciente',
+           'sin-despacho', 'sin-fecha', 'ya-confirmada']);
+    igual(r.universo, r.podPendiente.length + r.sinCitaRegistrada.length + r.excluidas.length + 1,
+          'las doce del universo son las tres listas más la 9002 que calzó:');
+  });
+  await prueba('R08 lo despachado hace poco todavía no se reclama', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    const f = r.excluidas.filter(x => x.folio === 9004)[0];
+    igual(f.clave, 'reciente');
+    igual(f.dias, 2, 'del 2-dic al corte 4-dic:');
+  });
+  await prueba('R09 el corte es la fecha MÁS NUEVA del reporte', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    igual(r.corte, '2026-12-04');
+    // Con el corte viejo la 9014 (23-nov) quedaría dentro de los 7 días.
+    const v = N.transferenciasSinCita(OPS_WM, FWM, { desdeHistoria: '2026-11-01', hasta: '2026-11-28' });
+    igual(v.podPendiente.map(f => f.folio), [9001, 9012]);
+    igual(v.excluidas.filter(f => f.folio === 9014)[0].clave, 'reciente');
+  });
+  await prueba('R10 los días de gracia se pueden mover y mueven la lista', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, { desdeHistoria: '2026-11-01', diasGracia: 1 });
+    igual(r.podPendiente.map(f => f.folio), [9001, 9004, 9012, 9014], 'con 1 día entra la del 2-dic:');
+    const q = N.transferenciasSinCita(OPS_WM, FWM, { desdeHistoria: '2026-11-01', diasGracia: 30 });
+    igual(q.podPendiente.length, 0, 'con 30 días no madura ninguna:');
+    igual(r.diasGracia, 1);
+  });
+  await prueba('R11 las citas del historial también salvan una transferencia', () => {
+    // Sin esto, cada transferencia de la semana pasada saldría huérfana sólo
+    // porque el reporte de hoy no la nombra.
+    const r = N.transferenciasSinCita(OPS_WM, FWM,
+      { desdeHistoria: '2026-11-01', citasConocidas: ['42800001', '42800014'] });
+    igual(r.podPendiente.map(f => f.folio), [9012]);
+  });
+  await prueba('R12 las citas del reporte que se está cruzando se usan igual', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, { desdeHistoria: '2026-11-01', citasConocidas: [] });
+    falso(r.podPendiente.some(f => f.folio === 9002), 'la 9002 la salva el reporte, no el historial');
+  });
+  await prueba('R13 antes del primer reporte guardado no se acusa a nadie', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    igual(r.excluidas.filter(f => f.folio === 9011)[0].clave, 'fuera-de-historia');
+    igual(r.pisoHistoria, '2026-11-01');
+    // Sin piso, la de octubre sí se reclama.
+    const s = N.transferenciasSinCita(OPS_WM, FWM, {});
+    cierto(s.podPendiente.some(f => f.folio === 9011), 'sin piso la de octubre entra');
+  });
+  await prueba('R14 lo ya confirmado tiene respaldo y no se reclama', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    const f = r.excluidas.filter(x => x.folio === 9005)[0];
+    igual(f.clave, 'ya-confirmada');
+    cierto(/por 20/.test(f.motivo), f.motivo);
+  });
+  await prueba('R15 la fecha de salida tiene tres candidatas, en orden', () => {
+    igual(N.fechaDeSalida({ fechaDespacho: '2026-11-20', fechaRequerida: '2026-11-01' }), '2026-11-20');
+    igual(N.fechaDeSalida({ fechaRequerida: '2026-11-01' }), '2026-11-01');
+    igual(N.fechaDeSalida({ horaIngreso: '2026-11-05T08:30:00' }), '2026-11-05');
+    igual(N.fechaDeSalida({}), '');
+    igual(N.fechaDeSalida(null), '');
+  });
+  await prueba('R16 los días se cuentan hacia adelante, no al revés', () => {
+    igual(N.diasEntre('2026-11-20', '2026-12-04'), 14);
+    igual(N.diasEntre('2026-12-04', '2026-11-20'), -14);
+    igual(N.diasEntre('no es fecha', '2026-12-04'), null);
+  });
+  await prueba('R17 sin operaciones ni reporte no revienta ni inventa', () => {
+    const r = N.transferenciasSinCita(null, null, null);
+    igual([r.universo, r.podPendiente.length, r.sinCitaRegistrada.length, r.excluidas.length], [0, 0, 0, 0]);
+    igual(r.corte, '');
+    igual(r.diasGracia, N.GRACIA_DIAS);
+  });
+  await prueba('R18 sin corte no se mide la espera y se dice', () => {
+    const r = N.transferenciasSinCita([tzwm(9001, { nroCita: '42800001' })], [], {});
+    igual(r.excluidas.map(f => f.clave), ['sin-corte']);
+  });
+  await prueba('R19 si falta UNA de las dos citas, igual se reclama esa', () => {
+    const op = tzwm(9020, { nroCita: '42800002', observacion: 'y la cita 42800021' });
+    const r = N.transferenciasSinCita([op], FWM, OPC);
+    igual(r.podPendiente.length, 1);
+    cierto(/42800021/.test(r.podPendiente[0].motivo), r.podPendiente[0].motivo);
+    falso(/42800002/.test(r.podPendiente[0].motivo), 'la que Walmart sí declaró no se reclama');
+  });
+  await prueba('R20 la fila arrastra con qué hablarle al cliente', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    const f = r.podPendiente[0];
+    igual([f.folio, f.cliente, f.despachada, f.dias], [9001, 'EMPRESAS DEMARIA', 20, 14]);
+    igual(f.bodega, 'ZWM02 CD WM QUILICURA FRIO');
+    igual(f.etapa, 'Pendiente de Confirmacion');
+  });
+  await prueba('R21 cada clave nueva tiene nombre en FAMILIAS', () => {
+    const r = N.transferenciasSinCita(OPS_WM, FWM, OPC);
+    r.podPendiente.concat(r.sinCitaRegistrada, r.excluidas).forEach(function (f) {
+      cierto(!!N.FAMILIAS[f.clave], 'la clave "' + f.clave + '" no tiene nombre en FAMILIAS');
+    });
+    igual(N.resumenMotivos(r.excluidas).length, 7);
+  });
+
   return { ok: ok, fallos: fallos };
 }
 
@@ -988,6 +1160,33 @@ const MUTACIONES = [
   ['M66 el csv corta lineas sin retorno de carro',   /return out\.join\('\\r\\n'\) \+ '\\r\\n';/, "return out.join('\\n') + '\\n';"],
   ['M67 el pegado a Excel separa con punto y coma',  /String\(f\.folio\) \+ '\\t' \+ String\(f\.aConfirmar\)/, "String(f.folio) + ';' + String(f.aConfirmar)"],
 
+  // el cruce al revés (transferenciasSinCita)
+  ['R80 el CD de Walmart se reconoce en cualquier parte del nombre', /const RE_BODEGA_WM = \/\^\\s\*ZWM\/i;/, 'const RE_BODEGA_WM = /ZWM/i;'],
+  ['R81 el universo se abre a todo el portal',          /const RE_BODEGA_WM = \/\^\\s\*ZWM\/i;/, 'const RE_BODEGA_WM = /./;'],
+  ['R82 no se descarta nada por destino',               /if \(!esDestinoWalmart\(op, re\)\) return;/, ''],
+  ['R83 los días de gracia se van a cero',              /: GRACIA_DIAS;/, ': 0;'],
+  ['R84 la madurez no se exige',                        /if \(fila\.dias < gracia\)/, 'if (false)'],
+  ['R85 la madurez sale al revés',                      /if \(fila\.dias < gracia\)/, 'if (fila.dias > gracia)'],
+  ['R86 el default de gracia se ignora',                /Number\.isFinite\(Number\(o\.diasGracia\)\) \? Number\(o\.diasGracia\) : GRACIA_DIAS/, 'Number(o.diasGracia) || 0'],
+  ['R87 lo ya confirmado se reclama igual',             /if \(fila\.confirmada > 0\)    return sumar/, 'if (false)    return sumar'],
+  ['R88 las anuladas se reclaman',                      /if \(esAnulada\(op\)\)          return sumar\(excluidas, 'anulada'/, "if (false)          return sumar(excluidas, 'anulada'"],
+  ['R89 cualquier servicio hacia ZWM se reclama',       /if \(!esTransferencia\(op\)\)   return sumar/, 'if (false)   return sumar'],
+  ['R90 las que no despacharon se reclaman',            /if \(!\(fila\.despachada > 0\)\) return sumar/, 'if (false) return sumar'],
+  ['R91 la cita de la observación se pierde',           /citasDeTexto\(op\.nroCita\)\.concat\(citasDeTexto\(op\.observacion\)\)/, 'citasDeTexto(op.nroCita)'],
+  ['R92 sólo se mira la observación y no el campo',     /citasDeTexto\(op\.nroCita\)\.concat\(citasDeTexto\(op\.observacion\)\)/, 'citasDeTexto(op.observacion)'],
+  ['R93 el historial de citas no se usa',               /\(o\.citasConocidas \|\| \[\]\)\.forEach/, '[].forEach'],
+  ['R94 las citas del reporte no se usan',              /\(filasWM \|\| \[\]\)\.forEach\(function \(f\) \{ const c = norm\(f && f\.cita\); if \(esCita\(c\)\) conocidas\[c\] = 1; \}\);/, ''],
+  ['R95 el corte sale de la fecha más vieja',           /\(fechas\.length \? fechas\[fechas\.length - 1\] : ''\)/, "(fechas.length ? fechas[0] : '')"],
+  ['R96 el piso del historial se ignora',               /if \(piso && fila\.salida < piso\)/, 'if (false)'],
+  ['R97 el piso corta al revés',                        /if \(piso && fila\.salida < piso\)/, 'if (piso && fila.salida > piso)'],
+  ['R98 la fecha de salida sólo mira el despacho',      /const cands = \[o\.fechaDespacho, o\.fechaRequerida, o\.horaIngreso\];/, 'const cands = [o.fechaDespacho];'],
+  ['R99 la fecha de salida prefiere la requerida',      /const cands = \[o\.fechaDespacho, o\.fechaRequerida, o\.horaIngreso\];/, 'const cands = [o.fechaRequerida, o.fechaDespacho, o.horaIngreso];'],
+  ['R100 los días se cuentan al revés',                 /return Math\.round\(\(t1 - t0\) \/ 86400000\);/, 'return Math.round((t0 - t1) / 86400000);'],
+  ['R101 las dos listas se juntan en una',              /return sumar\(sinCitaRegistrada, 'sin-cita'/, "return sumar(podPendiente, 'sin-cita'"],
+  ['R102 basta que UNA cita calce para no reclamar',    /if \(!faltan\.length\) return;/, 'if (faltan.length < fila.citas.length) return;'],
+  ['R103 se reclama aunque Walmart la haya declarado',  /if \(!faltan\.length\) return;/, ''],
+  ['R104 el motivo no dice qué cita reclamar',          /'la cita ' \+ faltan\.join\(', '\) \+ ' no aparece/, "'la cita ' + '' + ' no aparece"],
+  ['R105 los pallets no se suman',                      /return a \+ \(Number\(f\.despachada\) \|\| 0\); \}, 0\);/, 'return a; }, 0);'],
   // la ventana
   ['M68 la ventana sale sin margen',                 /const m = Number\.isFinite\(Number\(margen\)\) \? Number\(margen\) : 20;/, 'const m = 0;'],
   ['M69 el margen de atras suma en vez de restar',   /corrido\(fechas\[0\], -m\)/, 'corrido(fechas[0], m)'],

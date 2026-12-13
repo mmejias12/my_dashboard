@@ -70,6 +70,13 @@ code{font-family:var(--mono);font-size:11.5px;background:var(--surface-3);border
 .zona .ic{font-size:21px;line-height:1}
 .zona .t1{font-size:12.5px;color:var(--text);margin-top:7px}
 .zona .t2{font-size:10.5px;color:var(--muted);margin-top:3px}
+/* El corte semanal: va en el mismo paso 1 porque es la OTRA forma de cargar el
+   mismo dato — un archivo del día, o la semana entera desde el historial. */
+.semanal{margin-top:13px;border-top:1px solid var(--line);padding-top:12px}
+.semanal .sem-t{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap;font-size:11.5px}
+.semanal .sem-t b{font-size:12px}
+.semanal .sem-t span{color:var(--muted)}
+.semanal .sem-reg{color:var(--muted);font-size:10.5px;margin-top:5px;line-height:1.5}
 .zona.cargado{border-style:solid;border-color:rgba(12,163,12,.45);background:rgba(12,163,12,.06)}
 input[type=file]{display:none}
 
@@ -249,6 +256,21 @@ tr.total td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;col
       </div>
       <input type="file" id="archivo" accept=".xlsx">
       <div class="aviso" id="av-archivo"></div>
+
+      <div class="semanal">
+        <div class="sem-t">
+          <b>O la semana completa, desde el historial</b>
+          <span id="sem-rango">—</span>
+        </div>
+        <div class="sem-reg">El reporte de Walmart cubre un día. El corte que pidió logística es la
+          semana anterior a la ya vencida, así que la semana se arma con lo que ya se cargó.</div>
+        <div class="ctrl">
+          <div class="campo"><label>desde</label><input type="date" id="s1"></div>
+          <div class="campo"><label>hasta</label><input type="date" id="s2"></div>
+          <button id="btn-semana">Armar la semana</button>
+        </div>
+        <div class="aviso" id="av-semana"></div>
+      </div>
     </div>
 
     <div class="paso">
@@ -496,6 +518,95 @@ async function leer(file) {
     aviso('av-archivo', 'err', 'No se pudo leer el reporte.', (e && e.message) || String(e));
   }
 }
+
+/* ── paso 1 bis: la semana, desde el historial ───────────────────────────
+   El .xlsx cubre UN día y el corte que pide logística es una semana, así que
+   cargar cinco a siete archivos a mano es frágil: si falta uno, el correo sale
+   corto y nadie se entera. Acá la semana se arma del historial de planillas, que
+   ya tiene cada fila con su fecha de recepción, y se dice EN PANTALLA qué días
+   del período no tienen reporte. */
+
+// El hoy LOCAL, armado a mano. `toISOString()` da UTC, y en Chile eso adelanta
+// el día desde las 21:00: el corte semanal saldría corrido una semana entera
+// justo las noches en que alguien se queda trabajando.
+function hoyLocal() {
+  var d = new Date(), z = function (n) { return ('0' + n).slice(-2); };
+  return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate());
+}
+
+function pintarSemanaSugerida() {
+  var s = N.semanaCorte ? N.semanaCorte(hoyLocal()) : null;
+  if (!s) return;
+  $('s1').value = s.desde; $('s2').value = s.hasta;
+  $('sem-rango').textContent = s.desde + ' → ' + s.hasta;
+}
+
+async function armarSemana() {
+  var d1 = $('s1').value, d2 = $('s2').value;
+  limpiar('av-archivo'); limpiar('av-semana'); limpiar('av-cruce');
+  if (!d1 || !d2) { aviso('av-semana', 'err', 'Faltan las fechas del período.'); return; }
+  if (d1 > d2)    { aviso('av-semana', 'err', '"Desde" quedó después de "Hasta".'); return; }
+
+  var b = $('btn-semana');
+  b.disabled = true; b.textContent = 'Armando…';
+  S.filas = []; S.r = null; S.nombre = 'semana ' + d1 + ' a ' + d2;
+  $('btn-cruzar').disabled = true;
+  pintarTodo();
+  try {
+    var res = await fetch('/api/trazabilidad?periodo=1&desde=' + encodeURIComponent(d1) +
+                          '&hasta=' + encodeURIComponent(d2),
+                          { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    var j = await res.json();
+    if (!res.ok) throw new Error((j && j.error) || ('HTTP ' + res.status));
+    if (!j.almacenamiento) throw new Error(j.aviso || 'el api no tiene historial configurado');
+
+    // El armado —deduplicar y que gane la declaración más nueva— lo hace el
+    // núcleo, que es el que tiene las pruebas. La página no repite esa regla.
+    var r = N.filasDeHistorial(j.filas || [], d1, d2);
+    if (!r.filas.length) throw new Error('El historial no tiene ninguna recepción en ese período.');
+    S.filas = r.filas;
+    S.propio = N.ventanaDeReporte(r.filas, 0);
+    var v = N.ventanaDeReporte(r.filas);
+    if (v) { $('d1').value = v.desde; $('d2').value = v.hasta; }
+
+    var citas = N.agruparPorCita(r.filas).length;
+    zona.classList.add('cargado');
+    $('zona-t1').textContent = 'Semana ' + d1 + ' → ' + d2;
+    $('zona-t2').textContent = num(r.filas.length) + ' recepciones · ' + num(citas) + ' citas · ' +
+                               num((j.cobertura || []).length) + ' día(s) con reporte';
+    $('btn-cruzar').disabled = false;
+
+    // LOS DÍAS SIN REPORTE SE GRITAN. Un correo semanal al que le falta un día
+    // le informa al cliente de menos, y el cliente no tiene cómo saberlo.
+    var faltan = Array.isArray(j.faltan) ? j.faltan : [];
+    var detalle = (j.cobertura || []).map(function (g) {
+      return g.fecha + '  ' + g.citas + ' cita(s)  ' + (g.archivos || []).join(', ') +
+             (g.ultimaCarga ? '  (cargado ' + String(g.ultimaCarga).slice(0, 10) + ')' : '');
+    }).join('\n');
+    if (faltan.length) {
+      aviso('av-semana', 'err',
+        'Faltan ' + faltan.length + ' día(s) sin reporte en el período: ' + faltan.join(', ') +
+        '. El correo de esta semana va a salir corto hasta que se carguen.',
+        detalle);
+    } else {
+      aviso('av-semana', 'ok',
+        'Semana completa: ' + num(r.filas.length) + ' recepciones en ' + num(citas) + ' citas, ' +
+        'sin días sin reporte.' +
+        (r.repetidas ? '  (' + num(r.repetidas) + ' aparición(es) repetida(s) descartada(s))' : ''),
+        detalle);
+    }
+  } catch (e) {
+    zona.classList.remove('cargado');
+    $('zona-t1').textContent = 'Arrastra el archivo acá';
+    $('zona-t2').textContent = 'o haz clic para buscarlo · .xlsx';
+    aviso('av-semana', 'err', 'No se pudo armar la semana.', (e && e.message) || String(e));
+  } finally {
+    b.disabled = false; b.textContent = 'Armar la semana';
+  }
+}
+
+$('btn-semana').addEventListener('click', armarSemana);
+pintarSemanaSugerida();
 
 /* ── paso 2: Redlink ────────────────────────────────────────────────────── */
 

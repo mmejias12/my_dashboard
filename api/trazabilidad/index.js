@@ -224,6 +224,40 @@ module.exports = async function (context, req) {
         desde: rango ? String(q.desde) : '', hasta: rango ? String(q.hasta) : '' }, u));
     }
 
+    // LAS FILAS DE UN PERÍODO, para armar el correo SEMANAL. El .xlsx de Walmart
+    // cubre UN día, así que una semana son cinco a siete archivos: pedirle al
+    // operador que los cargue juntos es frágil —si falta uno el correo sale
+    // corto y nadie se entera— y acá el historial ya tiene cada fila con su
+    // fecha de recepción.
+    //
+    // Devuelve las filas CRUDAS, sin deduplicar: el armado lo hace
+    // `filasDeHistorial` de data/walmart-nucleo.js, que es el mismo módulo que
+    // ya carga la página y el que tiene las pruebas. Duplicar esa lógica acá
+    // sería tener dos reglas de deduplicación que se van a desincronizar.
+    if (/^(1|true|si|sí)$/i.test(String((req.query || {}).periodo || ''))) {
+      const qp = req.query || {};
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(String(qp.desde || '')) &&
+                 /^\d{4}-\d{2}-\d{2}$/.test(String(qp.hasta || ''));
+      if (!ok) return salir(400, { error: 'un período necesita desde y hasta en formato AAAA-MM-DD' });
+      if (String(qp.desde) > String(qp.hasta)) return salir(400, { error: 'el período está al revés' });
+      if (!planillas.hayStorage()) {
+        return salir(200, { almacenamiento: false, desde: String(qp.desde), hasta: String(qp.hasta),
+          filas: [], cobertura: [], faltan: null,
+          aviso: 'el api no tiene almacenamiento configurado: no hay historia que leer' });
+      }
+      const mesesP = mesesPedidos(qp.meses);
+      const todas = await leerPlanillas(hoy, mesesP);
+      const dentro = todas.filter(function (f) {
+        const d = planillas.cuando(f);
+        return d >= String(qp.desde) && d <= String(qp.hasta);
+      });
+      const cobP = planillas.coberturaPorFecha(dentro);
+      return salir(200, { almacenamiento: true, meses: mesesP,
+        desde: String(qp.desde), hasta: String(qp.hasta),
+        filas: dentro, cobertura: cobP,
+        faltan: planillas.diasFaltantes(cobP, qp.desde, qp.hasta) });
+    }
+
     const t = termino((req.query || {}).q);
     if (!t.ok) return salir(400, { error: t.motivo });
 

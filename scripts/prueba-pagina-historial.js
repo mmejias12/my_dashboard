@@ -25,7 +25,11 @@ const reg = (dia, clase, cantidad, cliente, dif, extra) => Object.assign({
   dia: dia, ts: dia + 'T10:00:00.000Z', clase: clase, cantidad: cantidad,
   diferencia: dif === undefined ? 0 : dif, folio: 4149000 + Math.round(Math.random() * 900),
   quien: 'ana@redtecsa.com',
-  reporte: { razonSocial: cliente, rut: '77643296-2', cita: '42759276', po: '2851158713' },
+  reporte: Object.assign({ razonSocial: cliente, rut: '77643296-2', cita: '42759276',
+                           po: '2851158713' },
+                         (extra && extra.sinWM) ? {}
+                           : { recepcionWM: cantidad, aceptados: cantidad,
+                               rechazados: (extra && extra.rech) || 0 }),
   redlink: { cliente: cliente, bodega: 'ZWM01', despachado: cantidad - (dif || 0), recepcion: cantidad }
 }, extra || {});
 
@@ -140,7 +144,7 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
     reg(mes + '-03', 'sin-diferencia', 8, 'NUTRISCO CHILE S. A.'),
     reg(mes + '-03', 'recibio-menos', 5, 'ALIMENTOS Y FRUTOS S A', -3),
     reg(mes + '-10', 'sin-diferencia', 7, 'NUTRISCO CHILE S. A.'),
-    reg(mes + '-10', 'recibio-mas', 4, 'ALIMENTOS Y FRUTOS S A', 2)
+    reg(mes + '-10', 'recibio-mas', 4, 'ALIMENTOS Y FRUTOS S A', 2, { sinWM: true })
   ];
 
   await pg.goto('http://127.0.0.1:8893/historial-confirmaciones.html');
@@ -226,6 +230,28 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   const fila0 = await pg.locator('#tb-det tbody tr').first().innerText();
   ok(/42759276/.test(fila0), 'la cita');
   ok(/2851158713/.test(fila0), 'el PO');
+
+  // PUNTO 2 DE JUAN CARLOS: el número de Walmart al lado de lo confirmado. Sin
+  // él hay que abrir el reporte aparte para saber si lo confirmado calza.
+  const cabDet = await pg.locator('#tb-det thead th').allInnerTexts();
+  const iWM = cabDet.findIndex(t => /walmart/i.test(t));
+  const iConf = cabDet.findIndex(t => /^confirmado$/i.test(t));
+  ok(iWM >= 0, 'hay columna con el número de Walmart: ' + JSON.stringify(cabDet));
+  ok(iWM < iConf, 'y va ANTES de lo confirmado (' + iWM + ' < ' + iConf + ')');
+  const celdas = await pg.locator('#tb-det tbody tr').first().locator('td').allInnerTexts();
+  ok(celdas[iWM] === celdas[iConf],
+     'en una cita sin diferencia, lo aceptado y lo confirmado calzan: ' +
+     celdas[iWM] + ' / ' + celdas[iConf]);
+
+  // Un registro guardado ANTES de que anotáramos el número de Walmart tiene que
+  // salir con raya. Un 0 diría "Walmart no aceptó nada", que es otra cosa.
+  const viejas = await pg.locator('#tb-det tbody tr').nth(1).locator('td').allInnerTexts();
+  ok(viejas[iWM] === '—', 'sin dato de Walmart sale raya, no cero: ' + viejas[iWM]);
+  ok(viejas[iConf] !== '—', 'pero lo confirmado sigue estando: ' + viejas[iConf]);
+
+  const cabCsv = (await pg.evaluate(() => window.__prueba.csv())).split('\r\n')[0];
+  ok(/walmart_acepto/.test(cabCsv) && /walmart_rechazo/.test(cabCsv),
+     'y el CSV también se lo lleva: ' + cabCsv);
 
   console.log('\n-- navegar de mes --');
   await pg.locator('#b-ant').click();

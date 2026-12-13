@@ -41,6 +41,8 @@ function planFalso() {
     coberturaPorFecha: realPlan.coberturaPorFecha,
     diasFaltantes: realPlan.diasFaltantes,
     archivosCargados: realPlan.archivosCargados,
+    filasDeArchivo: realPlan.filasDeArchivo,
+    texto: realPlan.texto,
     leerMes: async (m) => {
       if (REVIENTA) throw new Error('AuthorizationFailure');
       return FILAS.filter(function (f) { return String(f.ts).slice(0, 7) === m; });
@@ -513,6 +515,55 @@ async function correr(S) {
     cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
   });
 
+  pruebaAsync('T57 ?archivo=<nombre> devuelve lo que traía ese reporte', async function () {
+    // Punto 5 de JC: abrir un cargado y ver su contenido. Lo que vuelve son
+    // las filas que extrajimos del .xlsx, porque el .xlsx no se guarda.
+    FILAS = [ap(dia(2), '42800001', { archivo: 'r.xlsx', po: '111', total: 10, malos: 2, canje: 8 }),
+             ap(dia(2), '42800002', { archivo: 'r.xlsx', po: '222', total: 5, malos: 0, canje: 5 }),
+             ap(dia(2), '42800003', { archivo: 'otro.xlsx' })];
+    const r = await pedir(S, { archivo: 'r.xlsx' }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+    cierto(r.body.hallado, 'lo encuentra');
+    igual(r.body.filas.map(function (f) { return f.cita; }), ['42800001', '42800002'],
+          'y sólo las de ESE archivo:');
+    igual([r.body.total, r.body.citas], [2, 2]);
+    igual(r.body.pallets, { total: 15, malos: 2, canje: 13 }, 'con los pallets sumados:');
+  });
+
+  pruebaAsync('T57b un archivo fuera de la ventana NO es un error', async function () {
+    // Casi siempre el archivo es más viejo que los meses pedidos. Un 404 hace
+    // que la pantalla lo muestre como "se cayó el api" cuando lo único que hay
+    // que hacer es mirar más atrás.
+    FILAS = [ap(dia(2), '42800001', { archivo: 'r.xlsx' })];
+    const r = await pedir(S, { archivo: 'no-existe.xlsx' }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+    igual([r.body.hallado, r.body.filas.length], [false, 0]);
+    cierto(r.body.meses > 0, 'y dice en qué ventana buscó: ' + r.body.meses);
+  });
+
+  pruebaAsync('T57c abrir un archivo acota los meses y pide permiso', async function () {
+    FILAS = [ap(dia(2), '42800001', { archivo: 'r.xlsx' })];
+    igual((await pedir(S, { archivo: 'r.xlsx' }, 'GET', null, ['conteos'])).status, 403,
+          'sin permiso no se abre');
+    const r = await pedir(S, { archivo: 'r.xlsx', meses: '99' }, 'GET', null, ['logistica']);
+    igual(r.body.meses, S.MESES_TOPE, 'un 99 se acota al tope');
+    HAY = false;
+    const v = await pedir(S, { archivo: 'r.xlsx' }, 'GET', null, ['logistica']);
+    HAY = true;
+    igual([v.body.almacenamiento, v.body.hallado], [false, false]);
+    cierto(/almacenamiento/.test(v.body.aviso), v.body.aviso);
+  });
+
+  pruebaAsync('T57d pedir un archivo no se confunde con listar ni con buscar', async function () {
+    // `archivo` y `archivos` son dos parámetros distintos: si el modo nuevo se
+    // colara antes, `?archivos=1` dejaría de listar.
+    FILAS = [ap(dia(2), '42800001', { archivo: 'r.xlsx' })];
+    const lista = await pedir(S, { archivos: '1' }, 'GET', null, ['logistica']);
+    cierto(Array.isArray(lista.body.archivos), 'listar sigue listando');
+    const sin = await pedir(S, {}, 'GET', null, ['logistica']);
+    igual(sin.status, 400, 'y buscar sin término sigue pidiendo el término');
+  });
+
   pruebaAsync('T50 ?periodo=1 devuelve las filas del período, crudas', async function () {
     // Crudas a propósito: el armado y la deduplicación los hace
     // `filasDeHistorial` del núcleo, que es el módulo que la página ya carga y
@@ -623,6 +674,12 @@ const MUTACIONES = [
   ['Y56 los archivos no se listan',             /const archivos = planillas\.archivosCargados\(await leerPlanillas\(hoy, mesesA\)\);/, 'const archivos = [];'],
   ['Y57 los archivos exigen termino de busqueda', /if \(\/\^\(1\|true\|si\|s\u00ed\)\$\/i\.test\(String\(\(req\.query \|\| \{\}\)\.archivos \|\| ''\)\)\) \{/, 'if (false) {'],
   ['Y58 los archivos no acotan los meses',      /const mesesA = mesesPedidos\(\(req\.query \|\| \{\}\)\.meses\);/, 'const mesesA = 6;'],
+
+  ['Y60 no se puede abrir un archivo',          /    if \(nombreArchivo\) \{/, '    if (false) {'],
+  ['Y61 abrir un archivo no acota los meses',   /const mesesD = mesesPedidos\(\(req\.query \|\| \{\}\)\.meses\);/, 'const mesesD = 6;'],
+  ['Y62 el detalle del archivo llega vacio',    /planillas\.filasDeArchivo\(await leerPlanillas\(hoy, mesesD\), nombreArchivo\)/, 'planillas.filasDeArchivo([], nombreArchivo)'],
+  ['Y63 abrir un archivo ignora el almacenamiento', /      if \(!planillas\.hayStorage\(\)\) \{\n        return salir\(200, \{ almacenamiento: false, archivo: nombreArchivo, hallado: false,/, '      if (false) {\n        return salir(200, { almacenamiento: false, archivo: nombreArchivo, hallado: false,'],
+  ['Y64 un archivo que no esta sale como hallado', /return salir\(200, Object\.assign\(\{ almacenamiento: true, meses: mesesD \}, det\)\);/, 'return salir(200, Object.assign({ almacenamiento: true, meses: mesesD }, det, { hallado: true }));'],
 
   ['Y50 el período no filtra por fecha',         /return d >= String\(qp\.desde\) && d <= String\(qp\.hasta\);/, 'return true;'],
   ['Y51 el período corta por el día de carga',   /const d = planillas\.cuando\(f\);\n        return d >= String\(qp\.desde\)/, 'const d = String(f.dia || "");\n        return d >= String(qp.desde)'],

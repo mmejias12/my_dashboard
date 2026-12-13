@@ -208,6 +208,20 @@ th.ord:hover{color:var(--text-2)}
 th.ord.act{color:var(--text)}
 th .fl{margin-left:5px;font-size:9px}
 
+/* la "i" que explica las bandejas */
+.ayuda{background:none;border:1px solid var(--line);border-radius:999px;width:22px;height:22px;
+  padding:0;font-size:12px;line-height:1;color:var(--muted);flex-shrink:0;font-weight:600}
+.ayuda:hover:not(:disabled){color:var(--text);background:var(--surface-3)}
+.ayuda[aria-expanded="true"]{color:var(--text);border-color:rgba(255,255,255,.28)}
+.chead .ayuda{margin-left:auto}
+.leyenda-b{margin-top:11px;border:1px solid var(--line);border-radius:10px;padding:13px 15px;
+  background:var(--surface-2);font-size:11.5px;line-height:1.6}
+.leyenda-b[hidden]{display:none}
+.leyenda-b dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline}
+.leyenda-b dt{font-family:var(--mono);color:var(--text);font-size:11px;white-space:nowrap}
+.leyenda-b dd{margin:0;color:var(--text-2)}
+.leyenda-b .cierre{margin:11px 0 0;color:var(--muted)}
+
 /* el contenido de un reporte cargado, en grande */
 .modal{position:fixed;inset:0;z-index:70;background:rgba(5,7,11,.74);display:flex;align-items:center;
   justify-content:center;padding:24px}
@@ -358,7 +372,10 @@ th .fl{margin-left:5px;font-size:9px}
   </div>
 
   <div class="card" id="card-apar" style="display:none">
-    <div class="chead"><span class="eyebrow">Planillas</span><h2 id="t-apar">Cada vez que apareció en un reporte</h2></div>
+    <div class="chead"><span class="eyebrow">Planillas</span><h2 id="t-apar">Cada vez que apareció en un reporte</h2>
+      <button class="ayuda" id="a-ayuda" aria-expanded="false" aria-controls="a-ley"
+              title="Qué significa cada bandeja">i</button></div>
+    <div class="leyenda-b" id="a-ley" hidden></div>
     <div class="tabla-caja"><table id="tb-apar"></table></div>
   </div>
 
@@ -389,12 +406,15 @@ th .fl{margin-left:5px;font-size:9px}
         <div class="modal-sub" id="m-sub"></div>
       </div>
       <div class="modal-bot">
+        <button class="ayuda" id="m-ayuda" aria-expanded="false" aria-controls="m-ley"
+                title="Qué significa cada bandeja">i</button>
         <button id="m-copiar">Copiar a Excel</button>
         <button id="m-cerrar" class="pri">Cerrar</button>
       </div>
     </div>
     <p class="modal-ojo"><strong>El .xlsx original no se guarda.</strong> Esto es lo que la plataforma
     leyó del archivo al cargarlo, que es lo mismo que entró al cruce.</p>
+    <div class="leyenda-b" id="m-ley" hidden></div>
     <div class="aviso" id="m-av"></div>
     <div class="tabla-caja"><table id="m-tb"></table></div>
   </div>
@@ -1191,6 +1211,7 @@ async function abrirArchivo(f) {
   $('m-sub').textContent = 'leyendo…';
   $('m-tb').textContent = '';
   limpiar2('m-av');
+  $('m-ley').hidden = true; $('m-ayuda').setAttribute('aria-expanded', 'false');
   $('modal').hidden = false;
   $('m-cerrar').focus();
   try {
@@ -1236,6 +1257,62 @@ async function abrirArchivo(f) {
     decirModal('No se pudo abrir el reporte (' + ((e && e.message) || e) + ').', 'err');
   }
 }
+
+/* ── qué significa cada bandeja ─────────────────────────────────────────────
+   La columna "Bandeja" dice qué decidió el cruce con esa cita el día que se
+   cargó el reporte. Sin esta leyenda, "excepcion:sin-match" es ruido para
+   cualquiera que no haya escrito el código.
+
+   Los textos salen de UNA lista y se pintan en los dos lugares donde aparece
+   la columna: así no hay dos explicaciones que se contradigan. Si el núcleo
+   suma una bandeja nueva, se agrega acá y queda en los dos. */
+var BANDEJAS = [
+  ['porConfirmar', 'Walmart la recibió y la transferencia existe en Redlink: queda lista para confirmar. Es el caso normal.'],
+  ['avisar', 'Walmart recibió MÁS de lo despachado. Se confirma lo despachado y el cliente tiene que emitir otra transferencia por la diferencia.'],
+  ['reconfirmar', 'Ya se había confirmado por una cantidad y Walmart ahora declara otra.'],
+  ['excepcion:sin-match', 'La cita no está en Redlink: no hay transferencia que respalde esa recepción. El cliente tiene que registrarla.'],
+  ['excepcion:ya-confirmada', 'Alguien ya la había confirmado antes. No se rehace, para no duplicar el ajuste en SAP.'],
+  ['excepcion:anulada', 'La transferencia está anulada.'],
+  ['excepcion:cita-ambigua', 'El número de cita cae en más de una operación y no se puede elegir una sola.'],
+  ['excepcion:cita-invalida', 'El número no tiene 8 dígitos: no es una cita de Walmart.'],
+  ['excepcion:no-transferencia', 'La operación de Redlink es de otro tipo, no una transferencia.'],
+  ['excepcion:etapa', 'Está en una etapa desde la que no se puede confirmar.'],
+  ['excepcion:cantidad-cero', 'La cantidad a confirmar da cero.'],
+  ['excepcion:sin-folio', 'La operación no trae folio, que es con lo que se confirma.'],
+  ['excepcion:folio-repetido', 'El mismo folio sale de más de una cita.'],
+  ['—', 'La fila se guardó antes de que esta columna existiera, o la cita nunca pasó por el cruce.']
+];
+
+function pintarLeyendaBandejas(el) {
+  if (el.childNodes.length) return;            // se arma una sola vez
+  var t = document.createElement('p');
+  t.style.margin = '0 0 10px';
+  t.innerHTML = 'La <strong>bandeja</strong> es lo que el cruce decidió con esa cita el día ' +
+                'que se cargó el reporte.';
+  el.appendChild(t);
+  var dl = document.createElement('dl');
+  BANDEJAS.forEach(function (b) {
+    var dt = document.createElement('dt'); dt.textContent = b[0];
+    var dd = document.createElement('dd'); dd.textContent = b[1];
+    dl.appendChild(dt); dl.appendChild(dd);
+  });
+  el.appendChild(dl);
+  var c = document.createElement('p');
+  c.className = 'cierre';
+  c.textContent = 'Ninguna cita del reporte desaparece en silencio: todas caen en alguna bandeja ' +
+                  'con su motivo.';
+  el.appendChild(c);
+}
+
+function alternarLeyenda(boton, panel) {
+  pintarLeyendaBandejas(panel);
+  var abierto = panel.hidden;
+  panel.hidden = !abierto;
+  boton.setAttribute('aria-expanded', abierto ? 'true' : 'false');
+}
+
+$('m-ayuda').addEventListener('click', function () { alternarLeyenda($('m-ayuda'), $('m-ley')); });
+$('a-ayuda').addEventListener('click', function () { alternarLeyenda($('a-ayuda'), $('a-ley')); });
 
 function decirModal(txt, clase) {
   var e = $('m-av'); e.className = 'aviso ver ' + (clase || ''); e.textContent = txt;

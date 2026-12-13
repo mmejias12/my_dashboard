@@ -239,6 +239,29 @@ module.exports = async function (context, req) {
                           archivos: archivos, total: archivos.length });
     }
 
+    // EL CONTENIDO DE UN REPORTE. Punto 5 de Juan Carlos: abrir un archivo
+    // cargado y ver qué traía, sin salir de la plataforma.
+    //
+    // HAY QUE DECIRLO DONDE SE MUESTRE: el .xlsx original no se guarda. Lo que
+    // vuelve son las filas que extrajimos al cargarlo — lo que de verdad entró
+    // al cruce.
+    //
+    // Un archivo que no está en la ventana de meses NO es un error: devuelve
+    // 200 con `hallado: false`, igual que una búsqueda sin resultado. Un 404
+    // haría que la pantalla lo muestre como "se cayó el api" cuando lo único
+    // que pasa es que hay que mirar más atrás.
+    const nombreArchivo = planillas.texto((req.query || {}).archivo);
+    if (nombreArchivo) {
+      if (!planillas.hayStorage()) {
+        return salir(200, { almacenamiento: false, archivo: nombreArchivo, hallado: false,
+          filas: [], total: 0,
+          aviso: 'el api no tiene almacenamiento configurado: no hay reportes que abrir' });
+      }
+      const mesesD = mesesPedidos((req.query || {}).meses);
+      const det = planillas.filasDeArchivo(await leerPlanillas(hoy, mesesD), nombreArchivo);
+      return salir(200, Object.assign({ almacenamiento: true, meses: mesesD }, det));
+    }
+
     // LAS FILAS DE UN PERÍODO, para armar el correo SEMANAL. El .xlsx de Walmart
     // cubre UN día, así que una semana son cinco a siete archivos: pedirle al
     // operador que los cargue juntos es frágil —si falta uno el correo sale

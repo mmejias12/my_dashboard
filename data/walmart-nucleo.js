@@ -411,6 +411,153 @@ function cruzar(filasWM, ops, opciones) {
            reconfirmar: reconfirmar, citas: grupos.length };
 }
 
+/* ── el cruce al revés: transferencias que Walmart nunca declaró ──────────── */
+
+// POR QUÉ EXISTE. `cruzar()` camina las citas del reporte hacia Redlink y
+// nunca al revés. Una transferencia que SALIÓ de la bodega del cliente y que
+// Walmart jamás declaró no aparece en ninguna de las cuatro bandejas, porque
+// no hay cita que la nombre: no es que esté mal clasificada, es que no existe
+// en el recorrido. Son los pallets que quedaron en el retail sin respaldo, y
+// es el punto que pidió Juan Carlos el 11-dic-2026: "todo lo que Walmart
+// indica que no recibió es lo que el cliente debe gestionar con Walmart
+// (recuperar la POD)".
+//
+// EL UNIVERSO, acotado a propósito. Entra a la revisión sólo lo que va a un CD
+// de Walmart (ZWM*): ese es el único descarte que se hace en silencio, porque
+// las emisiones y los retiros del resto del portal no tienen nada que ver con
+// este circuito y serían miles de filas. Ya adentro, NADA desaparece sin
+// nombre — igual que en `cruzar`, cada transferencia sale en alguna lista con
+// su motivo. Si mañana aparece un servicio nuevo hacia ZWM, sale nombrado.
+//
+// LA MADUREZ es la regla que hace que la lista sirva. Una transferencia
+// despachada ayer todavía no tiene por qué estar en un reporte, y decirle al
+// cliente que Walmart no la recibió sería mentirle. Medido el 11-dic-2026
+// sobre los 20 reportes guardados (1.461 filas, 1.435 citas, del 23-oct al
+// 22-nov): el 99,4% de las citas se declara UNA vez y nunca vuelve, y la
+// separación máxima entre dos apariciones de la misma cita fue de 7 días. De
+// ahí el 7 por defecto — no de una corazonada.
+//
+// EL CORTE contra el que se mide es la fecha más nueva del reporte, no "hoy".
+// Un reporte que se cruza una semana después no puede exigirle a Walmart que
+// hubiera declarado algo que todavía estaba fresco cuando el reporte se cerró.
+//
+// LO YA CONFIRMADO NO ES HUÉRFANO. Si Redlink trae cantidadConfirmada > 0,
+// alguien la confirmó contra un reporte — probablemente anterior al historial
+// de planillas, que empezó en noviembre de 2026. Meterlas inundaría el correo
+// con casos cerrados hace semanas.
+//
+// DOS LISTAS, NO UNA. La transferencia que SÍ trae número de cita y ese número
+// no aparece en ningún reporte es un reclamo con número en mano: el cliente le
+// pide la POD a Walmart por esa cita. La que no trae cita en ninguna parte es
+// otra cosa — no se puede reclamar lo que no tiene número — y la acción es del
+// cliente en el portal, no en Walmart. Juntarlas mandaría al cliente a
+// reclamar con las manos vacías.
+//
+// EL PISO DEL HISTORIAL. Antes de la primera planilla guardada no sabemos qué
+// dijo Walmart, así que todo lo anterior se vería huérfano por ignorancia
+// nuestra. `desdeHistoria` corta ahí, y lo que queda afuera sale con su motivo.
+const RE_BODEGA_WM = /^\s*ZWM/i;
+const GRACIA_DIAS = 7;
+
+function esDestinoWalmart(op, re) {
+  return (re instanceof RegExp ? re : RE_BODEGA_WM).test(norm(op && op.bodegaDestinoStr));
+}
+
+// La fecha con la que se mide la espera, en orden y nombrada: el despacho es
+// el hecho que importa (el pallet salió de la bodega); si la operación no lo
+// trae, la fecha requerida; y al final la hora de ingreso, que siempre está.
+// Sin este orden una transferencia sin fechaDespacho quedaría sin medir y se
+// iría a la lista de excluidas por un campo vacío.
+function fechaDeSalida(op) {
+  const o = op || {};
+  const cands = [o.fechaDespacho, o.fechaRequerida, o.horaIngreso];
+  for (let i = 0; i < cands.length; i++) {
+    const d = norm(cands[i]).slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+  }
+  return '';
+}
+
+function diasEntre(a, b) {
+  const t0 = new Date(String(a) + 'T12:00:00').getTime();
+  const t1 = new Date(String(b) + 'T12:00:00').getTime();
+  if (!isFinite(t0) || !isFinite(t1)) return null;
+  return Math.round((t1 - t0) / 86400000);
+}
+
+const esIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(norm(v));
+
+function transferenciasSinCita(ops, filasWM, opciones) {
+  const o = opciones || {};
+  const re = o.bodega instanceof RegExp ? o.bodega : RE_BODEGA_WM;
+  const gracia = Number.isFinite(Number(o.diasGracia)) ? Number(o.diasGracia) : GRACIA_DIAS;
+  const fechas = (filasWM || []).map(f => norm(f && f.fecha)).filter(esIso).sort();
+  const hasta = esIso(o.hasta) ? norm(o.hasta) : (fechas.length ? fechas[fechas.length - 1] : '');
+  const piso  = esIso(o.desdeHistoria) ? norm(o.desdeHistoria) : '';
+
+  // Todas las citas que Walmart declaró alguna vez: las del reporte que se
+  // está cruzando MÁS las del historial. Con sólo las de hoy, cada
+  // transferencia de la semana pasada saldría huérfana.
+  const conocidas = Object.create(null);
+  (filasWM || []).forEach(function (f) { const c = norm(f && f.cita); if (esCita(c)) conocidas[c] = 1; });
+  (o.citasConocidas || []).forEach(function (v) { const c = norm(v); if (esCita(c)) conocidas[c] = 1; });
+
+  const podPendiente = [], sinCitaRegistrada = [], excluidas = [];
+  let universo = 0;
+
+  (ops || []).forEach(function (op) {
+    if (!op) return;
+    if (!esDestinoWalmart(op, re)) return;
+    universo++;
+
+    const fila = {
+      folio: (op.nroPedido === null || op.nroPedido === undefined) ? null : op.nroPedido,
+      docId: op.formHeaderiD,
+      cliente: norm(op.clienteOrigenStr),
+      bodega: norm(op.bodegaDestinoStr),
+      operacion: norm(op.operacion),
+      etapa: etapaDe(op),
+      despachada: Number(op.cantidadDespachada) || 0,
+      confirmada: Number(op.cantidadConfirmada) || 0,
+      citas: Array.from(new Set(citasDeTexto(op.nroCita).concat(citasDeTexto(op.observacion)))),
+      salida: fechaDeSalida(op),
+      dias: null
+    };
+    const sumar = function (lista, clave, motivo) {
+      lista.push(Object.assign({}, fila, { clave: clave, motivo: motivo }));
+    };
+
+    if (!esTransferencia(op))   return sumar(excluidas, 'no-transferencia', 'la operación no es una transferencia: ' + (fila.operacion || '(sin nombre)'));
+    if (esAnulada(op))          return sumar(excluidas, 'anulada', 'transferencia anulada');
+    if (!(fila.despachada > 0)) return sumar(excluidas, 'sin-despacho', 'no despachó pallets');
+    if (fila.confirmada > 0)    return sumar(excluidas, 'ya-confirmada', 'confirmada por ' + fila.confirmada + ': el respaldo existe');
+    if (!fila.salida)           return sumar(excluidas, 'sin-fecha', 'la operación no trae fecha de despacho');
+    if (piso && fila.salida < piso) return sumar(excluidas, 'fuera-de-historia', 'despachada antes del primer reporte guardado (' + piso + ')');
+    if (!hasta)                 return sumar(excluidas, 'sin-corte', 'no hay fecha de corte para medir la espera');
+    fila.dias = diasEntre(fila.salida, hasta);
+    if (fila.dias < gracia)     return sumar(excluidas, 'reciente', 'despachada hace ' + fila.dias + ' día(s): todavía puede aparecer en un reporte');
+
+    if (!fila.citas.length)     return sumar(sinCitaRegistrada, 'sin-cita', 'la transferencia no tiene número de cita registrado');
+    const faltan = fila.citas.filter(function (c) { return !conocidas[c]; });
+    if (!faltan.length) return;
+    sumar(podPendiente, 'no-reportada', 'la cita ' + faltan.join(', ') + ' no aparece en ningún reporte de Walmart');
+  });
+
+  // Por folio, que es el número con el que logística y el cliente hablan.
+  const porFolio = function (a, b) { return (Number(a.folio) || 0) - (Number(b.folio) || 0); };
+  podPendiente.sort(porFolio);
+  sinCitaRegistrada.sort(porFolio);
+  excluidas.sort(function (a, b) { return String(a.motivo).localeCompare(String(b.motivo)) || porFolio(a, b); });
+
+  // Los totales acá y no en la plantilla: un total calculado dentro del HTML
+  // no se puede probar.
+  const suma = function (l) { return l.reduce(function (a, f) { return a + (Number(f.despachada) || 0); }, 0); };
+  return { podPendiente: podPendiente, sinCitaRegistrada: sinCitaRegistrada,
+           excluidas: excluidas, universo: universo,
+           palletsPod: suma(podPendiente), palletsSinCita: suma(sinCitaRegistrada),
+           corte: hasta, diasGracia: gracia, pisoHistoria: piso };
+}
+
 const FAMILIAS = {
   'ya-confirmada':   'ya confirmadas',
   'confirmada-de-mas': 'confirmadas por MÁS de lo que Walmart declara hoy',
@@ -422,7 +569,15 @@ const FAMILIAS = {
   'folio-repetido':  'el folio sale de varias citas',
   'cita-invalida':   'el número no es una cita',
   'cantidad-cero':   'la cantidad da cero',
-  'sin-folio':       'la operación no trae folio'
+  'sin-folio':       'la operación no trae folio',
+  // las del cruce al revés (transferenciasSinCita)
+  'no-reportada':    'Walmart nunca las declaró',
+  'sin-cita':        'no tienen número de cita registrado',
+  'sin-despacho':    'no despacharon pallets',
+  'sin-fecha':       'no traen fecha de despacho',
+  'reciente':        'todavía pueden aparecer en un reporte',
+  'fuera-de-historia': 'despachadas antes del primer reporte guardado',
+  'sin-corte':       'sin fecha de corte para medir la espera'
 };
 
 // De mayor a menor, y con empate resuelto por nombre para que dos corridas del
@@ -492,7 +647,9 @@ const API = { entradasZip, leerXlsx, leerSharedStrings, leerHoja, columnaANumero
               COLUMNAS, COLUMNAS_OPCIONALES, filasWalmart, citasDeTexto, esCita, agruparPorCita, indexar, clasificar,
               SERVICIOS_TRANSFERENCIA, ETAPAS_CONFIRMABLES,
               reglaCantidad, etapaConfirmable, esAnulada, esTransferencia, estaConfirmada,
-              cruzar, reglaReconfirmacion, FAMILIAS, resumenMotivos, csvDeConfirmar, tsvDeConfirmar, ventanaDeReporte,
+              cruzar, reglaReconfirmacion, FAMILIAS,
+              transferenciasSinCita, esDestinoWalmart, fechaDeSalida, diasEntre,
+              RE_BODEGA_WM, GRACIA_DIAS, resumenMotivos, csvDeConfirmar, tsvDeConfirmar, ventanaDeReporte,
               ventanasDe, seSolapan };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;

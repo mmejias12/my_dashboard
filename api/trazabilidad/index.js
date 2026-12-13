@@ -190,6 +190,25 @@ module.exports = async function (context, req) {
                           aviso: r.ok ? '' : 'no se pudieron guardar las apariciones: ' + r.motivo });
     }
 
+    // EL UNIVERSO DE CITAS, sin término de búsqueda. Lo pide la página antes
+    // de cruzar, para el cruce al revés: las transferencias que salieron del
+    // portal y que Walmart nunca declaró. Con sólo las citas del reporte de
+    // hoy, cada transferencia de la semana pasada se vería huérfana.
+    //
+    // Va acá y no en un api nuevo porque la fuente es la misma —las planillas
+    // guardadas— y porque así el permiso, los meses y el manejo de "no hay
+    // almacenamiento" son UNO. Devuelve números de cita y una fecha: nada del
+    // cliente, ninguna cantidad.
+    if (/^(1|true|si|sí)$/i.test(String((req.query || {}).citas || ''))) {
+      if (!planillas.hayStorage()) {
+        return salir(200, { almacenamiento: false, citas: [], desdeHistoria: '', total: 0,
+          aviso: 'el api no tiene almacenamiento configurado: no hay historia de citas' });
+      }
+      const mesesU = mesesPedidos((req.query || {}).meses);
+      const u = planillas.universoCitas(await leerPlanillas(hoy, mesesU));
+      return salir(200, Object.assign({ almacenamiento: true, meses: mesesU }, u));
+    }
+
     const t = termino((req.query || {}).q);
     if (!t.ok) return salir(400, { error: t.motivo });
 

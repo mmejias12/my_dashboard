@@ -201,6 +201,30 @@ caption.vacio{caption-side:bottom;padding:22px;color:var(--muted);font-size:12px
 .et.menos{border-color:rgba(217,89,38,.5);color:#f0a883;background:rgba(217,89,38,.1)}
 .et.mas{border-color:rgba(144,133,233,.5);color:#c3bcf5;background:rgba(144,133,233,.1)}
 
+/* columnas ordenables: la flecha dice por cuál se ordena y hacia dónde. Sin
+   flecha, nadie sabe si el clic hizo algo. */
+th.ord{cursor:pointer;user-select:none}
+th.ord:hover{color:var(--text-2)}
+th.ord.act{color:var(--text)}
+th .fl{margin-left:5px;font-size:9px}
+
+/* el contenido de un reporte cargado, en grande */
+.modal{position:fixed;inset:0;z-index:70;background:rgba(5,7,11,.74);display:flex;align-items:center;
+  justify-content:center;padding:24px}
+.modal[hidden]{display:none}
+.modal-caja{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px;
+  width:min(1120px,100%);max-height:88vh;display:flex;flex-direction:column;
+  box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.modal-cab{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.modal-cab>div:first-child{flex:1;min-width:0}
+.modal-cab h2{font-size:14.5px;margin-top:3px;word-break:break-all}
+.modal-sub{font-size:11.5px;color:var(--muted);font-family:var(--mono);margin-top:5px;
+  line-height:1.6;word-break:break-word}
+.modal-bot{display:flex;gap:8px;flex-shrink:0}
+.modal-ojo{font-size:11.5px;color:var(--text-2);margin-top:12px;border-left:2px solid var(--warning);
+  padding-left:10px;line-height:1.55}
+.modal .tabla-caja{overflow:auto;flex:1;min-height:0}
+
 /* tooltip */
 .tip{position:fixed;z-index:60;pointer-events:none;background:var(--surface-3);border:1px solid var(--line);
   border-radius:9px;padding:9px 11px;font-size:11.5px;line-height:1.55;box-shadow:0 10px 30px rgba(0,0,0,.5);
@@ -354,6 +378,26 @@ caption.vacio{caption-side:bottom;padding:22px;color:var(--muted);font-size:12px
 
 </div><!-- /v-traza -->
 
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-caja" role="dialog" aria-modal="true" aria-labelledby="m-t">
+    <div class="modal-cab">
+      <div>
+        <span class="eyebrow">Reporte cargado</span>
+        <h2 id="m-t">—</h2>
+        <div class="modal-sub" id="m-sub"></div>
+      </div>
+      <div class="modal-bot">
+        <button id="m-copiar">Copiar a Excel</button>
+        <button id="m-cerrar" class="pri">Cerrar</button>
+      </div>
+    </div>
+    <p class="modal-ojo"><strong>El .xlsx original no se guarda.</strong> Esto es lo que la plataforma
+    leyó del archivo al cargarlo, que es lo mismo que entró al cruce.</p>
+    <div class="aviso" id="m-av"></div>
+    <div class="tabla-caja"><table id="m-tb"></table></div>
+  </div>
 </div>
 
 <div class="tip" id="tip"></div>
@@ -582,7 +626,7 @@ function mostrarTip(ev, datos) {
 function ocultarTip() { $('tip').className = 'tip'; }
 
 /* ── tablas ───────────────────────────────────────────────────────────── */
-function tabla(el, cols, filas, fila, vacio, alClic) {
+function tabla(el, cols, filas, fila, vacio, alClic, orden) {
   el.textContent = '';
   if (!filas.length) {
     var cap = document.createElement('caption');
@@ -591,10 +635,33 @@ function tabla(el, cols, filas, fila, vacio, alClic) {
     return;
   }
   var thead = document.createElement('thead'), tr = document.createElement('tr');
-  cols.forEach(function (c) {
+  cols.forEach(function (c, i) {
     var th = document.createElement('th');
     th.textContent = c.t;
-    if (c.n) th.className = 'n';
+    var cl = [];
+    if (c.n) cl.push('n');
+    // ORDENAR POR COLUMNA. La flecha no es decoración: dice por cuál columna
+    // está ordenada la tabla y hacia dónde. Sin ella, el clic parece no hacer
+    // nada cuando el orden nuevo se parece al viejo.
+    if (orden && c.ord) {
+      cl.push('ord');
+      th.tabIndex = 0;
+      th.setAttribute('role', 'button');
+      if (orden.por === i) {
+        cl.push('act');
+        var fl = document.createElement('span');
+        fl.className = 'fl';
+        fl.textContent = orden.dir > 0 ? '\u25B2' : '\u25BC';
+        th.appendChild(fl);
+        th.setAttribute('aria-sort', orden.dir > 0 ? 'ascending' : 'descending');
+      }
+      var mover = function () { orden.alOrdenar(i); };
+      th.addEventListener('click', mover);
+      th.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); mover(); }
+      });
+    }
+    if (cl.length) th.className = cl.join(' ');
     if (c.ancho) th.style.width = c.ancho;
     tr.appendChild(th);
   });
@@ -1033,6 +1100,62 @@ function pintarConfirmaciones(d) {
    Se pide SIN término de búsqueda: la pregunta del área es "qué reportes se
    subieron y cuándo", no "dónde está esta cita". Hasta ahora había que buscar
    una cita para ver siquiera el nombre de un archivo. */
+/* Las columnas van declaradas con su LLAVE de orden al lado: así el título que
+   se ve y el dato por el que se ordena no se pueden desincronizar. */
+var COLS_ARCH = [
+  { t: 'Recepción', libre: true, ord: true,
+    llave: function (f) { return f.recepcionHasta || f.recepcionDesde || ''; } },
+  { t: 'Archivo', libre: true, ord: true, texto: true,
+    llave: function (f) { return f.archivo || ''; } },
+  { t: 'Citas', n: true, ord: true, llave: function (f) { return Number(f.citas) || 0; } },
+  { t: 'Filas', n: true, ord: true, llave: function (f) { return Number(f.filas) || 0; } },
+  { t: 'Subido el', ord: true, llave: function (f) { return f.ultimaCarga || ''; } },
+  { t: 'Quién', libre: true }
+];
+// Por defecto, por RECEPCIÓN de la más nueva a la más vieja. El api devuelve
+// por fecha de carga, y eso se ve revuelto: varios reportes subidos el mismo
+// día dejan la columna de recepción saltando de diciembre a octubre y a
+// noviembre. Quien mira esta tabla está ubicando un día de operación.
+var ARCH = { lista: [], por: 0, dir: -1 };
+
+function archivosOrdenados() {
+  var col = COLS_ARCH[ARCH.por] || COLS_ARCH[0];
+  var k = col.llave || function () { return ''; };
+  return ARCH.lista.slice().sort(function (a, b) {
+    var x = k(a), y = k(b), c;
+    if (typeof x === 'number' && typeof y === 'number') c = x - y;
+    else c = String(x).localeCompare(String(y));
+    // DESEMPATE FIJO por nombre: dos reportes del mismo día tienen que salir
+    // siempre en el mismo orden, o la tabla parece moverse sola entre cargas.
+    return c ? c * ARCH.dir : String(a.archivo).localeCompare(String(b.archivo));
+  });
+}
+
+function ordenarArchivosPor(i) {
+  var col = COLS_ARCH[i];
+  if (!col || !col.ord) return;
+  // La misma columna da vuelta el sentido; una columna nueva empieza por lo
+  // útil: las fechas y los números de mayor a menor, los textos de la A a la Z.
+  if (ARCH.por === i) ARCH.dir = -ARCH.dir;
+  else { ARCH.por = i; ARCH.dir = col.texto ? 1 : -1; }
+  pintarArchivos();
+}
+
+function pintarArchivos() {
+  $('t-archivos').textContent = 'Reportes cargados · ' + num(ARCH.lista.length);
+  tabla($('tb-archivos'), COLS_ARCH, archivosOrdenados(),
+    function (f) {
+      var rec = f.recepcionDesde === f.recepcionHasta ? f.recepcionDesde
+              : (f.recepcionDesde + ' a ' + f.recepcionHasta);
+      return [rec || '—', f.archivo, num(f.citas), num(f.filas),
+              String(f.ultimaCarga || '').slice(0, 10) || '—',
+              (f.quien || []).join(', ') || '—'];
+    },
+    'todavía no se ha cargado ningún reporte',
+    abrirArchivo,
+    { por: ARCH.por, dir: ARCH.dir, alOrdenar: ordenarArchivosPor });
+}
+
 async function cargarArchivos() {
   limpiar2('av-archivos');
   try {
@@ -1041,24 +1164,107 @@ async function cargarArchivos() {
     var j = await r.json();
     if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
     if (!j.almacenamiento) { decirArchivos(j.aviso || 'no hay historial de cargas configurado', 'ojo'); return; }
-    var filas = j.archivos || [];
-    $('t-archivos').textContent = 'Reportes cargados · ' + num(filas.length);
-    tabla($('tb-archivos'),
-      [{ t: 'Recepción', libre: true }, { t: 'Archivo', libre: true }, { t: 'Citas', n: true },
-       { t: 'Filas', n: true }, { t: 'Subido el' }, { t: 'Quién', libre: true }],
-      filas,
-      function (f) {
-        var rec = f.recepcionDesde === f.recepcionHasta ? f.recepcionDesde
-                : (f.recepcionDesde + ' a ' + f.recepcionHasta);
-        return [rec || '—', f.archivo, num(f.citas), num(f.filas),
-                String(f.ultimaCarga || '').slice(0, 10) || '—',
-                (f.quien || []).join(', ') || '—'];
-      },
-      'todavía no se ha cargado ningún reporte');
+    ARCH.lista = j.archivos || [];
+    pintarArchivos();
   } catch (e) {
     decirArchivos('No se pudieron leer los reportes cargados (' + ((e && e.message) || e) + ').', 'err');
   }
 }
+
+/* ── abrir un reporte y ver qué traía (punto 5 de Juan Carlos) ────────────
+   Lo que se muestra son las filas que extrajimos del .xlsx al cargarlo: el
+   archivo original no se guarda, y eso va escrito en el propio diálogo para
+   que nadie crea que está mirando el Excel de Walmart. */
+var MFILAS = [];
+var FOCO_PREVIO = null;
+
+function cerrarModal() {
+  $('modal').hidden = true;
+  if (FOCO_PREVIO && FOCO_PREVIO.focus) { try { FOCO_PREVIO.focus(); } catch (e) {} }
+  FOCO_PREVIO = null;
+}
+
+async function abrirArchivo(f) {
+  FOCO_PREVIO = document.activeElement;
+  MFILAS = [];
+  $('m-t').textContent = f.archivo;
+  $('m-sub').textContent = 'leyendo…';
+  $('m-tb').textContent = '';
+  limpiar2('m-av');
+  $('modal').hidden = false;
+  $('m-cerrar').focus();
+  try {
+    var r = await fetch('/api/trazabilidad?archivo=' + encodeURIComponent(f.archivo) +
+                        '&meses=' + encodeURIComponent($('meses').value),
+                        { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    var j = await r.json();
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    if (!j.almacenamiento) { $('m-sub').textContent = '—'; decirModal(j.aviso ||
+      'no hay historial configurado', 'ojo'); return; }
+    // "No está" no es lo mismo que "se cayó": casi siempre el archivo es más
+    // viejo que la ventana de meses, y eso tiene arreglo a un clic.
+    if (!j.hallado) {
+      $('m-sub').textContent = '—';
+      decirModal('No encontramos las filas de ese reporte en los últimos ' + j.meses +
+                 ' meses. Amplía la ventana con el selector de meses y vuelve a abrirlo.', 'ojo');
+      return;
+    }
+    MFILAS = j.filas || [];
+    var rec = j.recepcionDesde === j.recepcionHasta ? j.recepcionDesde
+            : (j.recepcionDesde + ' a ' + j.recepcionHasta);
+    var pa = j.pallets || {};
+    $('m-sub').textContent =
+      num(j.total) + ' filas · ' + num(j.citas) + ' citas · recepción ' + (rec || '—') +
+      ' · subido el ' + String(j.ultimaCarga || '').slice(0, 10) +
+      ' por ' + ((j.quien || []).join(', ') || '—') +
+      ' · ' + num(pa.total) + ' pallets (' + num(pa.canje) + ' aceptados, ' +
+      num(pa.malos) + ' rechazados)';
+    tabla($('m-tb'),
+      [{ t: 'Recepción' }, { t: 'Cita', mono: true }, { t: 'PO', mono: true },
+       { t: 'Cliente', libre: true }, { t: 'CD', mono: true }, { t: 'Nº recepción', mono: true },
+       { t: 'Total', n: true }, { t: 'Rechazados', n: true }, { t: 'Aceptados', n: true },
+       { t: 'Pedido', mono: true }, { t: 'Bandeja' }],
+      MFILAS,
+      function (x) {
+        return [x.fecha || x.dia || '', x.cita, x.po || '', x.cliente || '', x.cd || '',
+                x.recepcion || '', num(x.total), num(x.malos), num(x.canje),
+                x.folio || '—', x.bandeja || '—'];
+      },
+      'el reporte no dejó filas');
+  } catch (e) {
+    $('m-sub').textContent = '—';
+    decirModal('No se pudo abrir el reporte (' + ((e && e.message) || e) + ').', 'err');
+  }
+}
+
+function decirModal(txt, clase) {
+  var e = $('m-av'); e.className = 'aviso ver ' + (clase || ''); e.textContent = txt;
+}
+
+async function copiarArchivo() {
+  if (!MFILAS.length) { decirModal('No hay filas que copiar.', 'ojo'); return; }
+  var cab = ['Recepcion', 'Cita', 'PO', 'Cliente', 'CD', 'NroRecepcion',
+             'Total', 'Rechazados', 'Aceptados', 'Pedido', 'Bandeja'].join('\t');
+  var cuerpo = MFILAS.map(function (x) {
+    return [x.fecha || x.dia || '', x.cita, x.po || '', x.cliente || '', x.cd || '',
+            x.recepcion || '', x.total, x.malos, x.canje, x.folio || '', x.bandeja || ''].join('\t');
+  }).join('\n');
+  try {
+    await navigator.clipboard.writeText(cab + '\n' + cuerpo);
+    decirModal('Copiado: ' + num(MFILAS.length) + ' filas listas para pegar en Excel.', 'ok');
+  } catch (e) {
+    decirModal('El navegador no dejó copiar. Selecciona la tabla y usa Ctrl+C.', 'err');
+  }
+}
+
+$('m-cerrar').addEventListener('click', cerrarModal);
+$('m-copiar').addEventListener('click', copiarArchivo);
+// Cerrar con Esc y con un clic afuera: un diálogo del que sólo se sale por un
+// botón se siente trabado.
+$('modal').addEventListener('click', function (ev) { if (ev.target === $('modal')) cerrarModal(); });
+document.addEventListener('keydown', function (ev) {
+  if (ev.key === 'Escape' && !$('modal').hidden) cerrarModal();
+});
 function limpiar2(id) { var e = $(id); e.className = 'aviso'; e.textContent = ''; }
 function decirArchivos(txt, clase) {
   var e = $('av-archivos'); e.className = 'aviso ver ' + (clase || ''); e.textContent = txt;
@@ -1112,7 +1318,8 @@ if (location.protocol === 'file:' || location.hostname === '127.0.0.1' || locati
                       nivelDe: nivelDe, pasoDe: pasoDe, agrupar: agrupar, csv: csv, mesVecino: mesVecino,
                       ultimoDia: ultimoDia, diaSemanaLunes: diaSemanaLunes,
                       T: T, buscar: buscar, pintarTraza: pintarTraza, verPestana: verPestana,
-                      cargarAlarma: cargarAlarma, cargarArchivos: cargarArchivos };
+                      cargarAlarma: cargarAlarma, cargarArchivos: cargarArchivos,
+                      ARCH: ARCH, abrirArchivo: abrirArchivo, cerrarModal: cerrarModal };
 }
 
 cargar(hoyIso().slice(0, 7));

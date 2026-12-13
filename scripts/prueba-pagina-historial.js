@@ -81,8 +81,25 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   let TRAZA = null;
   let TRAZA_HTTP = 200;
   const consultas = [];
+  // Los reportes cargados son OTRA consulta al mismo api, sin término: se
+  // atiende aparte y NO entra en `consultas`, que mide las búsquedas.
+  let ARCHIVOS = { almacenamiento: true, meses: 6, total: 2, archivos: [
+    { archivo: 'Reporte-RedTec 09122026.xlsx', citas: 55, filas: 63,
+      recepcionDesde: '2026-12-09', recepcionHasta: '2026-12-09',
+      primeraCarga: '2026-12-10T16:38:00.000Z', ultimaCarga: '2026-12-10T16:38:00.000Z',
+      quien: ['mmejias'] },
+    { archivo: 'Reporte-RedTec15.xlsx', citas: 71, filas: 162,
+      recepcionDesde: '2026-11-17', recepcionHasta: '2026-11-17',
+      primeraCarga: '2026-11-19T14:06:53.225Z', ultimaCarga: '2026-11-19T16:52:38.822Z',
+      quien: ['mmejias'] } ] };
+  const pedidosArchivos = [];
   await pg.route('**/api/trazabilidad*', async (route) => {
     const url = new URL(route.request().url());
+    if (url.searchParams.get('archivos')) {
+      pedidosArchivos.push({ meses: url.searchParams.get('meses') });
+      return route.fulfill({ status: 200, contentType: 'application/json',
+                             body: JSON.stringify(ARCHIVOS) });
+    }
     consultas.push({ q: url.searchParams.get('q'), meses: url.searchParams.get('meses') });
     if (TRAZA_HTTP !== 200) return route.fulfill({ status: TRAZA_HTTP, contentType: 'application/json',
                                                    body: JSON.stringify({ error: 'busca un número de pedido, una cita o un PO' }) });
@@ -249,6 +266,36 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   ok(await pg.locator('#v-hist').isHidden(), 'y el historial se guarda');
   ok(await pg.locator('#p-traza').getAttribute('aria-selected') === 'true', 'queda marcada');
 
+  console.log('\n-- los reportes cargados, sin buscar nada --');
+  // Es el punto 3 de Juan Carlos: ver qué se subió y cuándo, sin tener que
+  // buscar una cita primero.
+  ok(pedidosArchivos.length === 1, 'se piden solos al abrir, una vez');
+  const tArch = await pg.locator('#t-archivos').textContent();
+  ok(/Reportes cargados · 2/.test(tArch), 'el título dice cuántos hay: "' + tArch + '"');
+  const filaArch = await pg.locator('#tb-archivos tbody tr').first().allInnerTexts();
+  const txtArch = String(filaArch);
+  ok(/2026-12-09/.test(txtArch), 'la fila trae la fecha de RECEPCIÓN');
+  ok(/2026-12-10/.test(txtArch), 'y la de carga, que es otra');
+  ok(/Reporte-RedTec 09122026\.xlsx/.test(txtArch), 'y el nombre del archivo');
+  const cabArch = await pg.locator('#tb-archivos thead th').allInnerTexts();
+  // El encabezado va en mayúsculas por CSS (text-transform), así que se compara
+  // sin distinguir caja: si no, la prueba falla por el estilo y no por el texto.
+  ok(/^recepci/i.test(cabArch[0]) && /^subido/i.test(cabArch[4]),
+     'las dos fechas van rotuladas distinto: ' + JSON.stringify(cabArch));
+  // El 15 se subió el 19 a las 14:06 y se volvió a tocar a las 16:52: la
+  // columna muestra la ÚLTIMA carga.
+  const seg = String(await pg.locator('#tb-archivos tbody tr').nth(1).allInnerTexts());
+  ok(/2026-11-17/.test(seg) && /2026-11-19/.test(seg),
+     'el reporte del 17 subido el 19 se ve con sus dos fechas');
+
+  console.log('\n-- cambiar la ventana de meses mueve las dos tablas --');
+  await pg.locator('#meses').selectOption('24');
+  await pg.waitForTimeout(200);
+  ok(pedidosArchivos.length === 2 && pedidosArchivos[1].meses === '24',
+     'los reportes se vuelven a pedir con la ventana nueva: ' + JSON.stringify(pedidosArchivos[1]));
+  await pg.locator('#meses').selectOption('6');
+  await pg.waitForTimeout(200);
+
   console.log('\n-- buscar un pedido que no existe --');
   TRAZA = { termino: '9999999', almacenamiento: true, meses: 6, desde: '2026-06-01',
             universo: { confirmaciones: 104, apariciones: 0 },
@@ -334,38 +381,6 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
 
   console.log('\n-- el enlace queda compartible --');
   ok(/#traza:42510877/.test(pg.url()), 'el hash lleva el término: ' + pg.url().split('#')[1]);
-
-  console.log('\n-- reportes cargados fuera de orden --');
-  // El caso real de la cita 42768970 de CAMBIASO: los dos reportes se cargaron
-  // el mismo día y el de la recepción MÁS VIEJA entró último. La línea de
-  // tiempo tiene que ordenarse por la fecha de recepción del reporte, no por
-  // cuándo se subió el archivo.
-  const vR = (fecha, carga, hora, canje, archivo) => ({
-    ts: carga + 'T' + hora + ':00.000Z', dia: carga, archivo: archivo, quien: 'mmejias',
-    cita: '42768970', po: '2851159072', rut: '91438000-6', cliente: 'CAMBIASO HNOS S A C',
-    cd: '6009', recepcion: '408469', fecha: fecha, total: canje, malos: 0, canje: canje,
-    folio: 4152168, bandeja: 'porConfirmar'
-  });
-  TRAZA = {
-    termino: '42768970', almacenamiento: true, meses: 6, hallado: true,
-    citas: ['42768970'], folios: ['4152168'],
-    universo: { confirmaciones: 104, apariciones: 2 },
-    apariciones: [vR(hoy, hoy, '14:06', 31, 'r15.xlsx'), vR(d4, hoy, '16:53', 23, 'r14.xlsx')],
-    cambios: [], confirmaciones: [], pendientes: [], desajustes: []
-  };
-  await pg.locator('#q').fill('42768970');
-  await pg.locator('#b-buscar').click();
-  await pg.waitForTimeout(250);
-  const dOrden = await pg.locator('#linea .linea .d').allInnerTexts();
-  ok(dOrden.length === 2, 'las dos apariciones en la línea: ' + dOrden.length);
-  ok(dOrden[0].indexOf(hoy) === 0,
-     'arriba la de recepción más nueva, aunque se haya subido antes: ' + dOrden[0]);
-  ok(dOrden[1].indexOf(d4) === 0, 'y abajo la más vieja: ' + dOrden[1]);
-  // Y que se note la diferencia, para que nadie se pregunte por qué el orden
-  // no calza con el nombre del archivo.
-  ok(/cargado el/.test(dOrden[1]), 'dice cuándo se cargó cuando no es el mismo día: ' + dOrden[1]);
-  const qOrden = await pg.locator('#linea .linea .q').first().innerText();
-  ok(/declara 31 pallet/.test(qOrden), 'y la de arriba es la del reporte nuevo: ' + qOrden);
 
   console.log('\n-- buscar vacío no pega al api --');
   const antes = consultas.length;

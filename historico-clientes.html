@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movimiento por cliente · REDTEC</title>
+<style>
+/* =========================================================================
+   Historial de confirmaciones Walmart
+   Tokens y molde de encabezado iguales a confirmaciones-walmart.html: son dos
+   caras del mismo trabajo y una pantalla con paleta propia se ve como injerto.
+
+   Color, con criterio y no por gusto:
+   · El CALENDARIO codifica MAGNITUD (cuántas confirmaciones hubo ese día), así
+     que usa una rampa de UN solo tono —azul— de oscuro a claro. En superficie
+     oscura el paso más oscuro es el que "se acerca al fondo", o sea el que
+     significa poco.
+   · El DESGLOSE codifica IDENTIDAD (tres estados), así que usa tres tonos
+     categóricos distintos. NO usa los colores de estado (verde/ámbar/rojo)
+     aunque la tentación es obvia: medidos con el validador, ámbar y naranja de
+     estado quedan en ΔE 13,6 para visión normal —bajo el piso de 15— y
+     verde-contra-naranja cae a 5,6 en protanopía. Aqua/naranja/violeta pasan
+     los seis chequeos en oscuro. Y aun así el color nunca va solo: cada estado
+     tiene su columna numérica y su leyenda.
+   · El azul no se reutiliza para identidad, para que un azul en pantalla
+     signifique siempre "cuánto" y nunca "cuál".
+   ========================================================================= */
+:root{
+  color-scheme: dark;
+  --plane:#0A0C11; --surface:#12151C; --surface-2:#171B24; --surface-3:#1E2431;
+  --line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.05);
+  --text:#FFFFFF; --text-2:#AEB6C4; --muted:#79818F;
+  --brand:#E02B20;
+  --good:#0ca30c; --warning:#fab219; --critical:#d03b3b;
+
+  /* rampa secuencial (magnitud) · azul, oscuro -> claro sobre fondo oscuro */
+  --mag-0:#161B26; --mag-1:#0d366b; --mag-2:#184f95; --mag-3:#256abf;
+  --mag-4:#3987e5; --mag-5:#6da7ec;
+
+  /* categóricos (identidad) · los tres estados del desglose */
+  --est-igual:#199e70;   /* sin diferencia */
+  --est-menos:#d95926;   /* Walmart recibió menos */
+  --est-mas:#9085e9;     /* Walmart recibió más  */
+
+  --r:12px;
+  --sans: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono: ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--plane);color:var(--text);font-family:var(--sans);font-size:13px;line-height:1.5}
+h1,h2,h3{margin:0;font-weight:600}
+a{color:inherit}
+
+.top{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:20}
+.logo{width:30px;height:30px;display:flex;align-items:center;justify-content:center;text-decoration:none;flex-shrink:0;border-radius:8px}
+.logo img{width:26px;height:26px;object-fit:contain;display:block}
+.top h1{font-size:15px}
+.sub{font-size:11px;color:var(--muted)}
+.crece{flex:1}
+.sello{font-size:10.5px;color:var(--muted);text-align:right;line-height:1.35}
+.vinculo{font-size:11.5px;color:var(--text-2);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:5px 10px}
+.vinculo:hover{background:var(--surface-3)}
+
+.wrap{max-width:1180px;margin:0 auto;padding:20px 20px 72px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px;margin-top:16px}
+.chead{display:flex;align-items:baseline;gap:10px;margin:0 0 8px;flex-wrap:wrap}
+.chead h2{font-size:14.5px}
+.eyebrow{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+p{margin:8px 0 0;color:var(--text-2)}
+strong{color:var(--text);font-weight:600}
+
+button,select{background:var(--surface-3);border:1px solid var(--line);color:var(--text);border-radius:8px;
+  padding:7px 13px;font-size:12px;font-family:inherit;cursor:pointer}
+button:hover:not(:disabled){background:#27303f;border-color:rgba(255,255,255,.18)}
+button:disabled{opacity:.45;cursor:default}
+button.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+
+/* filtros en UNA fila, arriba de los gráficos */
+.filtros{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.mes{font-size:15px;font-weight:600;min-width:170px;text-align:center;text-transform:capitalize}
+
+/* avisos */
+.aviso{display:none;margin-top:12px;border-radius:9px;padding:10px 12px;font-size:12px;line-height:1.5;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--text-2);white-space:pre-line}
+.aviso.ver{display:block}
+.aviso.err{border-color:rgba(208,59,59,.4);background:rgba(208,59,59,.08);color:#f3b9b9}
+.aviso.ok{border-color:rgba(12,163,12,.4);background:rgba(12,163,12,.07);color:#b7e6b7}
+
+/* cifras */
+.cifras{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px}
+.cifra{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+.cifra .n{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.cifra .q{font-size:11.5px;color:var(--text-2);margin-top:2px}
+.cifra .d{font-size:10.5px;color:var(--muted);margin-top:4px}
+.cifra.destacada{border-color:rgba(25,158,112,.45);background:rgba(25,158,112,.06)}
+.cifra.ojo{border-color:rgba(217,89,38,.45);background:rgba(217,89,38,.06)}
+
+/* ── calendario ───────────────────────────────────────────────────────── */
+.cal{margin-top:14px}
+.cal-cab{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:4px}
+.cal-cab div{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:center;padding:2px 0}
+.cal-malla{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.dia{position:relative;border-radius:6px;min-height:62px;padding:6px 7px;border:1px solid var(--line-2);
+  background:var(--mag-0);cursor:default;transition:transform .08s}
+.dia.hay{cursor:pointer}
+.dia.hay:hover,.dia.sel{outline:2px solid var(--text);outline-offset:-2px}
+.dia.fuera{opacity:.25;pointer-events:none}
+.dia .num{font-size:10.5px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.dia.m4 .num,.dia.m5 .num{color:#0A0C11}
+.dia .cuenta{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;margin-top:3px;line-height:1.1}
+.dia.m1 .cuenta,.dia.m2 .cuenta,.dia.m3 .cuenta{color:#fff}
+.dia.m4 .cuenta,.dia.m5 .cuenta{color:#0A0C11}
+.dia .pall{font-size:9.5px;margin-top:1px}
+.dia.m1 .pall,.dia.m2 .pall,.dia.m3 .pall{color:rgba(255,255,255,.72)}
+.dia.m4 .pall,.dia.m5 .pall{color:rgba(10,12,17,.68)}
+.dia.m1{background:var(--mag-1)}
+.dia.m2{background:var(--mag-2)}
+.dia.m3{background:var(--mag-3)}
+.dia.m4{background:var(--mag-4)}
+.dia.m5{background:var(--mag-5)}
+/* la marca de diferencias: un punto, no un color de fondo — el fondo ya está
+   diciendo cuántas, y dos significados en el mismo canal no se leen */
+.dia .marca{position:absolute;right:6px;top:6px;width:7px;height:7px;border-radius:50%;
+  background:var(--est-menos);box-shadow:0 0 0 2px var(--surface)}
+.escala{display:flex;align-items:center;gap:7px;margin-top:11px;font-size:10.5px;color:var(--muted);flex-wrap:wrap}
+.escala i{width:17px;height:11px;border-radius:3px;display:inline-block;border:1px solid var(--line-2)}
+
+/* leyenda de estados */
+.leyenda{display:flex;gap:14px;flex-wrap:wrap;margin-top:11px;font-size:11.5px;color:var(--text-2)}
+.leyenda span{display:inline-flex;align-items:center;gap:6px}
+.leyenda i{width:10px;height:10px;border-radius:3px;display:inline-block}
+
+/* barra segmentada */
+.barra{display:flex;gap:2px;height:9px;border-radius:5px;overflow:hidden;background:var(--surface-3);min-width:110px}
+.barra i{display:block;height:100%}
+
+/* tablas */
+.tabla-caja{margin-top:13px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+
+/* ── pestañas ─────────────────────────────────────────────────────────── */
+.pest{display:flex;gap:6px;margin-top:16px;flex-wrap:wrap}
+.pest button{border-radius:9px;padding:8px 14px;font-size:12.5px}
+.pest button[aria-selected="true"]{background:var(--surface);border-color:rgba(255,255,255,.22);
+  color:var(--text);font-weight:600;box-shadow:inset 0 -2px 0 var(--brand)}
+
+/* ── la alarma de pendientes ──────────────────────────────────────────── */
+/* Se pinta SIEMPRE que haya citas abiertas, se entre por donde se entre: la
+   bandeja de pendientes sólo se llena después de cruzar un reporte, así que
+   sin esta banda los pallets en juego no se ven hasta que alguien sube un
+   archivo. El naranja es el mismo de "recibió menos" porque es el mismo
+   tipo de cosa: algo que falta por resolver. */
+.alarma{display:none;margin-top:16px;border:1px solid rgba(217,89,38,.45);
+  background:rgba(217,89,38,.08);border-radius:var(--r);padding:14px 16px}
+.alarma.ver{display:block}
+.alarma.urge{border-color:rgba(208,59,59,.55);background:rgba(208,59,59,.1)}
+.alarma .t{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.alarma .t b{font-size:13.5px}
+.alarma .pico{width:8px;height:8px;border-radius:50%;background:var(--est-menos);flex:none}
+.alarma.urge .pico{background:var(--critical)}
+.alarma .cuerpo{font-size:12px;color:var(--text-2);margin-top:6px;line-height:1.55}
+.alarma .crece{flex:1}
+.alarma .nums{display:flex;gap:18px;margin-top:10px;flex-wrap:wrap}
+.alarma .nums div{font-size:11.5px;color:var(--muted)}
+.alarma .nums b{display:block;font-size:20px;font-weight:650;color:var(--text);
+  font-variant-numeric:tabular-nums}
+
+/* ── trazabilidad ─────────────────────────────────────────────────────── */
+.busca{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.busca input{background:var(--surface-3);border:1px solid var(--line);color:var(--text);
+  border-radius:8px;padding:9px 12px;font-size:13px;font-family:var(--mono);width:200px}
+.busca input:focus{outline:none;border-color:rgba(255,255,255,.3)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{font-size:11px;font-family:var(--mono);border:1px solid var(--line);border-radius:999px;
+  padding:3px 10px;color:var(--text-2);background:var(--surface-3)}
+.salto{border:1px solid rgba(217,89,38,.45);background:rgba(217,89,38,.08);border-radius:10px;
+  padding:11px 13px;margin-top:10px;font-size:12px;line-height:1.55}
+.salto b{font-family:var(--mono)}
+.linea{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line-2)}
+.linea:last-child{border-bottom:0}
+.linea .pt{width:9px;height:9px;border-radius:50%;margin-top:4px;flex:none;background:var(--muted)}
+.linea.hito .pt{background:var(--est-igual)}
+.linea.cambio .pt{background:var(--est-menos)}
+.linea .cu{flex:1;min-width:0}
+.linea .q{font-size:12.5px}
+.linea .d{font-size:11px;color:var(--muted);margin-top:2px;font-family:var(--mono)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{position:sticky;top:0;background:var(--surface-2);text-align:left;font-weight:600;font-size:10px;
+  letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+tbody tr:last-child td{border-bottom:none}
+tbody tr.clic{cursor:pointer}
+tbody tr.clic:hover{background:var(--surface-2)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td.mono{font-family:var(--mono);font-size:11.5px}
+td.libre{max-width:260px;white-space:normal}
+caption.vacio{caption-side:bottom;padding:22px;color:var(--muted);font-size:12px}
+.et{display:inline-block;font-size:10px;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;
+  border-radius:999px;border:1px solid var(--line);color:var(--text-2);white-space:nowrap}
+.et.igual{border-color:rgba(25,158,112,.5);color:#8fd9bd;background:rgba(25,158,112,.1)}
+.et.menos{border-color:rgba(217,89,38,.5);color:#f0a883;background:rgba(217,89,38,.1)}
+.et.mas{border-color:rgba(144,133,233,.5);color:#c3bcf5;background:rgba(144,133,233,.1)}
+
+/* columnas ordenables: la flecha dice por cuál se ordena y hacia dónde. Sin
+   flecha, nadie sabe si el clic hizo algo. */
+th.ord{cursor:pointer;user-select:none}
+th.ord:hover{color:var(--text-2)}
+th.ord.act{color:var(--text)}
+th .fl{margin-left:5px;font-size:9px}
+
+/* la "i" que explica las bandejas */
+.ayuda{background:none;border:1px solid var(--line);border-radius:999px;width:22px;height:22px;
+  padding:0;font-size:12px;line-height:1;color:var(--muted);flex-shrink:0;font-weight:600}
+.ayuda:hover:not(:disabled){color:var(--text);background:var(--surface-3)}
+.ayuda[aria-expanded="true"]{color:var(--text);border-color:rgba(255,255,255,.28)}
+.chead .ayuda{margin-left:auto}
+.leyenda-b{margin-top:11px;border:1px solid var(--line);border-radius:10px;padding:13px 15px;
+  background:var(--surface-2);font-size:11.5px;line-height:1.6}
+.leyenda-b[hidden]{display:none}
+.leyenda-b dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline}
+.leyenda-b dt{font-family:var(--mono);color:var(--text);font-size:11px;white-space:nowrap}
+.leyenda-b dd{margin:0;color:var(--text-2)}
+.leyenda-b .cierre{margin:11px 0 0;color:var(--muted)}
+
+/* el contenido de un reporte cargado, en grande */
+.modal{position:fixed;inset:0;z-index:70;background:rgba(5,7,11,.74);display:flex;align-items:center;
+  justify-content:center;padding:24px}
+.modal[hidden]{display:none}
+.modal-caja{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px;
+  width:min(1120px,100%);max-height:88vh;display:flex;flex-direction:column;
+  box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.modal-cab{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.modal-cab>div:first-child{flex:1;min-width:0}
+.modal-cab h2{font-size:14.5px;margin-top:3px;word-break:break-all}
+.modal-sub{font-size:11.5px;color:var(--muted);font-family:var(--mono);margin-top:5px;
+  line-height:1.6;word-break:break-word}
+.modal-bot{display:flex;gap:8px;flex-shrink:0}
+.modal-ojo{font-size:11.5px;color:var(--text-2);margin-top:12px;border-left:2px solid var(--warning);
+  padding-left:10px;line-height:1.55}
+.modal .tabla-caja{overflow:auto;flex:1;min-height:0}
+
+/* tooltip */
+.tip{position:fixed;z-index:60;pointer-events:none;background:var(--surface-3);border:1px solid var(--line);
+  border-radius:9px;padding:9px 11px;font-size:11.5px;line-height:1.55;box-shadow:0 10px 30px rgba(0,0,0,.5);
+  max-width:260px;display:none}
+.tip.ver{display:block}
+.tip b{color:var(--text)}
+.tip .fila{display:flex;justify-content:space-between;gap:14px;color:var(--text-2)}
+
+@media (max-width:860px){
+  .cifras{grid-template-columns:repeat(2,1fr)}
+  .dia{min-height:52px}
+}
+</style>
+<style>
+/* ── lo propio de esta pantalla ───────────────────────────────────────── */
+.campo{display:flex;flex-direction:column;gap:3px}
+.campo label{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.campo input[type=date]{background:var(--surface-3);border:1px solid var(--line);color:var(--text);
+  border-radius:8px;padding:7px 10px;font:inherit;font-size:12.5px}
+
+/* La primera columna se queda quieta: con 36 meses la tabla se va a la
+   derecha y sin esto no se sabe de qué cliente es la fila que se est\u00e1 mirando. */
+th.fija,td.fija{position:sticky;left:0;z-index:3;background:var(--surface);max-width:280px;
+  white-space:normal}
+thead th.fija{z-index:4;background:var(--surface-2)}
+td .grafias{font-size:10px;color:var(--muted);margin-top:3px}
+tbody tr.suma td{border-top:1px solid var(--line);font-weight:600;background:var(--surface-2)}
+tbody tr.suma td.fija{background:var(--surface-2)}
+td.tot{font-weight:600}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <a href="m3link_dashboard_dark.html" class="logo" title="Volver al panel M3LINK"><img src="data:image/png;base64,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" alt="REDTEC"></a>
+  <div>
+    <h1>Movimiento por cliente</h1>
+    <div class="sub">Histórico 2024 → hoy · desde nuestros propios agregados, sin consultar Redlink</div>
+  </div>
+  <div class="crece"></div>
+  <a class="vinculo" href="historial-confirmaciones.html">Historial de confirmaciones →</a>
+  <div class="sello">Sólo lectura<br>no modifica ningún documento</div>
+</div>
+
+<div class="wrap">
+
+  <div class="card">
+    <div class="chead"><span class="eyebrow">Qué mirar</span><h2>El período y el concepto</h2>
+      <button class="ayuda" id="h-ayuda" aria-expanded="false" aria-controls="h-ley"
+              title="De dónde sale cada número">i</button></div>
+    <p>Sale de los agregados diarios que guardamos nosotros, los mismos que se reconstruyeron cuando
+    se reprocesó el histórico. <strong>No se consulta Redlink</strong>, así que lo que se ve acá es
+    exactamente lo que quedó después del reproceso.</p>
+    <div class="leyenda-b" id="h-ley" hidden></div>
+    <div class="busca">
+      <div class="campo"><label for="d1">Desde</label><input type="date" id="d1"></div>
+      <div class="campo"><label for="d2">Hasta</label><input type="date" id="d2"></div>
+      <select id="concepto" aria-label="Concepto">
+        <option value="transferencias" selected>Transferencias</option>
+        <option value="retiros">Retiros</option>
+        <option value="emisiones">Emisiones</option>
+      </select>
+      <select id="vista" aria-label="Agrupar por">
+        <option value="mes" selected>por mes</option>
+        <option value="anio">por año</option>
+      </select>
+      <button class="pri" id="btn-cargar">Cargar</button>
+    </div>
+    <div class="aviso" id="av"></div>
+  </div>
+
+  <div class="cifras" id="cifras" style="display:none">
+    <div class="cifra"><div class="n" id="c-cli">0</div><div class="q">clientes</div><div class="d" id="c-cli-d">—</div></div>
+    <div class="cifra"><div class="n" id="c-pal">0</div><div class="q">pallets en el período</div><div class="d" id="c-pal-d">—</div></div>
+    <div class="cifra"><div class="n" id="c-mes">0</div><div class="q">meses con movimiento</div><div class="d" id="c-mes-d">—</div></div>
+    <div class="cifra" id="c-falta-caja"><div class="n" id="c-falta">0</div><div class="q">días sin agregado</div><div class="d" id="c-falta-d">—</div></div>
+  </div>
+
+  <div class="card" id="card-tabla" style="display:none">
+    <div class="chead"><span class="eyebrow">Detalle</span><h2 id="t-tabla">Por cliente</h2></div>
+    <div class="busca">
+      <input id="q-cli" type="search" autocomplete="off" placeholder="Filtrar por cliente"
+             aria-label="Filtrar por cliente">
+      <button id="btn-csv">Bajar para Excel</button>
+    </div>
+    <div class="tabla-caja"><table id="tb"></table></div>
+  </div>
+
+</div>
+
+<div class="tip" id="tip"></div>
+
+<script>
+(function () {
+'use strict';
+
+var $ = function (id) { return document.getElementById(id); };
+var num = function (n) { return (Number(n) || 0).toLocaleString('es-CL'); };
+
+/* ── el estado ──────────────────────────────────────────────────────────── */
+var S = { datos: null, cargando: false };
+
+/* El día de HOY se arma a mano: toISOString() es UTC y en Chile adelanta el
+   día desde las 21:00, así que un informe cargado de noche pediría un día que
+   todavía no existe. */
+function hoyLocal() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
+         String(d.getDate()).padStart(2, '0');
+}
+
+function aviso(clase, txt, detalle) {
+  var e = $('av');
+  e.className = 'aviso ver ' + (clase || '');
+  e.textContent = '';
+  var p = document.createElement('div'); p.textContent = txt; e.appendChild(p);
+  if (detalle) {
+    var d = document.createElement('pre');
+    d.style.cssText = 'margin:8px 0 0;font-size:11px;white-space:pre-wrap;opacity:.85';
+    d.textContent = detalle; e.appendChild(d);
+  }
+}
+function limpiar() { var e = $('av'); e.className = 'aviso'; e.textContent = ''; }
+
+/* ── qué significa cada cosa ────────────────────────────────────────────── */
+// El lado que se cuenta NO es el mismo para los tres conceptos, y es lo
+// primero que alguien va a querer discutir cuando un número no le calce.
+var EXPLICA = [
+  ['Transferencias', 'Cuenta al cliente que DESPACHA (origen). En una transferencia el dueño de los pallets es quien los manda; el destino suele ser el CD del retail.'],
+  ['Retiros', 'Cuenta al cliente de ORIGEN: los pallets vuelven desde el cliente hacia la planta.'],
+  ['Emisiones', 'Cuenta al cliente de DESTINO: REDTEC emite hacia el cliente. Con origen saldría la planta de REDTEC en todas las filas.'],
+  ['La cantidad', 'Son pallets confirmados (cantidadConfirmada), anclados al día de la operación. Es el mismo número que usan los tableros, no un cálculo aparte.'],
+  ['Días sin agregado', 'Días del período sin blob guardado. NO son cero movimiento: es que de ese día no tenemos el agregado. Si hay varios, el total del período sale corto y hay que decirlo.'],
+  ['Nombres repetidos', 'Redlink guarda el nombre como texto, así que el mismo cliente llega escrito de varias formas. Se juntan en una fila y la fila muestra las grafías que se juntaron. Dos formas societarias distintas (SPA y LTDA) nunca se juntan.']
+];
+
+function pintarLeyenda() {
+  var el = $('h-ley');
+  if (el.childNodes.length) return;
+  var dl = document.createElement('dl');
+  EXPLICA.forEach(function (x) {
+    var dt = document.createElement('dt'); dt.textContent = x[0];
+    var dd = document.createElement('dd'); dd.textContent = x[1];
+    dl.appendChild(dt); dl.appendChild(dd);
+  });
+  el.appendChild(dl);
+  var c = document.createElement('p');
+  c.className = 'cierre';
+  c.textContent = 'El dato no pasa por Redlink: sale de los agregados diarios que guardamos ' +
+                  'nosotros, así que refleja el histórico tal como quedó después del reproceso.';
+  el.appendChild(c);
+}
+$('h-ayuda').addEventListener('click', function () {
+  pintarLeyenda();
+  var el = $('h-ley'), abrir = el.hidden;
+  el.hidden = !abrir;
+  $('h-ayuda').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+});
+
+/* ── cargar ─────────────────────────────────────────────────────────────── */
+async function cargar() {
+  var d1 = $('d1').value, d2 = $('d2').value;
+  if (!d1 || !d2) { aviso('err', 'Faltan las fechas del período.'); return; }
+  if (d1 > d2) { aviso('err', '"Desde" quedó después de "Hasta".'); return; }
+
+  var b = $('btn-cargar');
+  b.disabled = true; b.textContent = 'Leyendo…';
+  S.cargando = true;
+  aviso('', 'Leyendo los agregados día por día. Un histórico de tres años son más de mil días, ' +
+            'así que puede tardar unos segundos.');
+  try {
+    var r = await fetch('/api/hist-clientes?desde=' + encodeURIComponent(d1) +
+                        '&hasta=' + encodeURIComponent(d2),
+                        { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    var j = await r.json();
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    if (!j.almacenamiento) { aviso('err', j.aviso || 'no hay agregados configurados'); return; }
+    S.datos = j;
+    pintarTodo();
+  } catch (e) {
+    S.datos = null;
+    $('cifras').style.display = 'none';
+    $('card-tabla').style.display = 'none';
+    aviso('err', 'No se pudo leer el histórico.', (e && e.message) || String(e));
+  } finally {
+    b.disabled = false; b.textContent = 'Cargar';
+    S.cargando = false;
+  }
+}
+
+/* ── armar las columnas ─────────────────────────────────────────────────── */
+// Agrupar por año es sumar los meses del mismo año: la regla de qué cuenta en
+// cada concepto ya la aplicó el api, acá sólo se suman números.
+function columnas() {
+  var meses = (S.datos && S.datos.meses) || [];
+  if ($('vista').value !== 'anio') return meses;
+  var anios = {};
+  meses.forEach(function (m) { anios[m.slice(0, 4)] = 1; });
+  return Object.keys(anios).sort();
+}
+function valorDe(cliente, col) {
+  var m = cliente.meses || {};
+  if ($('vista').value !== 'anio') return m[col] || 0;
+  var t = 0;
+  Object.keys(m).forEach(function (k) { if (k.slice(0, 4) === col) t += m[k]; });
+  return t;
+}
+
+function clientesVisibles() {
+  var c = (((S.datos || {}).conceptos || {})[$('concepto').value] || {}).clientes || [];
+  var q = String($('q-cli').value || '').trim().toUpperCase();
+  if (!q) return c;
+  return c.filter(function (x) {
+    return (x.grafias || [x.cliente]).some(function (g) { return g.indexOf(q) >= 0; });
+  });
+}
+
+function pintarTodo() { pintarCifras(); pintarTabla(); }
+
+function pintarCifras() {
+  var d = S.datos, concepto = $('concepto').value;
+  var bloque = (d.conceptos || {})[concepto] || { total: 0, clientes: [] };
+  $('cifras').style.display = '';
+  $('c-cli').textContent = num(bloque.clientes.length);
+  $('c-cli-d').textContent = concepto;
+  $('c-pal').textContent = num(bloque.total);
+  $('c-pal-d').textContent = d.desde + ' → ' + d.hasta;
+  $('c-mes').textContent = num((d.meses || []).length);
+  $('c-mes-d').textContent = (d.meses || []).length
+    ? d.meses[0] + ' a ' + d.meses[d.meses.length - 1] : '—';
+
+  // LOS DÍAS SIN AGREGADO SE MUESTRAN SIEMPRE, y en naranja si los hay: un
+  // período al que le faltan días informa de menos y nadie tiene cómo saberlo
+  // mirando la tabla.
+  var faltan = (d.faltantes || []).length;
+  $('c-falta').textContent = num(faltan);
+  $('c-falta-caja').className = 'cifra' + (faltan ? ' ojo' : '');
+  $('c-falta-d').textContent = faltan
+    ? 'de ' + num(d.diasTotal) + ' · el total sale corto'
+    : 'de ' + num(d.diasTotal) + ' · período completo';
+
+  if (faltan) {
+    aviso('ojo', 'Faltan ' + num(faltan) + ' día(s) sin agregado en el período: el total de arriba ' +
+          'sale corto. No son días sin movimiento, son días de los que no tenemos el dato.',
+          (d.faltantes || []).slice(0, 40).join('  ') +
+          (faltan > 40 ? '\n…y ' + num(faltan - 40) + ' más' : ''));
+  } else {
+    aviso('ok', 'Período completo: ' + num(d.diasLeidos) + ' días leídos, sin huecos.');
+  }
+}
+
+function pintarTabla() {
+  var cols = columnas();
+  var filas = clientesVisibles();
+  var concepto = $('concepto').value;
+  $('card-tabla').style.display = '';
+  $('t-tabla').textContent = 'Por cliente · ' + concepto + ' · ' + num(filas.length) +
+                             (filas.length === 1 ? ' cliente' : ' clientes');
+
+  var tb = $('tb');
+  tb.textContent = '';
+  if (!filas.length) {
+    var cap = document.createElement('caption');
+    cap.className = 'vacio';
+    cap.textContent = 'Sin movimiento de ' + concepto + ' en este período.';
+    tb.appendChild(cap);
+    return;
+  }
+
+  var thead = document.createElement('thead'), tr = document.createElement('tr');
+  var th0 = document.createElement('th'); th0.textContent = 'Cliente'; th0.className = 'fija';
+  tr.appendChild(th0);
+  var thT = document.createElement('th'); thT.textContent = 'Total'; thT.className = 'n';
+  tr.appendChild(thT);
+  cols.forEach(function (c) {
+    var th = document.createElement('th'); th.textContent = c; th.className = 'n';
+    tr.appendChild(th);
+  });
+  thead.appendChild(tr); tb.appendChild(thead);
+
+  var cuerpo = document.createElement('tbody');
+  filas.forEach(function (f) {
+    var r = document.createElement('tr');
+    var td = document.createElement('td'); td.className = 'libre fija';
+    var n = document.createElement('div'); n.textContent = f.cliente; td.appendChild(n);
+    // Si se juntaron dos grafías, se dice: esconderlo haría dudar del total.
+    if ((f.grafias || []).length > 1) {
+      var g = document.createElement('div');
+      g.className = 'grafias';
+      g.textContent = 'incluye: ' + f.grafias.join(' · ');
+      td.appendChild(g);
+    }
+    r.appendChild(td);
+    var tt = document.createElement('td'); tt.className = 'n tot';
+    tt.textContent = num(f.total); r.appendChild(tt);
+    cols.forEach(function (c) {
+      var v = valorDe(f, c);
+      var e = document.createElement('td'); e.className = 'n';
+      e.textContent = v ? num(v) : '';
+      r.appendChild(e);
+    });
+    cuerpo.appendChild(r);
+  });
+
+  // Fila de totales abajo: una tabla de 75 clientes sin total al pie obliga a
+  // bajar a Excel sólo para sumar.
+  var tr2 = document.createElement('tr');
+  tr2.className = 'suma';
+  var t0 = document.createElement('td'); t0.className = 'fija'; t0.textContent = 'Total';
+  tr2.appendChild(t0);
+  var t1 = document.createElement('td'); t1.className = 'n';
+  t1.textContent = num(filas.reduce(function (a, f) { return a + f.total; }, 0));
+  tr2.appendChild(t1);
+  cols.forEach(function (c) {
+    var t = filas.reduce(function (a, f) { return a + valorDe(f, c); }, 0);
+    var e = document.createElement('td'); e.className = 'n';
+    e.textContent = t ? num(t) : '';
+    tr2.appendChild(e);
+  });
+  cuerpo.appendChild(tr2);
+  tb.appendChild(cuerpo);
+}
+
+/* ── bajar ──────────────────────────────────────────────────────────────── */
+function csv() {
+  var cols = columnas();
+  var lineas = [['cliente', 'total'].concat(cols).join(';')];
+  clientesVisibles().forEach(function (f) {
+    lineas.push([f.cliente, f.total].concat(cols.map(function (c) { return valorDe(f, c); }))
+      .map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[;\r\n]/g, ' '); })
+      .join(';'));
+  });
+  return lineas.join('\r\n') + '\r\n';
+}
+$('btn-csv').addEventListener('click', function () {
+  if (!S.datos) return;
+  // Con BOM para que Excel en español abra los acentos bien.
+  var b = new Blob(['﻿' + csv()], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(b);
+  a.download = 'movimiento-por-cliente-' + $('concepto').value + '-' +
+               S.datos.desde + '-a-' + S.datos.hasta + '.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+});
+
+/* ── enganches ──────────────────────────────────────────────────────────── */
+$('btn-cargar').addEventListener('click', cargar);
+// Cambiar el concepto o la vista NO vuelve a pedir nada: el api ya trajo los
+// tres conceptos y todos los meses del período.
+$('concepto').addEventListener('change', function () { if (S.datos) pintarTodo(); });
+$('vista').addEventListener('change', function () { if (S.datos) pintarTabla(); });
+$('q-cli').addEventListener('input', function () { if (S.datos) pintarTabla(); });
+
+// El período por omisión es el que pidió logística: de 2024 a hoy.
+$('d1').value = '2024-01-01';
+$('d2').value = hoyLocal();
+
+window.__prueba = { S: S, cargar: cargar, pintarTodo: pintarTodo, csv: csv,
+                    columnas: columnas, valorDe: valorDe, hoyLocal: hoyLocal };
+})();
+</script>
+</body>
+</html>

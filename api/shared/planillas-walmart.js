@@ -186,6 +186,29 @@ function cuando(f) {
   return String((f && f.fecha) || (f && f.dia) || '');
 }
 
+// EL UNIVERSO de citas que Walmart declaró alguna vez, y desde cuándo lo
+// sabemos. Es lo que necesita el cruce al revés de walmart-nucleo.js: sin esto,
+// cada transferencia de la semana pasada se vería huérfana sólo porque el
+// reporte de hoy no la nombra.
+//
+// `desdeHistoria` es la recepción MÁS VIEJA que tenemos guardada, y es un
+// freno, no un dato de adorno: una transferencia despachada antes de esa fecha
+// se recibió antes de que empezáramos a guardar reportes, así que no saber
+// nada de ella es ignorancia nuestra y no un incumplimiento de Walmart.
+// Acusarla sería mandarle al cliente a pelear una POD de hace meses.
+function universoCitas(filas) {
+  const set = Object.create(null);
+  let desde = '';
+  (filas || []).forEach(function (f) {
+    if (!f || !esCita(f.cita)) return;
+    set[String(f.cita).trim()] = 1;
+    const d = cuando(f);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!desde || d < desde)) desde = d;
+  });
+  const citas = Object.keys(set).sort();
+  return { citas: citas, desdeHistoria: desde, total: citas.length };
+}
+
 // Lo que cambió entre una aparición y la siguiente. Es la pregunta que trajo
 // logística: la misma cita vuelve con otra cantidad.
 function cambios(apar) {
@@ -209,5 +232,6 @@ function cambios(apar) {
 }
 
 module.exports = { registrar, leerMes, mesesRecientes, apariciones, cambios, cuando, armarFila,
+                   universoCitas,
                    hayStorage, blobMes, esNoExiste, esCita, texto, entero,
                    MAX_FILAS, MESES_ATRAS, CONTAINER };

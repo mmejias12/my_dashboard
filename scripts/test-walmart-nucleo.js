@@ -850,6 +850,214 @@ async function correr(N) {
     igual(N.reglaReconfirmacion(20, 0, 9).sobran, 9);
   });
 
+  /* ---- el corte semanal ------------------------------------------------ */
+
+  await prueba('S01 el ejemplo de Juan Carlos: el 21-dic manda la semana 7-13', () => {
+    igual(N.semanaCorte('2026-12-21'), { desde: '2026-12-07', hasta: '2026-12-13', semanasAtras: 2 });
+  });
+
+  await prueba('S02 el corte NO se mueve dentro de la misma semana', () => {
+    // De lunes a domingo el período informado es el mismo: lo que cambia es
+    // recién al cruzar al lunes siguiente.
+    const esperado = { desde: '2026-11-30', hasta: '2026-12-06', semanasAtras: 2 };
+    ['2026-12-14', '2026-12-15', '2026-12-17', '2026-12-20'].forEach(function (d) {
+      igual(N.semanaCorte(d), esperado, 'con ' + d + ':');
+    });
+  });
+
+  await prueba('S03 el domingo pertenece a la semana que termina, no a la que empieza', () => {
+    // getUTCDay da 0 al domingo. Sin corregirlo, el domingo saltaría a la
+    // semana siguiente y el corte se correría siete días enteros.
+    igual(N.lunesDe('2026-12-13'), '2026-12-07', 'el domingo 13 es de la semana del 7');
+    igual(N.lunesDe('2026-12-14'), '2026-12-14', 'el lunes es su propio lunes');
+    igual(N.semanaCorte('2026-12-13').desde, '2026-11-23');
+  });
+
+  await prueba('S04 la semana va de lunes a domingo, siete días', () => {
+    const s = N.semanaCorte('2026-12-21');
+    igual(N.lunesDe(s.desde), s.desde, 'empieza un lunes');
+    igual(N.masDias(s.desde, 6), s.hasta, 'y dura siete días');
+  });
+
+  await prueba('S05 las semanas de atrás se pueden mover', () => {
+    // Con 1 sería la semana recién cerrada, que es justo lo que JC NO quiere.
+    igual(N.semanaCorte('2026-12-21', 1).desde, '2026-12-14');
+    igual(N.semanaCorte('2026-12-21', 3).desde, '2026-11-30');
+    igual(N.semanaCorte('2026-12-21', 0).desde, '2026-12-21', 'cero es la semana en curso');
+  });
+
+  await prueba('S06 cruza fin de mes y de año sin perder el lunes', () => {
+    // El 12-ene-2026 es lunes; el corte cae a caballo entre los dos años.
+    igual(N.semanaCorte('2026-01-12'), { desde: '2025-12-29', hasta: '2026-01-04', semanasAtras: 2 });
+    igual(N.lunesDe('2024-03-01'), '2024-02-26', 'año bisiesto');
+  });
+
+  await prueba('S07 una fecha mal escrita no inventa un período', () => {
+    igual(N.semanaCorte('x'), null);
+    igual(N.semanaCorte(''), null);
+    igual(N.semanaCorte(null), null);
+    igual(N.lunesDe('no es fecha'), '');
+  });
+
+  /* ---- armar la semana desde el historial ------------------------------ */
+
+  const pl = (cita, fecha, extra) => Object.assign({
+    cita: cita, fecha: fecha, po: 'PO1', rut: '91438000-6', cliente: 'CAMBIASO HNOS S A C',
+    cd: '6020', recepcion: '363653', total: 10, malos: 0, canje: 10,
+    ts: fecha + 'T10:00:00.000Z', dia: fecha, archivo: 'r.xlsx'
+  }, extra || {});
+
+  await prueba('H01 arma las filas del período en la forma que come cruzar()', () => {
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07')], '2026-12-07', '2026-12-13');
+    igual(r.filas.length, 1);
+    const f = r.filas[0];
+    igual(Object.keys(f).sort(),
+          ['canje', 'cd', 'cita', 'cliente', 'cuandoTs', 'fecha', 'malos', 'po', 'recepcion', 'rut', 'total']);
+    igual([f.cita, f.canje, f.cd], ['42800001', 10, '6020']);
+  });
+
+  await prueba('H02 el mismo reporte cargado dos veces NO duplica cantidades', () => {
+    // agruparPorCita SUMA las filas de una cita: sin deduplicar, una carga
+    // repetida deja el canje al doble y el correo le informa al cliente el
+    // doble de lo que Walmart recibió.
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07', { archivo: 'r1.xlsx' }),
+                                  pl('42800001', '2026-12-07', { archivo: 'r2.xlsx' })],
+                                 '2026-12-07', '2026-12-13');
+    igual(r.filas.length, 1, 'una sola fila:');
+    igual(r.filas[0].canje, 10, 'y el canje sin doblar:');
+    igual([r.apariciones, r.repetidas], [2, 1]);
+  });
+
+  await prueba('H03 cuando la cita vuelve con otra cantidad, gana la MÁS NUEVA', () => {
+    // El caso 9→20 que trajo logística.
+    const r = N.filasDeHistorial([
+      pl('42800001', '2026-12-07', { canje: 9,  total: 9,  ts: '2026-12-08T10:00:00Z' }),
+      pl('42800001', '2026-12-07', { canje: 20, total: 20, ts: '2026-12-11T10:00:00Z' })
+    ], '2026-12-07', '2026-12-13');
+    igual(r.filas.length, 1);
+    igual(r.filas[0].canje, 20);
+    igual(r.reemplazadas, 1);
+  });
+
+  await prueba('H04 la misma recepción re-declarada: gana la fecha de RECEPCIÓN, no la de carga', () => {
+    // EL CASO CAMBIASO (cita 42768970), que ya costó una falsa alarma en
+    // producción. La misma cita vuelve en el reporte de otro día: el 16-nov
+    // venía con los 31 pallets RECHAZADOS y el 17-nov con los 31 ACEPTADOS. Es
+    // UNA recepción re-declarada, no dos, así que la llave a propósito NO lleva
+    // la fecha — cita + recepción + PO alcanza.
+    //
+    // Y las cargas van INVERTIDAS a propósito: el reporte del 9 se subió a las
+    // 14:06 y el del 8 a las 16:53. Ordenando por `ts` ganaría la declaración
+    // vieja, que es exactamente el defecto que se arregló el 25-nov.
+    const r = N.filasDeHistorial([
+      pl('42800001', '2026-12-09', { canje: 31, ts: '2026-12-10T14:06:00Z' }),
+      pl('42800001', '2026-12-08', { canje: 23, ts: '2026-12-10T16:53:00Z' })
+    ], '2026-12-07', '2026-12-13');
+    igual(r.filas.map(f => [f.fecha, f.canje]), [['2026-12-09', 31]], 'una fila, la del 9:');
+    igual([r.repetidas, r.reemplazadas], [1, 0], 'la segunda se descartó por vieja');
+  });
+
+  await prueba('H04b con la MISMA fecha de recepción, desempata la carga más nueva', () => {
+    // Dos cargas del mismo día de recepción: ahí sí manda el reloj.
+    const r = N.filasDeHistorial([
+      pl('42800001', '2026-12-09', { canje: 23, ts: '2026-12-10T10:00:00Z' }),
+      pl('42800001', '2026-12-09', { canje: 31, ts: '2026-12-11T10:00:00Z' })
+    ], '2026-12-07', '2026-12-13');
+    igual(r.filas.map(f => f.canje), [31]);
+    igual(r.reemplazadas, 1);
+  });
+
+  await prueba('H05 dos POs de la misma cita son DOS filas, no una repetida', () => {
+    // Una cita trae varias filas cuando la visita cubre varias POs (CMPC, TAK y
+    // CAMBIASO lo hacen). Deduplicar por cita sola las fusionaría y el total
+    // quedaría corto.
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07', { po: 'PO1', canje: 10 }),
+                                  pl('42800001', '2026-12-07', { po: 'PO2', canje: 5 })],
+                                 '2026-12-07', '2026-12-13');
+    igual(r.filas.map(f => [f.po, f.canje]), [['PO1', 10], ['PO2', 5]]);
+    igual(r.repetidas, 0);
+  });
+
+  await prueba('H06 dos recepciones distintas de la misma cita también sobreviven', () => {
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07', { recepcion: 'A' }),
+                                  pl('42800001', '2026-12-07', { recepcion: 'B' })],
+                                 '2026-12-07', '2026-12-13');
+    igual(r.filas.length, 2);
+  });
+
+  await prueba('H07 lo de fuera del período no entra', () => {
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-06'), pl('42800002', '2026-12-07'),
+                                  pl('42800003', '2026-12-14')], '2026-12-07', '2026-12-13');
+    igual(r.filas.map(f => f.cita), ['42800002']);
+    igual(r.apariciones, 1, 'las de afuera ni se cuentan');
+  });
+
+  await prueba('H07b una fila sin cantidades queda en cero, no en NaN', () => {
+    // Un NaN acá se propaga por agruparPorCita y deja el correo con "NaN
+    // pallets" en la cara del cliente.
+    const r = N.filasDeHistorial([{ cita: '42800001', fecha: '2026-12-07' }],
+                                 '2026-12-07', '2026-12-13');
+    igual([r.filas[0].total, r.filas[0].malos, r.filas[0].canje, r.filas[0].cuandoTs], [0, 0, 0, 0]);
+  });
+
+  await prueba('H08 sin fecha de recepción sirve el día de carga', () => {
+    const r = N.filasDeHistorial([{ cita: '42800001', dia: '2026-12-07', canje: 4, total: 4 }],
+                                 '2026-12-07', '2026-12-13');
+    igual(r.filas.map(f => [f.fecha, f.canje]), [['2026-12-07', 4]]);
+  });
+
+  await prueba('H09 nombra los archivos que cubren el período, una vez cada uno', () => {
+    // El MISMO archivo aparece en varias filas —un reporte trae decenas— así
+    // que sin deduplicar la lista sale con el nombre repetido tantas veces como
+    // citas tenga el día.
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07', { archivo: 'r2.xlsx' }),
+                                  pl('42800002', '2026-12-08', { archivo: 'r1.xlsx' }),
+                                  pl('42800003', '2026-12-08', { archivo: 'r1.xlsx' })],
+                                 '2026-12-07', '2026-12-13');
+    igual(r.archivos, ['r1.xlsx', 'r2.xlsx'], 'ordenados y sin repetir');
+  });
+
+  await prueba('H10 las filas salen ordenadas por fecha y cita', () => {
+    const r = N.filasDeHistorial([pl('42800009', '2026-12-09'), pl('42800002', '2026-12-07'),
+                                  pl('42800001', '2026-12-07')], '2026-12-07', '2026-12-13');
+    igual(r.filas.map(f => f.cita), ['42800001', '42800002', '42800009']);
+  });
+
+  await prueba('H11 lo que no es cita no entra al período', () => {
+    const r = N.filasDeHistorial([pl('7', '2026-12-07'), null], '2026-12-07', '2026-12-13');
+    igual([r.filas.length, r.apariciones], [0, 0]);
+  });
+
+  await prueba('H12 un período inválido o al revés devuelve vacío, no todo', () => {
+    const filas = [pl('42800001', '2026-12-07')];
+    igual(N.filasDeHistorial(filas, 'x', '2026-12-13').filas, []);
+    igual(N.filasDeHistorial(filas, '2026-12-13', '2026-12-07').filas, [], 'al revés no se corrige solo');
+    igual(N.filasDeHistorial(null, '2026-12-07', '2026-12-13').filas, []);
+  });
+
+  await prueba('H13 el serial con hora se arrastra cuando el historial lo tiene', () => {
+    // El historial sólo guarda cuandoTs desde el 13-dic-2026: para semanas
+    // viejas queda en cero y el correo muestra el día sin hora, en vez de
+    // inventarle una.
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07', { cuandoTs: 46347.379953703705 })],
+                                 '2026-12-07', '2026-12-13');
+    igual(r.filas[0].cuandoTs, 46347.379953703705);
+    const v = N.filasDeHistorial([pl('42800002', '2026-12-07')], '2026-12-07', '2026-12-13');
+    igual(v.filas[0].cuandoTs, 0);
+  });
+
+  await prueba('H14 lo armado desde el historial CRUZA igual que un .xlsx', () => {
+    // La prueba que cierra el círculo: el período sale del historial y entra a
+    // cruzar() sin ninguna traducción extra.
+    const r = N.filasDeHistorial([pl('42800001', '2026-12-07', { canje: 16, total: 16 })],
+                                 '2026-12-07', '2026-12-13');
+    const ops = [{ nroPedido: 4138211, nroCita: '42800001', operacion: 'Transferencia',
+                   etapaOperacion: 'Pendiente de Confirmacion', cantidadDespachada: 16,
+                   cantidadConfirmada: 0, bodegaDestinoStr: 'ZWM02', observacion: '' }];
+    const c = N.cruzar(r.filas, ops);
+    igual(c.porConfirmar.map(f => [f.folio, f.aConfirmar]), [[4138211, 16]]);
+  });
+
   /* ---- el cruce al revés: transferencias que Walmart nunca declaró ------- */
 
   // El fixture es uno solo y cubre las doce salidas posibles, porque lo que se
@@ -1159,6 +1367,33 @@ const MUTACIONES = [
   ['M65 el csv separa con coma',                     /String\(f\.folio\) \+ ';' \+ String\(f\.aConfirmar\)/, "String(f.folio) + ',' + String(f.aConfirmar)"],
   ['M66 el csv corta lineas sin retorno de carro',   /return out\.join\('\\r\\n'\) \+ '\\r\\n';/, "return out.join('\\n') + '\\n';"],
   ['M67 el pegado a Excel separa con punto y coma',  /String\(f\.folio\) \+ '\\t' \+ String\(f\.aConfirmar\)/, "String(f.folio) + ';' + String(f.aConfirmar)"],
+
+  // el corte semanal
+  ['S80 el domingo salta a la semana siguiente',   /const dow = \(d\.getUTCDay\(\) \+ 6\) % 7;/, 'const dow = d.getUTCDay();'],
+  ['S81 la semana arranca el domingo',             /const dow = \(d\.getUTCDay\(\) \+ 6\) % 7;/, 'const dow = (d.getUTCDay() + 7) % 7;'],
+  ['S82 el corte queda en la semana recién cerrada', /: 2;\n  const lun = lunesDe\(base\);/, ': 1;\n  const lun = lunesDe(base);'],
+  ['S83 el corte queda en la semana en curso',     /Number\.isFinite\(Number\(semanasAtras\)\) \? Number\(semanasAtras\) : 2/, 'Number(semanasAtras) || 0'],
+  ['S84 el corte no se alinea al lunes',           /const desde = masDias\(lun, -7 \* atras\);/, 'const desde = masDias(base, -7 * atras);'],
+  ['S85 la semana dura ocho días',                 /const hasta = masDias\(desde, 6\);/, 'const hasta = masDias(desde, 7);'],
+  ['S86 el corte va hacia adelante',               /const desde = masDias\(lun, -7 \* atras\);/, 'const desde = masDias(lun, 7 * atras);'],
+  ['S87 correr los días suma al revés',            /d\.setUTCDate\(d\.getUTCDate\(\) \+ Number\(n \|\| 0\)\);/, 'd.setUTCDate(d.getUTCDate() - Number(n || 0));'],
+  ['S88 una fecha basura igual devuelve período',  /if \(!base\) return null;/, "if (!base) return { desde: '', hasta: '', semanasAtras: 2 };"],
+
+  // armar la semana desde el historial
+  ['H80 no deduplica: la carga repetida dobla el canje', /const llave = \[String\(f\.cita\), norm\(f\.recepcion\), norm\(f\.po\)\]\.join\('\|'\);/, "const llave = [String(f.cita), norm(f.recepcion), norm(f.po), Math.random()].join('|');"],
+  ['H81 la llave se queda sólo con la cita',       /\[String\(f\.cita\), norm\(f\.recepcion\), norm\(f\.po\)\]/, '[String(f.cita)]'],
+  ['H82 la llave mete la fecha y parte la recepción', /\[String\(f\.cita\), norm\(f\.recepcion\), norm\(f\.po\)\]/, '[String(f.cita), norm(f.recepcion), norm(f.po), cu]'],
+  ['H83 gana la declaración VIEJA',                /if \(mas\) \{ mejor\.set\(llave, f\); reemplazadas\+\+; \}/, ''],
+  ['H84 desempata por carga antes que por recepción', /const mas = cu > cuandoDe\(previa\) \|\|/, "const mas = String(f.ts || '') > String(previa.ts || '') ||"],
+  ['H85 el empate de recepción no mira el reloj',  /\(cu === cuandoDe\(previa\) && String\(f\.ts \|\| ''\) > String\(previa\.ts \|\| ''\)\)/, 'false'],
+  ['H86 no se filtra el período',                  /if \(cu < d1 \|\| cu > d2\) return;/, ''],
+  ['H88 lo que no es cita entra igual',            /if \(!f \|\| !esCita\(f\.cita\)\) return;\n    const cu = cuandoDe\(f\);/, 'if (!f) return;\n    const cu = cuandoDe(f);'],
+  ['H89 la fecha de recepción no tiene respaldo',  /const cuandoDe = \(f\) => String\(\(f && f\.fecha\) \|\| \(f && f\.dia\) \|\| ''\);/, "const cuandoDe = (f) => String((f && f.fecha) || '');"],
+  ['H90 el serial con hora se pierde',             /cuandoTs: Number\(f\.cuandoTs\) \|\| 0 \};/, 'cuandoTs: 0 };'],
+  ['H91 las filas salen sin ordenar',              /return a\.fecha\.localeCompare\(b\.fecha\) \|\| a\.cita\.localeCompare\(b\.cita\) \|\|/, 'return 0 || 0 ||'],
+  ['H92 el archivo se repite en la lista',         /if \(a && archivos\.indexOf\(a\) < 0\) archivos\.push\(a\);/, 'if (a) archivos.push(a);'],
+  ['H93 no se cuentan las apariciones del período', /    apariciones\+\+;/, ''],
+  ['H94 el canje ausente no vale cero',            /canje: Number\(f\.canje\) \|\| 0,/, 'canje: Number(f.canje),'],
 
   // el cruce al revés (transferenciasSinCita)
   ['R80 el CD de Walmart se reconoce en cualquier parte del nombre', /const RE_BODEGA_WM = \/\^\\s\*ZWM\/i;/, 'const RE_BODEGA_WM = /ZWM/i;'],

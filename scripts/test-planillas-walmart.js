@@ -400,12 +400,58 @@ async function correr(S, fuente) {
     ESCRITO = []; LEER = {};
     try { await fn(); ok++; } catch (e) { fallos.push(n + ' -> ' + (e && e.message ? e.message : String(e))); }
   }
+  /* ---- el universo de citas (para el cruce al revés) ------------------ */
+
+  prueba('P40 el universo son las citas sin repetir y ordenadas', function () {
+    const u = S.universoCitas([{ cita: '42800002', fecha: '2026-11-10' },
+                               { cita: '42800001', fecha: '2026-10-23' },
+                               { cita: '42800002', fecha: '2026-11-12' }]);
+    igual(u.citas, ['42800001', '42800002']);
+    igual(u.total, 2);
+  });
+
+  prueba('P41 el piso es la recepción MÁS VIEJA que tenemos guardada', function () {
+    // Es un freno: antes de esa fecha no saber nada es ignorancia nuestra, no
+    // un incumplimiento de Walmart.
+    const u = S.universoCitas([{ cita: '42800002', fecha: '2026-11-10' },
+                               { cita: '42800001', fecha: '2026-10-23' }]);
+    igual(u.desdeHistoria, '2026-10-23');
+  });
+
+  prueba('P42 el piso usa la fecha de recepción, no la de carga', function () {
+    // `dia` es cuándo alguien subió el archivo y los reportes no se suben en
+    // orden; `fecha` es cuándo Walmart recibió.
+    const u = S.universoCitas([{ cita: '42800001', fecha: '2026-11-10', dia: '2026-10-01' }]);
+    igual(u.desdeHistoria, '2026-11-10');
+  });
+
+  prueba('P43 sin fecha de recepción sirve el día de carga', function () {
+    const u = S.universoCitas([{ cita: '42800001', dia: '2026-11-05' }]);
+    igual(u.desdeHistoria, '2026-11-05');
+  });
+
+  prueba('P44 lo que no es cita no entra al universo', function () {
+    const u = S.universoCitas([{ cita: '7', fecha: '2026-01-01' },
+                               { cita: '', fecha: '2026-01-02' }, null]);
+    igual([u.citas.length, u.desdeHistoria], [0, '']);
+  });
+
+  prueba('P45 sin filas no revienta ni inventa piso', function () {
+    igual(S.universoCitas(null), { citas: [], desdeHistoria: '', total: 0 });
+  });
+
   return { ok, fallos };
 }
 
 let FUENTE_ACTUAL = FUENTE;
 
 const MUTACIONES = [
+  ['X40 el universo repite las citas',             /set\[String\(f\.cita\)\.trim\(\)\] = 1;/, 'set[String(f.cita).trim() + Math.random()] = 1;'],
+  ['X41 el universo no ordena',                    /const citas = Object\.keys\(set\)\.sort\(\);/, 'const citas = Object.keys(set).reverse();'],
+  ['X42 el piso queda en la recepción más nueva',  /if \(\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(d\) && \(!desde \|\| d < desde\)\) desde = d;/, "if (/^\\d{4}-\\d{2}-\\d{2}$/.test(d) && (!desde || d > desde)) desde = d;"],
+  ['X43 el piso no se calcula',                    /if \(\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(d\) && \(!desde \|\| d < desde\)\) desde = d;/, ''],
+  ['X44 lo que no es cita entra al universo',      /if \(!f \|\| !esCita\(f\.cita\)\) return;\n    set\[String/, 'if (!f) return;\n    set[String'],
+
   ['X01 el día no sale del ts',                   /dia: String\(ts\)\.slice\(0, 10\)/, "dia: '2026-01-01'"],
   ['X02 las cantidades ausentes quedan en null',  /total: entero\(\(f \|\| \{\}\)\.total\) \|\| 0/, 'total: entero((f || {}).total)'],
   ['X03 el folio ausente queda en 0',             /folio: entero\(\(f \|\| \{\}\)\.folio\)/, 'folio: entero((f || {}).folio) || 0'],

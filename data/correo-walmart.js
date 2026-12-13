@@ -184,9 +184,96 @@ function nombreCliente(f) {
   return String(f.cliente || f.clienteRedlink || '').trim();
 }
 
-function agrupar(cruce, filasWM) {
+// Una razón social escrita de dos maneras es el mismo cliente. Se compara en
+// mayúsculas, sin acentos y sin puntuación; los puntos se BORRAN en vez de
+// volverse espacio, porque "S.A." tiene que quedar "SA" y no "S A".
+function llaveNombre(v) {
+  return String(v == null ? '' : v).toUpperCase()
+    .replace(/[\u00C1\u00C0\u00C4\u00C2]/g, 'A').replace(/[\u00C9\u00C8\u00CB\u00CA]/g, 'E')
+    .replace(/[\u00CD\u00CC\u00CF\u00CE]/g, 'I').replace(/[\u00D3\u00D2\u00D6\u00D4]/g, 'O')
+    .replace(/[\u00DA\u00D9\u00DC\u00DB]/g, 'U').replace(/\u00D1/g, 'N')
+    .replace(/[.'\u2019\u0060]+/g, '')
+    .replace(/[^A-Z0-9]+/g, ' ').trim();
+}
+
+// La misma llave sin la forma societaria del final. "DEMARIA SPA" y "DEMARIA
+// S.P.A." y "DEMARIA" son el mismo cliente escrito por tres personas
+// distintas. Se saca sólo del FINAL: "LTDA" en medio de un nombre es parte
+// del nombre.
+const FORMAS = /\s+(S\s*A\s*C|S\s*A|SPA|S\s*P\s*A|LTDA|LIMITADA|E\s*I\s*R\s*L|SACI|SAIC|INC|CORP)$/;
+function llaveCorta(v) {
+  let k = llaveNombre(v);
+  for (let i = 0; i < 3 && FORMAS.test(k); i++) k = k.replace(FORMAS, '').trim();
+  return k;
+}
+
+// De la razón social de REDLINK a la del REPORTE, aprendida de las citas que sí
+// cruzaron. Las transferencias que Walmart nunca declaró traen sólo el nombre
+// de Redlink, y sin este puente abrirían un correo aparte para un cliente que
+// ya tiene el suyo — dos correos el mismo día al mismo cliente, con la mitad
+// de la información cada uno.
+function mapaNombres(cruce) {
+  const exacto = Object.create(null), corto = Object.create(null);
+  todasLasCitas(cruce).forEach(function (f) {
+    const rl = String(f.clienteRedlink || '').trim();
+    const rep = String(f.cliente || '').trim();
+    const k = llaveNombre(rl);
+    if (!k || !rep) return;
+    if (!exacto[k]) exacto[k] = rep;
+    const c = llaveCorta(rl);
+    if (!corto[c]) corto[c] = Object.create(null);
+    corto[c][rep] = 1;
+  });
+  return { exacto: exacto, corto: corto };
+}
+
+// El puente, en dos pasos y con freno. Primero la llave exacta; si no está, la
+// corta — pero SÓLO si lleva a un único cliente. Dos clientes que comparten
+// nombre y se diferencian por la forma societaria ("X SPA" y "X LTDA") no se
+// juntan: antes que mandarle a uno el correo del otro, cada uno queda con el
+// nombre que trae Redlink y se ve en pantalla que son dos.
+function nombreDeRedlink(rl, mapa) {
+  const m = mapa || {}, ex = m.exacto || {}, co = m.corto || {};
+  const crudo = String(rl == null ? '' : rl).trim();
+  const k = llaveNombre(crudo);
+  if (ex[k]) return ex[k];
+  const cand = co[llaveCorta(crudo)];
+  if (cand) {
+    const ns = Object.keys(cand);
+    if (ns.length === 1) return ns[0];
+  }
+  return crudo;
+}
+
+// Las dos listas del cruce al revés, repartidas al cliente que les corresponde.
+// `campo` dice en qué bandeja del grupo caen, porque la acción es distinta:
+// reclamar la POD a Walmart no es lo mismo que registrar el número de cita.
+function repartirSinCita(sinCita, porCliente, mapa, periodo) {
+  const s = sinCita || {};
+  [['podPendiente', 'sinDeclarar'], ['sinCitaRegistrada', 'sinCitaRedlink']].forEach(function (par) {
+    (Array.isArray(s[par[0]]) ? s[par[0]] : []).forEach(function (f) {
+      const nombre = nombreDeRedlink(f.cliente, mapa);
+      const clave = nombre || '(sin cliente)';
+      if (!porCliente[clave]) {
+        porCliente[clave] = { cliente: nombre, rut: '', filas: [], fechas: Object.create(null),
+                              sinDeclarar: [], sinCitaRedlink: [], periodo: periodo };
+      }
+      const g = porCliente[clave];
+      (g[par[1]] = g[par[1]] || []).push(f);
+    });
+  });
+}
+
+function agrupar(cruce, filasWM, opciones) {
+  const o = opciones || {};
   const ix = indicePorCita(filasWM);
   const porCliente = Object.create(null);
+  // El período del correo es el del REPORTE, siempre. Un cliente que este
+  // período no tuvo ninguna cita pero sí transferencias huérfanas necesita un
+  // encabezado con fecha, y la fecha de despacho de esas transferencias no es
+  // el período del reporte: mezclarlas diría que Walmart recibió en días en
+  // que no recibió nada.
+  const periodo = o.periodo || periodoDe(filasWM);
 
   todasLasCitas(cruce).forEach(function (f) {
     const fila = filaDeCorreo(f, ix);
@@ -194,7 +281,8 @@ function agrupar(cruce, filasWM) {
     const clave = nombre || '(sin cliente)';
     if (!porCliente[clave]) {
       porCliente[clave] = { cliente: nombre, rut: String(f.rut || (ix[fila.cita] || {}).rut || ''),
-                            filas: [], fechas: Object.create(null) };
+                            filas: [], fechas: Object.create(null),
+                            sinDeclarar: [], sinCitaRedlink: [], periodo: periodo };
     }
     const g = porCliente[clave];
     g.filas.push(fila);
@@ -202,8 +290,18 @@ function agrupar(cruce, filasWM) {
     if (!g.rut && f.rut) g.rut = String(f.rut);
   });
 
+  repartirSinCita(o.sinCita, porCliente, mapaNombres(cruce), periodo);
+
   return Object.keys(porCliente).sort(function (a, b) { return a.localeCompare(b); })
     .map(function (k) { return cerrar(porCliente[k]); });
+}
+
+// El período que cubre el reporte. Se calcula una vez y se guarda en cada
+// grupo, para que el encabezado de un cliente sin citas no quede en blanco.
+function periodoDe(filasWM) {
+  const f = (filasWM || []).map(function (x) { return String((x && x.fecha) || ''); })
+    .filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); }).sort();
+  return f.length ? { desde: f[0], hasta: f[f.length - 1] } : { desde: '', hasta: '' };
 }
 
 // Los totales y el veredicto, una sola vez y acá, para que la plantilla sólo
@@ -218,10 +316,18 @@ function cerrar(g) {
     t.despachado += f.despachado; t.confirmado += f.confirmado; t.porAvisar += f.porAvisar;
   });
   const dias = Object.keys(g.fechas).sort();
+  const per = g.periodo || { desde: '', hasta: '' };
+  const sinDeclarar = Array.isArray(g.sinDeclarar) ? g.sinDeclarar : [];
+  const sinCitaRedlink = Array.isArray(g.sinCitaRedlink) ? g.sinCitaRedlink : [];
+  const pallets = function (l) {
+    return l.reduce(function (a, f) { return a + (Number(f.despachada) || 0); }, 0);
+  };
   return {
     cliente: g.cliente, rut: g.rut,
     filas: g.filas, totales: t,
-    desde: dias[0] || '', hasta: dias[dias.length - 1] || '',
+    sinDeclarar: sinDeclarar, sinCitaRedlink: sinCitaRedlink,
+    palletsSinDeclarar: pallets(sinDeclarar), palletsSinCitaRedlink: pallets(sinCitaRedlink),
+    desde: dias[0] || per.desde || '', hasta: dias[dias.length - 1] || per.hasta || '',
     diferencias: g.filas.filter(function (f) { return f.porAvisar > 0; }),
     sinTransferencia: g.filas.filter(function (f) { return f.sinTransferencia; }),
     rechazadas: g.filas.filter(function (f) { return f.rechazados > 0; })
@@ -241,14 +347,18 @@ function corresponde(grupo) {
   const g = grupo || {};
   return (g.diferencias || []).length > 0 ||
          (g.rechazadas || []).length > 0 ||
-         (g.sinTransferencia || []).length > 0;
+         (g.sinTransferencia || []).length > 0 ||
+         (g.sinDeclarar || []).length > 0 ||
+         (g.sinCitaRedlink || []).length > 0;
 }
 
 function motivos(grupo) {
   const g = grupo || {}, m = [];
   if ((g.diferencias || []).length) m.push('diferencia por regularizar');
   if ((g.rechazadas || []).length) m.push('pallets rechazados');
-  if ((g.sinTransferencia || []).length) m.push('citas sin transferencia');
+  if ((g.sinTransferencia || []).length) m.push('sobrantes sin transferencia');
+  if ((g.sinDeclarar || []).length) m.push('transferencias que Walmart no declar\u00f3');
+  if ((g.sinCitaRedlink || []).length) m.push('transferencias sin n\u00famero de cita');
   return m;
 }
 
@@ -353,11 +463,91 @@ function bloqueDiferencias(g) {
            'para regularizar el saldo, se debe emitir una nueva transferencia por la diferencia.'), '10px 28px 6px 28px');
 }
 
+// EL SOBRANTE. Walmart declara una cita que no tiene transferencia en el
+// portal: los pallets están en el retail y no hay documento que los respalde.
+//
+// Lo que decía antes este bloque —"deben gestionarse directamente con
+// Walmart"— mandaba al cliente al lugar equivocado. Lo corrigió Juan Carlos el
+// 11-dic-2026: "los pallets recibidos por Walmart (citas sin tf para asociar)
+// se debe informar en el mismo correo como un SOBRANTE para que el cliente
+// registre la transferencia pendiente". La recepción no está en duda —Walmart
+// la declaró—; lo que falta es el documento, y ese lo emite el cliente.
 function bloqueSinTransferencia(g) {
   if (!g.sinTransferencia.length) return '';
-  return bloque(recuadro('Hay <b>' + miles(g.sinTransferencia.length) + '</b> cita(s) informadas por Walmart ' +
-    'sin transferencia registrada en el portal, por lo que no fue posible confirmarlas. Deben gestionarse ' +
-    'directamente con Walmart.'), '10px 28px 6px 28px');
+  const pallets = g.sinTransferencia.reduce(function (a, f) { return a + (Number(f.aceptados) || 0); }, 0);
+  return bloque(subtitulo('Sobrantes: recepciones sin transferencia') +
+    recuadro('Walmart informa <b>' + miles(g.sinTransferencia.length) + '</b> cita(s) por <b>' + miles(pallets) +
+    '</b> pallet(s) aceptado(s) que no tienen una transferencia registrada en el portal. Al no existir el ' +
+    'documento no fue posible confirmarlas: se debe <b>registrar la transferencia pendiente</b> por esa ' +
+    'cantidad para regularizarlas.'), '14px 28px 8px 28px');
+}
+
+/* ── el cruce al revés en el correo ───────────────────────────────────────── */
+
+// Las transferencias que salieron del portal y que Walmart nunca declaró. Es
+// el punto que pidió Juan Carlos el 11-dic-2026: "todo lo que Walmart indica
+// que no recibió es lo que el cliente debe gestionar con Walmart (recuperar la
+// POD)".
+//
+// Una sola tabla para las dos listas, porque las columnas son las mismas; lo
+// que cambia es el texto de arriba, y eso es justo lo que NO se puede
+// compartir: con número de cita el cliente reclama la POD, sin número lo
+// primero es registrar la cita.
+function tablaTransferencias(filas) {
+  const h = ['<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">',
+    '<thead><tr>', th('Nro Pedido'), th('Cita'), th('CD destino'), th('Fecha despacho'),
+    th('D\u00edas'), th('Despachado'), '</tr></thead><tbody>'];
+  let tot = 0;
+  (filas || []).forEach(function (f, i) {
+    const fondo = i % 2 ? SUAVE : '#FFFFFF';
+    const citas = Array.isArray(f.citas) ? f.citas : [];
+    tot += num(f.despachada);
+    h.push('<tr>',
+      td(f.folio === null || f.folio === undefined ? '-' : String(f.folio), { fondo: fondo }),
+      td(citas.length ? citas.join(', ') : 'Sin registrar',
+         { fondo: fondo, color: citas.length ? TINTA : ROJO }),
+      td(f.bodega || '-', { fondo: fondo, al: 'left' }),
+      td(fechaChilena(f.salida) || '-', { fondo: fondo }),
+      td(f.dias === null || f.dias === undefined ? '-' : String(f.dias), { fondo: fondo }),
+      td(miles(num(f.despachada)), { fondo: fondo, fuerte: true }),
+      '</tr>');
+  });
+  h.push('<tr>',
+    '<td colspan="5" style="background:#F2F2F2;padding:7px 6px;font-size:12px;border:1px solid ' + BORDE +
+      ';font-weight:bold;text-align:left;">Total</td>',
+    td(miles(tot), { fondo: '#F2F2F2', fuerte: true }),
+    '</tr></tbody></table>');
+  return h.join('');
+}
+
+function bloqueSinDeclarar(g) {
+  if (!(g.sinDeclarar || []).length) return '';
+  return bloque(subtitulo('Transferencias no informadas por Walmart') + tablaTransferencias(g.sinDeclarar),
+                '18px 28px 8px 28px') +
+         bloque(recuadro('Las <b>' + miles(g.sinDeclarar.length) + '</b> transferencia(s) del cuadro anterior, por <b>' +
+           miles(g.palletsSinDeclarar) + '</b> pallet(s), fueron despachadas desde el portal y Walmart no las ha ' +
+           'informado como recibidas. Se deben gestionar directamente con Walmart para <b>recuperar la POD</b> de ' +
+           'cada cita y poder respaldar la recepci\u00f3n.'), '10px 28px 6px 28px');
+}
+
+function bloqueSinCitaRedlink(g) {
+  if (!(g.sinCitaRedlink || []).length) return '';
+  return bloque(subtitulo('Transferencias sin n\u00famero de cita') + tablaTransferencias(g.sinCitaRedlink),
+                '18px 28px 8px 28px') +
+         bloque(recuadro('Las <b>' + miles(g.sinCitaRedlink.length) + '</b> transferencia(s) del cuadro anterior, por <b>' +
+           miles(g.palletsSinCitaRedlink) + '</b> pallet(s), fueron despachadas sin el n\u00famero de cita de Walmart ' +
+           'registrado en el portal, por lo que no es posible cruzarlas con los reportes de recepci\u00f3n. Se debe ' +
+           '<b>registrar la cita</b> en cada transferencia para poder confirmarlas.'), '10px 28px 6px 28px');
+}
+
+// La tabla de recepciones, o la línea que explica que no hubo ninguna. Un
+// cliente puede entrar al correo sólo por las transferencias huérfanas: en ese
+// caso la tabla saldría con el encabezado y una fila de ceros, que se lee como
+// si Walmart hubiera recibido cero de algo.
+function bloqueConfirmado(g) {
+  if ((g.filas || []).length) return bloque(tablaConfirmado(g));
+  return bloque(recuadro('En el per\u00edodo informado no registramos recepciones confirmadas por Walmart ' +
+    'para este cliente.'), '14px 28px 8px 28px');
 }
 
 function recuadro(texto) {
@@ -405,10 +595,12 @@ function armarHtml(grupo, opciones) {
       esc(g.cliente || '') + '</b> con fecha <b>' + esc(rango) + '</b>:</p>',
     '</td></tr>');
 
-  p.push(bloque(tablaConfirmado(g)));
+  p.push(bloqueConfirmado(g));
 
   p.push(bloqueDiferencias(g));
   p.push(bloqueSinTransferencia(g));
+  p.push(bloqueSinDeclarar(g));
+  p.push(bloqueSinCitaRedlink(g));
 
   p.push(bloque(recuadro('Las transferencias no confirmadas deben gestionarse directamente con Walmart. ' +
     'Si necesita apoyo o tiene alguna consulta, comuníquese con su ejecutivo de transferencias.'), '10px 28px 6px 28px'));
@@ -431,7 +623,10 @@ function armarHtml(grupo, opciones) {
 // "a este cliente no le escribimos y por qué" es información, y filtrarla acá
 // la haría imposible de auditar.
 function correos(cruce, filasWM, opciones) {
-  return agrupar(cruce, filasWM).map(function (g) {
+  // Las mismas opciones viajan a `agrupar` (sinCita, periodo) y a `armarHtml`
+  // (enviado). Un objeto y no dos: dos listas de parámetros paralelas se
+  // desincronizan en el primer cambio.
+  return agrupar(cruce, filasWM, opciones).map(function (g) {
     const va = corresponde(g);
     return Object.assign({}, g, {
       corresponde: va,
@@ -444,6 +639,8 @@ function correos(cruce, filasWM, opciones) {
 
 const API = { correos, agrupar, cerrar, corresponde, motivos, asunto, armarHtml,
               tablaConfirmado, tablaDiferencias, bloqueDiferencias, bloqueSinTransferencia,
+              tablaTransferencias, bloqueSinDeclarar, bloqueSinCitaRedlink, bloqueConfirmado,
+              llaveNombre, llaveCorta, mapaNombres, nombreDeRedlink, repartirSinCita, periodoDe,
               filaDeCorreo, todasLasCitas, indicePorCita, nombreCliente,
               fechaHoraDeSerial, fechaChilena, nombreCentro, esc, miles,
               CENTROS, LOGO };

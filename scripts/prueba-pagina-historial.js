@@ -288,6 +288,14 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   ok(/2026-11-17/.test(seg) && /2026-11-19/.test(seg),
      'el reporte del 17 subido el 19 se ve con sus dos fechas');
 
+  // EL ORDEN IMPORTA, y lo pidio Mauro mirando la pagina en produccion: lo
+  // primero que uno quiere hacer aca es BUSCAR un pedido. Con la tabla de
+  // reportes arriba, el buscador quedaba al final de la pagina.
+  const yBusca = (await pg.locator('#q').boundingBox()).y;
+  const yArch = (await pg.locator('#card-archivos').boundingBox()).y;
+  ok(yBusca < yArch, 'el buscador va ANTES de los reportes cargados (' +
+     Math.round(yBusca) + ' < ' + Math.round(yArch) + ')');
+
   console.log('\n-- cambiar la ventana de meses mueve las dos tablas --');
   await pg.locator('#meses').selectOption('24');
   await pg.waitForTimeout(200);

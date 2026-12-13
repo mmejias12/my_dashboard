@@ -224,6 +224,21 @@ module.exports = async function (context, req) {
         desde: rango ? String(q.desde) : '', hasta: rango ? String(q.hasta) : '' }, u));
     }
 
+    // LOS ARCHIVOS CARGADOS. Va sin término de búsqueda a propósito: la
+    // pregunta de logística es "qué reportes se subieron y cuándo", no "dónde
+    // está esta cita". Hoy había que buscar una cita primero para ver siquiera
+    // el nombre de un archivo.
+    if (/^(1|true|si|sí)$/i.test(String((req.query || {}).archivos || ''))) {
+      if (!planillas.hayStorage()) {
+        return salir(200, { almacenamiento: false, archivos: [],
+          aviso: 'el api no tiene almacenamiento configurado: no hay historia de cargas' });
+      }
+      const mesesA = mesesPedidos((req.query || {}).meses);
+      const archivos = planillas.archivosCargados(await leerPlanillas(hoy, mesesA));
+      return salir(200, { almacenamiento: true, meses: mesesA,
+                          archivos: archivos, total: archivos.length });
+    }
+
     // LAS FILAS DE UN PERÍODO, para armar el correo SEMANAL. El .xlsx de Walmart
     // cubre UN día, así que una semana son cinco a siete archivos: pedirle al
     // operador que los cargue juntos es frágil —si falta uno el correo sale

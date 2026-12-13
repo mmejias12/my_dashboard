@@ -300,6 +300,15 @@ caption.vacio{caption-side:bottom;padding:22px;color:var(--muted);font-size:12px
 
 <div id="v-traza" role="tabpanel" hidden>
 
+  <div class="card" id="card-archivos">
+    <div class="chead"><span class="eyebrow">Planillas</span><h2 id="t-archivos">Reportes cargados</h2></div>
+    <p>Qué archivos de Walmart se subieron, qué días de recepción cubre cada uno y cuándo se cargó.
+    <strong>Las dos fechas no son la misma:</strong> la recepción es la que trae el reporte por dentro
+    y la carga es cuándo se subió acá — un reporte del 17 se puede subir el 19.</p>
+    <div class="tabla-caja"><table id="tb-archivos"></table></div>
+    <div class="aviso" id="av-archivos"></div>
+  </div>
+
   <div class="card">
     <div class="chead"><span class="eyebrow">Buscar</span><h2>Un pedido, toda su historia</h2></div>
     <p>Escribe un <strong>número de pedido</strong> (folio de Redlink), una <strong>cita</strong> de
@@ -983,12 +992,18 @@ function pintarApariciones(d) {
   verCard('card-apar', !!filas.length);
   $('t-apar').textContent = 'Cada vez que apareció en un reporte · ' + filas.length;
   if (!filas.length) return;
+  // LAS DOS FECHAS, y rotuladas. Antes esta tabla mostraba sólo `dia`, que es
+  // cuándo se SUBIÓ el archivo, bajo el título "Día". Quien venía a revisar una
+  // cita contra su propio reporte veía 19-nov en una recepción del 17 y creía
+  // que el dato estaba mal. La de recepción va primera porque es la que el
+  // área tiene en la cabeza.
   tabla($('tb-apar'),
-    [{ t: 'Día' }, { t: 'Archivo', libre: true }, { t: 'Cita', mono: true }, { t: 'PO', mono: true },
+    [{ t: 'Recepción' }, { t: 'Subido el' }, { t: 'Archivo', libre: true },
+     { t: 'Cita', mono: true }, { t: 'PO', mono: true },
      { t: 'CD', mono: true }, { t: 'Total', n: true }, { t: 'Rechazados', n: true },
      { t: 'A confirmar', n: true }, { t: 'Pedido', mono: true }, { t: 'Bandeja' }],
     filas,
-    function (f) { return [f.dia, f.archivo || '', f.cita, f.po || '', f.cd || '',
+    function (f) { return [f.fecha || f.dia || '', f.dia || '', f.archivo || '', f.cita, f.po || '', f.cd || '',
                            num(f.total), num(f.malos), num(f.canje),
                            f.folio || '—', f.bandeja || '—']; },
     'sin apariciones');
@@ -1013,6 +1028,44 @@ function pintarConfirmaciones(d) {
     },
     'sin confirmaciones');
 }
+
+/* ── los reportes cargados ───────────────────────────────────────────────
+   Se pide SIN término de búsqueda: la pregunta del área es "qué reportes se
+   subieron y cuándo", no "dónde está esta cita". Hasta ahora había que buscar
+   una cita para ver siquiera el nombre de un archivo. */
+async function cargarArchivos() {
+  limpiar2('av-archivos');
+  try {
+    var r = await fetch('/api/trazabilidad?archivos=1&meses=' + encodeURIComponent($('meses').value),
+                        { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    var j = await r.json();
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    if (!j.almacenamiento) { decirArchivos(j.aviso || 'no hay historial de cargas configurado', 'ojo'); return; }
+    var filas = j.archivos || [];
+    $('t-archivos').textContent = 'Reportes cargados · ' + num(filas.length);
+    tabla($('tb-archivos'),
+      [{ t: 'Recepción', libre: true }, { t: 'Archivo', libre: true }, { t: 'Citas', n: true },
+       { t: 'Filas', n: true }, { t: 'Subido el' }, { t: 'Quién', libre: true }],
+      filas,
+      function (f) {
+        var rec = f.recepcionDesde === f.recepcionHasta ? f.recepcionDesde
+                : (f.recepcionDesde + ' a ' + f.recepcionHasta);
+        return [rec || '—', f.archivo, num(f.citas), num(f.filas),
+                String(f.ultimaCarga || '').slice(0, 10) || '—',
+                (f.quien || []).join(', ') || '—'];
+      },
+      'todavía no se ha cargado ningún reporte');
+  } catch (e) {
+    decirArchivos('No se pudieron leer los reportes cargados (' + ((e && e.message) || e) + ').', 'err');
+  }
+}
+function limpiar2(id) { var e = $(id); e.className = 'aviso'; e.textContent = ''; }
+function decirArchivos(txt, clase) {
+  var e = $('av-archivos'); e.className = 'aviso ver ' + (clase || ''); e.textContent = txt;
+}
+// Cambiar la ventana de meses tiene que mover también esta tabla: si no, dice
+// "6 meses" mientras la búsqueda mira 24.
+$('meses').addEventListener('change', function () { cargarArchivos(); });
 
 /* Un enlace del tipo #traza:4149330 abre la pestaña y busca solo. */
 function arranqueDesdeHash() {
@@ -1059,11 +1112,12 @@ if (location.protocol === 'file:' || location.hostname === '127.0.0.1' || locati
                       nivelDe: nivelDe, pasoDe: pasoDe, agrupar: agrupar, csv: csv, mesVecino: mesVecino,
                       ultimoDia: ultimoDia, diaSemanaLunes: diaSemanaLunes,
                       T: T, buscar: buscar, pintarTraza: pintarTraza, verPestana: verPestana,
-                      cargarAlarma: cargarAlarma };
+                      cargarAlarma: cargarAlarma, cargarArchivos: cargarArchivos };
 }
 
 cargar(hoyIso().slice(0, 7));
 cargarAlarma();
+cargarArchivos();
 arranqueDesdeHash();
 })();
 </script>

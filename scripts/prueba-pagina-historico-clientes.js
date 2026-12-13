@@ -84,12 +84,69 @@ const cli = (nombre, meses, grafias) => ({
   ok((await pg.locator('#d2').inputValue()) === hoy, 'y hasta hoy: ' + hoy);
   ok(await pg.locator('#card-tabla').isHidden(), 'la tabla no se muestra vacía');
 
+  console.log('\n-- el selector de período --');
+  // Los atajos se calculan contra el HOY LOCAL: con toISOString(), en Chile
+  // desde las 21:00 "este mes" se habría corrido al siguiente.
+  const rangos = await pg.evaluate(() => {
+    const p = window.__prueba;
+    const h = '2026-12-13';
+    const o = {};
+    p.ATAJOS.forEach(a => { o[a[0]] = p.rangoDe(a[0], h); });
+    return { o: o, corta: p.fechaCorta('2026-01-01'),
+             cual: p.atajoActual('2026-12-01', '2026-12-13', h) };
+  });
+  ok(rangos.o['este-mes'].desde === '2026-12-01' && rangos.o['este-mes'].hasta === '2026-12-13',
+     'este mes: ' + JSON.stringify(rangos.o['este-mes']));
+  ok(rangos.o['mes-pasado'].desde === '2026-11-01' && rangos.o['mes-pasado'].hasta === '2026-11-30',
+     'mes pasado cierra en su último día: ' + JSON.stringify(rangos.o['mes-pasado']));
+  // 90 días CONTANDO hoy: 13-dic menos 89 es 15-sep, y del 15-sep al 13-dic
+  // hay exactamente 90 días. Con -90 serían 91 y el rótulo mentiría.
+  ok(rangos.o['90-dias'].desde === '2026-09-15', '90 días: ' + rangos.o['90-dias'].desde);
+  ok(rangos.o['este-anio'].desde === '2026-01-01', 'este año: ' + rangos.o['este-anio'].desde);
+  ok(rangos.o['12-meses'].desde === '2025-12-14', '12 meses: ' + rangos.o['12-meses'].desde);
+  ok(rangos.o['todo'].desde === '2024-01-01', 'todo el histórico parte en 2024: ' +
+     rangos.o['todo'].desde);
+  ok(rangos.corta === '1 ene 2026', 'la fecha se escribe corta: ' + rangos.corta);
+  ok(rangos.cual === 'este-mes', 'y reconoce qué atajo describe el rango puesto: ' + rangos.cual);
+
+  ok(await pg.locator('#pan-rango').isHidden(), 'el panel arranca cerrado');
+  ok(/2024/.test(await pg.locator('#rango-txt').innerText()),
+     'el botón muestra el período: ' + await pg.locator('#rango-txt').innerText());
+  await pg.locator('#btn-rango').click();
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#pan-rango').isVisible(), 'y se abre al hacer clic');
+  ok((await pg.locator('#atajos button').count()) === 6, 'con los seis atajos');
+
+  console.log('\n-- un atajo carga solo --');
+  const antesAt = pedidos.length;
+  await pg.locator('#atajos button', { hasText: 'Este año' }).click();
+  await pg.waitForTimeout(400);
+  ok(pedidos.length === antesAt + 1, 'elegir un atajo pide los datos sin apretar nada más');
+  ok(pedidos[pedidos.length - 1].desde === hoy.slice(0, 4) + '-01-01',
+     'con el rango del atajo: ' + JSON.stringify(pedidos[pedidos.length - 1]));
+  ok(await pg.locator('#pan-rango').isHidden(), 'y el panel se cierra');
+  await pg.locator('#btn-rango').click();
+  await pg.waitForTimeout(150);
+  const act = await pg.locator('#atajos button.act').innerText();
+  ok(/Este año/.test(act), 'el atajo elegido queda marcado: ' + act);
+  await pg.keyboard.press('Escape');
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#pan-rango').isHidden(), 'Esc cierra el panel');
+
+  // Se vuelve al histórico completo para el resto de las comprobaciones.
+  await pg.locator('#btn-rango').click();
+  await pg.waitForTimeout(150);
+  await pg.locator('#atajos button', { hasText: 'Todo el histórico' }).click();
+  await pg.waitForTimeout(400);
+
   console.log('\n-- cargar --');
+  const antesCargar = pedidos.length;
   await pg.locator('#btn-cargar').click();
   await pg.waitForTimeout(400);
-  ok(pedidos.length === 1, 'una sola llamada: ' + pedidos.length);
-  ok(pedidos[0].desde === '2024-01-01' && pedidos[0].hasta === hoy,
-     'con el período de la pantalla: ' + JSON.stringify(pedidos[0]));
+  ok(pedidos.length === antesCargar + 1, 'el botón Cargar pide una vez');
+  const ult = pedidos[pedidos.length - 1];
+  ok(ult.desde === '2024-01-01' && ult.hasta === hoy,
+     'con el período de la pantalla: ' + JSON.stringify(ult));
 
   const cab = await pg.locator('#tb thead th').allInnerTexts();
   // Los encabezados van en mayúsculas por CSS (text-transform), así que se
@@ -121,9 +178,10 @@ const cli = (nombre, meses, grafias) => ({
      'y el aviso sale en verde porque el período está completo');
 
   console.log('\n-- cambiar de concepto no vuelve a pedir --');
+  const antesConcepto = pedidos.length;
   await pg.locator('#concepto').selectOption('emisiones');
   await pg.waitForTimeout(200);
-  ok(pedidos.length === 1, 'sigue siendo una sola llamada: ' + pedidos.length);
+  ok(pedidos.length === antesConcepto, 'no hay llamada nueva: ' + pedidos.length);
   ok((await pg.locator('#c-pal').innerText()) === '7', 'y las cifras cambian: ' +
      await pg.locator('#c-pal').innerText());
   ok(/NUTRISCO/.test(await pg.locator('#tb tbody tr').first().innerText()), 'y la tabla también');
@@ -198,9 +256,12 @@ const cli = (nombre, meses, grafias) => ({
 
   console.log('\n-- un período al revés ni siquiera pega al api --');
   const antes = pedidos.length;
+  // Las fechas a mano viven dentro del panel: hay que abrirlo.
+  await pg.locator('#btn-rango').click();
+  await pg.waitForTimeout(200);
   await pg.locator('#d1').fill('2026-01-01');
   await pg.locator('#d2').fill('2024-01-01');
-  await pg.locator('#btn-cargar').click();
+  await pg.locator('#btn-aplicar').click();
   await pg.waitForTimeout(250);
   ok(pedidos.length === antes, 'no se consultó nada');
   ok(/después de/.test(await pg.locator('#av').innerText()), 'y lo dice');

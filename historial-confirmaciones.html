@@ -331,6 +331,10 @@ th .fl{margin-left:5px;font-size:9px}
 
   <div class="card" id="card-detalle" style="display:none">
     <div class="chead"><span class="eyebrow">Detalle</span><h2 id="t-detalle">Citas</h2></div>
+    <p>Las cantidades van en orden: <strong>Despachado</strong> es lo que salió en la transferencia,
+    <strong>Walmart aceptó</strong> y <strong>Rechazados</strong> es lo que declaró el reporte del retail,
+    y <strong>Confirmado</strong> es por cuánto se confirmó en Redlink. Una raya quiere decir que ese
+    registro se guardó antes de que anotáramos el número de Walmart, no que sea cero.</p>
     <div class="tabla-caja"><table id="tb-det"></table></div>
   </div>
 
@@ -737,10 +741,19 @@ var COLS_CLI = [{ t: 'Cliente', libre: true }, { t: 'Rut', mono: true }, { t: 'C
                 { t: 'Recibió más', n: true }, { t: 'Pallets en juego', n: true },
                 { t: 'Reparto', ancho: '130px' }];
 
+/* Las cuatro cantidades van en ORDEN DE HISTORIA: salió tanto, Walmart aceptó
+   tanto, rechazó tanto, confirmamos tanto. El número de Walmart al lado de lo
+   confirmado es el punto 2 de Juan Carlos: sin él hay que abrir el reporte
+   aparte para saber si lo que confirmamos calza con lo que el retail recibió. */
 var COLS_DET = [{ t: 'Cita', mono: true }, { t: 'Folio', mono: true }, { t: 'PO', mono: true },
                 { t: 'Cliente', libre: true }, { t: 'Bodega' }, { t: 'Despachado', n: true },
+                { t: 'Walmart aceptó', n: true }, { t: 'Rechazados', n: true },
                 { t: 'Confirmado', n: true }, { t: 'Diferencia', n: true }, { t: 'Estado' },
                 { t: 'Día' }, { t: 'Quién' }];
+
+// Un registro viejo no trae el número de Walmart: `entero()` guardó null y acá
+// sale como raya. Pintar 0 diría "Walmart no aceptó nada", que es otra cosa.
+function numWM(v) { return (v === null || v === undefined) ? '—' : num(v); }
 
 function filasDelFiltro() {
   var r = (S.datos && S.datos.registros) || [];
@@ -816,7 +829,7 @@ function pintarDetalle() {
   tabla($('tb-det'), COLS_DET, regs, function (r) {
     var rp = r.reporte || {}, rl = r.redlink || {};
     return [rp.cita || '—', r.folio, rp.po || '—', nombre(r), rl.bodega || rp.cd || '—',
-            num(rl.despachado), num(rl.recepcion),
+            num(rl.despachado), numWM(rp.aceptados), numWM(rp.rechazados), num(rl.recepcion),
             r.diferencia === null || r.diferencia === undefined ? '—' : (r.diferencia > 0 ? '+' : '') + r.diferencia,
             etiqueta(r.clase), r.dia, r.quien || '—'];
   }, 'Sin citas para este filtro.');
@@ -1362,12 +1375,16 @@ function arranqueDesdeHash() {
 
 /* ── CSV ──────────────────────────────────────────────────────────────── */
 function csv() {
-  var cab = ['dia','cita','folio','po','rut','cliente','bodega','despachado','confirmado','diferencia','estado','quien'];
+  var cab = ['dia','cita','folio','po','rut','cliente','bodega','despachado',
+             'walmart_acepto','walmart_rechazo','confirmado','diferencia','estado','quien'];
   var lineas = [cab.join(';')];
   ((S.datos && S.datos.registros) || []).forEach(function (r) {
     var rp = r.reporte || {}, rl = r.redlink || {};
     lineas.push([r.dia, rp.cita || '', r.folio, rp.po || '', rp.rut || '', nombre(r),
-                 rl.bodega || '', rl.despachado, rl.recepcion,
+                 rl.bodega || '', rl.despachado,
+                 rp.aceptados === null || rp.aceptados === undefined ? '' : rp.aceptados,
+                 rp.rechazados === null || rp.rechazados === undefined ? '' : rp.rechazados,
+                 rl.recepcion,
                  r.diferencia === null ? '' : r.diferencia, r.clase, r.quien || '']
       .map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[;\r\n]/g, ' '); })
       .join(';'));

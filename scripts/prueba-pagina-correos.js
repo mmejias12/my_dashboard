@@ -69,11 +69,43 @@ const SIN_FOLIO = {};
     cantidadConfirmada: 0,
     clienteOrigenStr: g.cliente,
     bodegaDestinoStr: 'ZWM' + g.cd,
-    observacion: ''
+    observacion: '',
+    fechaDespacho: g.fecha
   }));
+
+  /* ---- material para el cruce al revés ---------------------------------
+     Dos transferencias HUÉRFANAS a propósito: una con una cita que ningún
+     reporte nombra —el cliente tiene que recuperar la POD— y otra despachada
+     sin número de cita. Las dos salieron tres semanas antes del corte, así
+     que están maduras y no caen en "todavía puede aparecer".
+
+     El nombre del cliente va como lo escribe REDLINK, sin la forma
+     societaria, que es la diferencia real contra el reporte: así la prueba
+     comprueba el puente de nombres y no un caso cómodo donde los dos
+     strings son idénticos. */
+  const corte = filasWM.map(f => f.fecha).filter(Boolean).sort().pop();
+  const atras = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+  const pernReporte = (filasWM.filter(f => /PERNORD/i.test(f.cliente))[0] || {}).cliente || '';
+  const pernRedlink = pernReporte.replace(/\s+S\s*\.?\s*A\.?\s*$/i, '');
+  const huerfana = (folio, extra) => Object.assign({
+    nroCita: '', nroPedido: folio, formHeaderiD: 709000 + (folio % 1000),
+    etapaOperacion: 'Pendiente de Confirmación', operacion: 'Transferencias',
+    cantidadDespachada: 13, cantidadConfirmada: 0,
+    clienteOrigenStr: pernRedlink, bodegaDestinoStr: 'ZWM6009 CD WM LO AGUIRRE',
+    observacion: '', fechaDespacho: atras(corte, 21)
+  }, extra || {});
+  OPS.push(huerfana(4159001, { nroCita: '49990001' }));
+  OPS.push(huerfana(4159002, { cantidadDespachada: 4 }));
 
   await pg.route('**/proxy/ops*', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(OPS) }));
+  // El historial de citas: las del reporte y nada más. La cita 49990001 no
+  // está, y por eso la 4159001 sale a reclamar la POD.
+  await pg.route('**/api/trazabilidad?citas=1*', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ almacenamiento: true, meses: 6, total: porCita.length,
+                           citas: porCita.map(g => g.cita).sort(),
+                           desdeHistoria: atras(corte, 60) }) }));
   await pg.route('**/api/pendientes-cruce*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ almacenamiento: true, diasParaPreguntar: 7, abiertas: 0,
@@ -136,6 +168,21 @@ const SIN_FOLIO = {};
   ok(van.every(t => t.botones === 3), 'cada correo que va trae sus tres botones');
   ok(/correos por enviar/.test(datos.resumen), 'el resumen de arriba cuenta los que van');
 
+  console.log('\n-- el cruce al revés: lo que Walmart nunca declaró --');
+  ok(/13\s*pallets que Walmart no declaró/.test(datos.resumen.replace(/\s+/g, ' ')),
+     'el resumen cuenta los pallets que Walmart no declaró: "' + datos.resumen.replace(/\s+/g, ' ') + '"');
+  ok(/4\s*pallets despachados sin cita/.test(datos.resumen.replace(/\s+/g, ' ')),
+     'y los despachados sin número de cita, aparte');
+  ok(pernord && /Walmart no declar/.test(pernord.motivo),
+     'la huérfana entra como motivo en la tarjeta del cliente: "' + (pernord ? pernord.motivo : '') + '"');
+  ok(pernord && /sin número de cita/.test(pernord.motivo),
+     'y la despachada sin cita también');
+  // El puente de nombres: Redlink dice "PERNORD RICARD CHILE" y el reporte
+  // "PERNORD RICARD CHILE S A". Si no se juntaran, habría DOS tarjetas con
+  // PERNORD y el cliente recibiría dos correos el mismo día.
+  ok(datos.tarjetas.filter(t => /PERNORD/.test(t.cliente)).length === 1,
+     'el cliente queda en UNA sola tarjeta, no dos');
+
   console.log('\n-- los botones --');
   const tarjeta = pg.locator('#lista-correos .correo:not(.apagado)').first();
   ok(await tarjeta.locator('button[data-accion="ver"]').count() === 1, 'la tarjeta tiene botón Ver');
@@ -158,6 +205,13 @@ const SIN_FOLIO = {};
     ok(html.indexOf('Diferencias por regularizar') > 0, 'el archivo bajado trae el cuadro de diferencias');
     ok(html.indexOf('src="data:image/png;base64,') > 0, 'y el logo incrustado');
     ok(html.indexOf('Fecha de envío:') > 0, 'y la fecha de envío en el pie');
+    ok(html.indexOf('Transferencias no informadas por Walmart') > 0,
+       'y el cuadro de las que Walmart nunca declaró');
+    ok(html.indexOf('49990001') > 0, 'con la cita que el cliente tiene que reclamar');
+    ok(html.indexOf('recuperar la POD') > 0, 'y la acción: recuperar la POD');
+    ok(html.indexOf('Transferencias sin número de cita') > 0,
+       'y el cuadro de las despachadas sin cita');
+    ok(html.indexOf('registrar la cita') > 0, 'con su propia acción, que es otra');
     fs.unlinkSync(destino);
   }
 

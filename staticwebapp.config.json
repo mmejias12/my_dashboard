@@ -60,6 +60,19 @@
       ]
     },
     {
+      "route": "/api/hist-clientes",
+      "allowedRoles": [
+        "admin",
+        "logistica",
+        "jefatura",
+        "comercial"
+      ],
+      "methods": [
+        "GET",
+        "OPTIONS"
+      ]
+    },
+    {
       "route": "/api/trazabilidad",
       "allowedRoles": [
         "admin",
@@ -92,6 +105,15 @@
       "methods": [
         "GET",
         "OPTIONS"
+      ]
+    },
+    {
+      "route": "/historico-clientes.html",
+      "allowedRoles": [
+        "admin",
+        "logistica",
+        "jefatura",
+        "comercial"
       ]
     },
     {

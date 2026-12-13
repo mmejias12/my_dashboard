@@ -198,6 +198,30 @@ const SIN_FOLIO = {};
   ok(calzados.length > 0, 'los clientes que calzan exacto también se listan (' + calzados.length + ')');
   ok(calzados.every(t => /sin diferencias/.test(t.motivo)), 'rotulados "sin diferencias"');
   ok(van.every(t => t.botones === 3), 'cada correo que va trae sus tres botones');
+
+  // La "i": las cinco cifras y las etiquetas naranjas son vocabulario del
+  // cruce. "Pallets que Walmart no declaró" y "pallets por regularizar" suenan
+  // parecido y son lo contrario; si se confunden, el reclamo sale al revés.
+  ok(await pg.locator('#c-ley').isHidden(), 'la leyenda arranca cerrada');
+  await pg.click('#c-ayuda');
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#c-ley').isVisible(), 'la "i" la abre');
+  ok((await pg.locator('#c-ayuda').getAttribute('aria-expanded')) === 'true', 'y queda marcada');
+  const ley = await pg.locator('#c-ley').innerText();
+  // Cada cifra del resumen tiene que estar explicada, o la leyenda deja fuera
+  // justo la que alguien vino a buscar.
+  ['correos por enviar', 'clientes sin nada abierto', 'pallets por regularizar',
+   'pallets que Walmart no declaró', 'pallets despachados sin cita']
+    .forEach(function (c) { ok(ley.indexOf(c) >= 0, 'explica la cifra "' + c + '"'); });
+  // Y cada etiqueta que el núcleo puede poner en una tarjeta.
+  ['diferencia por regularizar', 'pallets rechazados', 'sobrantes sin transferencia',
+   'transferencias que Walmart no declaró', 'transferencias sin número de cita',
+   'sin diferencias']
+    .forEach(function (m) { ok(ley.indexOf(m) >= 0, 'explica la etiqueta "' + m + '"'); });
+  ok(/NO se suman/.test(ley), 'y advierte que las tres cifras de pallets no se suman');
+  await pg.click('#c-ayuda');
+  await pg.waitForTimeout(120);
+  ok(await pg.locator('#c-ley').isHidden(), 'el segundo clic la cierra');
   ok(/correos por enviar/.test(datos.resumen), 'el resumen de arriba cuenta los que van');
 
   console.log('\n-- el cruce al revés: lo que Walmart nunca declaró --');

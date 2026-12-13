@@ -440,12 +440,101 @@ async function correr(S, fuente) {
     igual(S.universoCitas(null), { citas: [], desdeHistoria: '', total: 0 });
   });
 
+  /* ---- la cobertura: qué días tenemos y cuáles faltan ----------------- */
+
+  const cb = (cita, fecha, archivo, ts) => ({ cita: cita, fecha: fecha, archivo: archivo, ts: ts });
+
+  prueba('P50 agrupa por fecha de RECEPCIÓN y ordena', function () {
+    // TRES fechas y en desorden a propósito: con dos, invertir el arreglo y
+    // ordenarlo dan el mismo resultado y la prueba no distingue nada.
+    const c = S.coberturaPorFecha([cb('42800003', '2026-12-09', 'r3.xlsx', '2026-12-10T09:00:00Z'),
+                                   cb('42800001', '2026-12-07', 'r1.xlsx', '2026-12-08T14:06:00Z'),
+                                   cb('42800002', '2026-12-08', 'r2.xlsx', '2026-12-09T09:00:00Z')]);
+    igual(c.map(function (g) { return g.fecha; }), ['2026-12-07', '2026-12-08', '2026-12-09']);
+  });
+
+  prueba('P51 una cita repetida entre archivos cuenta UNA vez en su día', function () {
+    // Dos personas pueden subir el mismo reporte, y una cita trae varias filas
+    // cuando tiene POs distintas en la misma visita.
+    const c = S.coberturaPorFecha([cb('42800001', '2026-12-07', 'r1.xlsx', '2026-12-08T14:06:00Z'),
+                                   cb('42800001', '2026-12-07', 'r2.xlsx', '2026-12-09T10:00:00Z'),
+                                   cb('42800002', '2026-12-07', 'r1.xlsx', '2026-12-08T14:06:00Z')]);
+    igual([c[0].citas, c[0].filas], [2, 3], 'dos citas en tres filas:');
+  });
+
+  prueba('P52 nombra todos los archivos que cubren el día, sin repetir', function () {
+    const c = S.coberturaPorFecha([cb('42800001', '2026-12-07', 'r2.xlsx', '2026-12-09T10:00:00Z'),
+                                   cb('42800002', '2026-12-07', 'r1.xlsx', '2026-12-08T14:06:00Z'),
+                                   cb('42800003', '2026-12-07', 'r1.xlsx', '2026-12-08T14:06:00Z')]);
+    igual(c[0].archivos, ['r1.xlsx', 'r2.xlsx'], 'ordenados y una vez cada uno:');
+  });
+
+  prueba('P53 guarda la primera y la última carga, que no es la fecha del día', function () {
+    // Los reportes no se suben en orden: el 19-nov se cargó el del 17 a las
+    // 14:06 y el del 16 a las 16:53.
+    // El orden de las filas importa para que la prueba muerda: con la carga
+    // más nueva PRIMERO, un "asignar siempre" termina dejando la más vieja y
+    // acierta por casualidad. Con la más vieja primero, no.
+    const c = S.coberturaPorFecha([cb('42800002', '2026-12-07', 'r2.xlsx', '2026-12-08T14:06:00Z'),
+                                   cb('42800001', '2026-12-07', 'r1.xlsx', '2026-12-09T10:00:00Z')]);
+    igual([c[0].primeraCarga, c[0].ultimaCarga], ['2026-12-08T14:06:00Z', '2026-12-09T10:00:00Z']);
+  });
+
+  prueba('P54 sin fecha de recepción sirve el día de carga', function () {
+    const c = S.coberturaPorFecha([{ cita: '42800001', dia: '2026-12-07', archivo: 'r.xlsx' }]);
+    igual(c.map(function (g) { return g.fecha; }), ['2026-12-07']);
+  });
+
+  prueba('P55 lo que no es cita no cuenta como cobertura', function () {
+    igual(S.coberturaPorFecha([cb('7', '2026-12-07', 'r.xlsx', ''), null]), []);
+    igual(S.coberturaPorFecha(null), []);
+  });
+
+  prueba('P56 el interno de deduplicar no se filtra a la respuesta', function () {
+    const c = S.coberturaPorFecha([cb('42800001', '2026-12-07', 'r.xlsx', '')]);
+    falso('_vistas' in c[0], 'el mapa de vistas es interno y no va en el JSON');
+  });
+
+  prueba('P57 los días que faltan salen nombrados', function () {
+    const c = S.coberturaPorFecha([cb('42800001', '2026-12-07', 'r.xlsx', ''),
+                                   cb('42800002', '2026-12-09', 'r.xlsx', '')]);
+    igual(S.diasFaltantes(c, '2026-12-07', '2026-12-10'), ['2026-12-08', '2026-12-10']);
+  });
+
+  prueba('P58 sin huecos la lista viene vacía', function () {
+    const c = S.coberturaPorFecha([cb('42800001', '2026-12-07', 'r.xlsx', ''),
+                                   cb('42800002', '2026-12-08', 'r.xlsx', '')]);
+    igual(S.diasFaltantes(c, '2026-12-07', '2026-12-08'), []);
+  });
+
+  prueba('P59 los huecos cruzan fin de mes y año bisiesto', function () {
+    igual(S.diasFaltantes([], '2024-02-28', '2024-03-01'), ['2024-02-28', '2024-02-29', '2024-03-01']);
+    igual(S.diasFaltantes([], '2024-12-31', '2025-01-01'), ['2024-12-31', '2025-01-01']);
+  });
+
+  prueba('P60 un rango inválido o al revés no inventa huecos', function () {
+    igual(S.diasFaltantes([], 'x', '2026-12-10'), []);
+    igual(S.diasFaltantes([], '2026-12-10', '2026-12-07'), []);
+  });
+
   return { ok, fallos };
 }
 
 let FUENTE_ACTUAL = FUENTE;
 
 const MUTACIONES = [
+  ['X50 la cobertura no deduplica la cita del día', /if \(!g\._vistas\[f\.cita\]\) \{ g\._vistas\[f\.cita\] = 1; g\.citas\+\+; \}/, 'g.citas++;'],
+  ['X51 la cobertura no cuenta las filas',         /    g\.filas\+\+;/, ''],
+  ['X52 la cobertura no ordena los días',          /return Object\.keys\(porFecha\)\.sort\(\)\.map/, 'return Object.keys(porFecha).reverse().map'],
+  ['X53 el archivo se repite en la lista',         /if \(a && g\.archivos\.indexOf\(a\) < 0\) g\.archivos\.push\(a\);/, 'if (a) g.archivos.push(a);'],
+  ['X54 la primera carga queda con la última',     /if \(!g\.primeraCarga \|\| t < g\.primeraCarga\) g\.primeraCarga = t;/, 'g.primeraCarga = t;'],
+  ['X55 la última carga queda con la primera',     /if \(!g\.ultimaCarga  \|\| t > g\.ultimaCarga\)  g\.ultimaCarga  = t;/, 'if (!g.ultimaCarga) g.ultimaCarga = t;'],
+  ['X56 el mapa interno se filtra al JSON',        /    delete g\._vistas;/, ''],
+  ['X57 la cobertura acepta lo que no es cita',    /if \(!f \|\| !esCita\(f\.cita\)\) return;\n    const d = cuando\(f\);/, 'if (!f) return;\n    const d = cuando(f);'],
+  ['X58 los huecos no se detectan',                /if \(!hay\[iso\]\) out\.push\(iso\);/, ''],
+  ['X59 los huecos salen al reves',                /if \(!hay\[iso\]\) out\.push\(iso\);/, 'if (hay[iso]) out.push(iso);'],
+  ['X60 el ultimo dia del rango no se mira',       /  while \(d <= fin\) \{/, '  while (d < fin) {'],
+
   ['X40 el universo repite las citas',             /set\[String\(f\.cita\)\.trim\(\)\] = 1;/, 'set[String(f.cita).trim() + Math.random()] = 1;'],
   ['X41 el universo no ordena',                    /const citas = Object\.keys\(set\)\.sort\(\);/, 'const citas = Object.keys(set).reverse();'],
   ['X42 el piso queda en la recepción más nueva',  /if \(\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(d\) && \(!desde \|\| d < desde\)\) desde = d;/, "if (/^\\d{4}-\\d{2}-\\d{2}$/.test(d) && (!desde || d > desde)) desde = d;"],

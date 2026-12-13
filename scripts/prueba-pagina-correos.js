@@ -99,13 +99,45 @@ const SIN_FOLIO = {};
 
   await pg.route('**/proxy/ops*', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(OPS) }));
-  // El historial de citas: las del reporte y nada más. La cita 49990001 no
-  // está, y por eso la 4159001 sale a reclamar la POD.
-  await pg.route('**/api/trazabilidad?citas=1*', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ almacenamiento: true, meses: 6, total: porCita.length,
-                           citas: porCita.map(g => g.cita).sort(),
-                           desdeHistoria: atras(corte, 60) }) }));
+  /* ---- el api de trazabilidad, en sus dos modos ------------------------
+     Un solo manejador que RAMIFICA por la query: con dos rutas distintas el
+     orden de registro decide cuál gana y la segunda no se usa nunca. */
+  // La semana de mentira que sirve el modo ?periodo=1: tres días de recepción,
+  // y falta uno a propósito para que la página tenga algo que gritar.
+  const SEM_D1 = atras(corte, 6), SEM_D2 = atras(corte, 0);
+  const filaHist = (cita, fecha, extra) => Object.assign({
+    cita: cita, po: '5601163427', rut: '91438000-6', cliente: 'CAMBIASO HNOS S A C',
+    cd: '6020', recepcion: '363653', fecha: fecha, dia: fecha,
+    ts: fecha + 'T10:00:00.000Z', archivo: 'Reporte-' + fecha + '.xlsx',
+    total: 20, malos: 0, canje: 20, cuandoTs: 0, folio: null, bandeja: ''
+  }, extra || {});
+  const FILAS_SEM = [
+    filaHist('49991001', atras(corte, 6)),
+    filaHist('49991002', atras(corte, 5), { recepcion: 'B' }),
+    // La misma recepción cargada DOS veces: la página no la puede contar doble.
+    filaHist('49991003', atras(corte, 4), { recepcion: 'C', archivo: 'dup-a.xlsx' }),
+    filaHist('49991003', atras(corte, 4), { recepcion: 'C', archivo: 'dup-b.xlsx' })
+  ];
+  const COB_SEM = [atras(corte, 6), atras(corte, 5), atras(corte, 4)].map(f => ({
+    fecha: f, citas: 1, filas: 1, archivos: ['Reporte-' + f + '.xlsx'],
+    primeraCarga: f + 'T10:00:00.000Z', ultimaCarga: f + 'T10:00:00.000Z' }));
+  const FALTAN_SEM = [atras(corte, 3), atras(corte, 2)];
+
+  await pg.route('**/api/trazabilidad*', route => {
+    const u = route.request().url();
+    if (/[?&]periodo=1/.test(u)) {
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ almacenamiento: true, meses: 6, desde: SEM_D1, hasta: SEM_D2,
+                               filas: FILAS_SEM, cobertura: COB_SEM, faltan: FALTAN_SEM }) });
+    }
+    // El historial de citas: las del reporte y nada más. La cita 49990001 no
+    // está, y por eso la 4159001 sale a reclamar la POD.
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ almacenamiento: true, meses: 6, total: porCita.length,
+                             citas: porCita.map(g => g.cita).sort(),
+                             cobertura: [], faltan: null,
+                             desdeHistoria: atras(corte, 60) }) });
+  });
   await pg.route('**/api/pendientes-cruce*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ almacenamiento: true, diasParaPreguntar: 7, abiertas: 0,
@@ -239,6 +271,33 @@ const SIN_FOLIO = {};
     ok(/Diferencias por regularizar/.test(pegado), 'y trae el cuadro de diferencias');
     ok(/<table/.test(pegado), 'y va con formato, no como texto plano: así pega bien en Outlook');
   }
+
+  console.log('\n-- la semana desde el historial --');
+  // Se corre al final a propósito: reemplaza S.filas, así que todo lo de arriba
+  // ya quedó comprobado sobre el reporte real.
+  await pg.fill('#s1', SEM_D1);
+  await pg.fill('#s2', SEM_D2);
+  await pg.click('#btn-semana');
+  await pg.waitForFunction(() => !document.getElementById('btn-semana').disabled, { timeout: 10000 });
+  const sem = await pg.evaluate(() => ({
+    t1: document.getElementById('zona-t1').textContent,
+    t2: document.getElementById('zona-t2').textContent,
+    aviso: document.getElementById('av-semana').textContent,
+    clase: document.getElementById('av-semana').className,
+    cruzar: !document.getElementById('btn-cruzar').disabled
+  }));
+  ok(/^Semana /.test(sem.t1), 'la zona dice que la fuente es la semana: "' + sem.t1 + '"');
+  ok(/3 recepciones/.test(sem.t2),
+     'tres recepciones, no cuatro: la carga repetida se descartó ("' + sem.t2 + '")');
+  ok(/3 día\(s\) con reporte/.test(sem.t2), 'y los días con reporte que cubren el período');
+  ok(/err/.test(sem.clase), 'los días sin reporte salen como ERROR, no como aviso suave');
+  ok(/Faltan 2 día\(s\)/.test(sem.aviso), 'y dice cuántos faltan: "' + sem.aviso.slice(0, 90) + '"');
+  ok(/va a salir corto/.test(sem.aviso), 'y qué consecuencia tiene');
+  ok(sem.cruzar, 'con la semana armada se puede cruzar');
+  const sugerida = await pg.evaluate(() => [document.getElementById('sem-rango').textContent,
+                                            document.getElementById('s1').defaultValue]);
+  ok(/\d{4}-\d{2}-\d{2} → \d{4}-\d{2}-\d{2}/.test(sugerida[0]),
+     'al abrir, la semana sugerida ya viene calculada: "' + sugerida[0] + '"');
 
   console.log('\n-- sin reporte cargado --');
   await pg.reload({ waitUntil: 'domcontentloaded' });

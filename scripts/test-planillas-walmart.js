@@ -527,12 +527,88 @@ async function correr(S, fuente) {
     igual(S.diasFaltantes([], '2026-12-10', '2026-12-07'), []);
   });
 
+  /* ---- los archivos cargados (punto 3 de Juan Carlos) ------------------ */
+
+  const ar = (cita, fecha, archivo, ts, quien) => ({
+    cita: cita, fecha: fecha, archivo: archivo, ts: ts, quien: quien || 'mmejias',
+    dia: String(ts || '').slice(0, 10) });
+
+  prueba('P70 agrupa por archivo con sus citas y sus filas', function () {
+    const r = S.archivosCargados([ar('42800001', '2026-12-07', 'r7.xlsx', '2026-12-08T14:06:00Z'),
+                                   ar('42800002', '2026-12-07', 'r7.xlsx', '2026-12-08T14:06:00Z'),
+                                   ar('42800002', '2026-12-07', 'r7.xlsx', '2026-12-08T14:06:00Z')]);
+    igual(r.length, 1);
+    igual([r[0].archivo, r[0].citas, r[0].filas], ['r7.xlsx', 2, 3], 'dos citas en tres filas:');
+  });
+
+  prueba('P71 guarda el RANGO de recepción que cubre el archivo', function () {
+    // La "fecha interna del documento" de JC: lo que el reporte dice de sí
+    // mismo, no cuándo se subió.
+    // El orden importa para que la prueba muerda: con la fecha MÁS NUEVA
+    // primero, un "asignar sólo la primera vez" acierta por casualidad.
+    const r = S.archivosCargados([ar('42800002', '2026-12-05', 'r.xlsx', '2026-12-10T10:00:00Z'),
+                                   ar('42800001', '2026-12-07', 'r.xlsx', '2026-12-10T10:00:00Z')]);
+    igual([r[0].recepcionDesde, r[0].recepcionHasta], ['2026-12-05', '2026-12-07']);
+  });
+
+  prueba('P72 la carga y la recepción son DOS fechas distintas', function () {
+    // Un reporte del 17 se sube el 19. Mostrar una sola hace que alguien
+    // revise contra su archivo y crea que el dato está mal.
+    const r = S.archivosCargados([ar('42800001', '2026-11-17', 'r15.xlsx', '2026-11-19T14:06:00Z')]);
+    igual([r[0].recepcionDesde, r[0].primeraCarga], ['2026-11-17', '2026-11-19T14:06:00Z']);
+  });
+
+  prueba('P73 la primera y la última carga del mismo archivo', function () {
+    // Dos personas suben el mismo reporte sin saber una de la otra.
+    const r = S.archivosCargados([ar('42800001', '2026-12-07', 'r.xlsx', '2026-12-08T14:06:00Z', 'ana'),
+                                   ar('42800003', '2026-12-07', 'r.xlsx', '2026-12-08T14:10:00Z', 'ana'),
+                                   ar('42800002', '2026-12-07', 'r.xlsx', '2026-12-09T09:00:00Z', 'luis')]);
+    igual([r[0].primeraCarga, r[0].ultimaCarga], ['2026-12-08T14:06:00Z', '2026-12-09T09:00:00Z']);
+    // 'ana' viene en DOS filas: un archivo de verdad trae decenas, así que sin
+    // deduplicar la lista sale con el mismo nombre tantas veces como citas.
+    igual(r[0].quien, ['ana', 'luis'], 'sin repetir y ordenados');
+  });
+
+  prueba('P74 ordena de la carga MÁS NUEVA a la más vieja', function () {
+    // Lo último que se subió es lo que alguien viene a revisar.
+    const r = S.archivosCargados([ar('42800001', '2026-12-01', 'viejo.xlsx', '2026-12-02T10:00:00Z'),
+                                   ar('42800002', '2026-12-09', 'nuevo.xlsx', '2026-12-10T10:00:00Z'),
+                                   ar('42800003', '2026-12-05', 'medio.xlsx', '2026-12-06T10:00:00Z')]);
+    igual(r.map(function (g) { return g.archivo; }), ['nuevo.xlsx', 'medio.xlsx', 'viejo.xlsx']);
+  });
+
+  prueba('P75 un archivo sin nombre igual se lista, nombrado', function () {
+    const r = S.archivosCargados([ar('42800001', '2026-12-07', '', '2026-12-08T10:00:00Z')]);
+    igual(r.map(function (g) { return g.archivo; }), ['(sin nombre)']);
+  });
+
+  prueba('P76 el interno de deduplicar no se filtra a la respuesta', function () {
+    const r = S.archivosCargados([ar('42800001', '2026-12-07', 'r.xlsx', '2026-12-08T10:00:00Z')]);
+    falso('_vistas' in r[0], 'el mapa de vistas es interno');
+  });
+
+  prueba('P77 lo que no es cita no cuenta, y sin filas no revienta', function () {
+    igual(S.archivosCargados([ar('7', '2026-12-07', 'r.xlsx', '2026-12-08T10:00:00Z'), null]), []);
+    igual(S.archivosCargados(null), []);
+  });
+
   return { ok, fallos };
 }
 
 let FUENTE_ACTUAL = FUENTE;
 
 const MUTACIONES = [
+  ['X70 los archivos no deduplican la cita',       /if \(!g\._vistas\[f\.cita\]\) \{ g\._vistas\[f\.cita\] = 1; g\.citas\+\+; \}\n    const d = cuando\(f\);/, 'g.citas++;\n    const d = cuando(f);'],
+  ['X71 los archivos no cuentan las filas',        /    g\.filas\+\+;\n    \/\/ Una cita trae varias filas/, '    // Una cita trae varias filas'],
+  ['X72 el rango de recepcion queda al reves',     /if \(!g\.recepcionDesde \|\| d < g\.recepcionDesde\) g\.recepcionDesde = d;/, 'if (!g.recepcionDesde || d > g.recepcionDesde) g.recepcionDesde = d;'],
+  ['X73 el fin del rango se queda en el inicio',   /if \(!g\.recepcionHasta \|\| d > g\.recepcionHasta\) g\.recepcionHasta = d;/, 'if (!g.recepcionHasta) g.recepcionHasta = d;'],
+  ['X74 la primera carga se pisa con la ultima',   /if \(!g\.primeraCarga \|\| t < g\.primeraCarga\) g\.primeraCarga = t;\n      if \(!g\.ultimaCarga  \|\| t > g\.ultimaCarga\)  g\.ultimaCarga  = t;\n    \}\n    const q = texto\(f\.quien\);/, 'g.primeraCarga = t;\n      if (!g.ultimaCarga  || t > g.ultimaCarga)  g.ultimaCarga  = t;\n    }\n    const q = texto(f.quien);'],
+  ['X75 quien subio se repite',                    /if \(q && g\.quien\.indexOf\(q\) < 0\) g\.quien\.push\(q\);/, 'if (q) g.quien.push(q);'],
+  ['X76 los archivos salen del mas viejo al mas nuevo', /return String\(y\.ultimaCarga\)\.localeCompare\(String\(x\.ultimaCarga\)\) \|\|/, 'return String(x.ultimaCarga).localeCompare(String(y.ultimaCarga)) ||'],
+  ['X77 el interno se filtra al JSON',             /    delete g\._vistas;\n    g\.quien\.sort\(\);/, '    g.quien.sort();'],
+  ['X78 un archivo sin nombre se pierde',          /const a = texto\(f\.archivo\) \|\| '\(sin nombre\)';/, 'const a = texto(f.archivo);'],
+  ['X79 los archivos aceptan lo que no es cita',   /if \(!f \|\| !esCita\(f\.cita\)\) return;\n    const a = texto\(f\.archivo\)/, 'if (!f) return;\n    const a = texto(f.archivo)'],
+
   ['X48 el serial con hora no se guarda',          /cuandoTs: \(function \(v\) \{ const n = Number\(v\); return Number\.isFinite\(n\) && n > 0 \? n : 0; \}\)\(\(f \|\| \{\}\)\.cuandoTs\),/, 'cuandoTs: 0,'],
   ['X49 un serial basura entra como NaN',          /return Number\.isFinite\(n\) && n > 0 \? n : 0;/, 'return n;'],
 

@@ -396,7 +396,30 @@ var N = window.WalmartNucleo;
 var $ = function (id) { return document.getElementById(id); };
 var esLocal = location.protocol === 'file:';
 
-var S = { filas: [], ops: [], r: null, nombre: '', consultado: null, faltantes: [], graves: [], propio: null };
+var S = { filas: [], ops: [], r: null, nombre: '', consultado: null, faltantes: [], graves: [], propio: null,
+          // El cruce al revés: las transferencias que salieron del portal y
+          // que Walmart nunca declaró. `citasHistoria` son todas las citas que
+          // Walmart declaró alguna vez y `desdeHistoria` el piso: antes de esa
+          // fecha no sabemos nada y no se acusa a nadie.
+          citasHistoria: [], desdeHistoria: '', historiaLeida: false, sinCita: null };
+
+/* ── el universo de citas conocidas ──────────────────────────────────────
+   Se pide UNA vez por sesión y no bloquea el cruce: si no responde, el cruce
+   al revés se hace igual, sólo que con las citas del reporte de hoy — y eso
+   se dice en pantalla, porque con menos historia la lista exagera. */
+async function traerHistoriaCitas() {
+  if (S.historiaLeida) return;
+  try {
+    var r = await fetch('/api/trazabilidad?citas=1', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var j = await r.json();
+    S.citasHistoria = Array.isArray(j.citas) ? j.citas : [];
+    S.desdeHistoria = String(j.desdeHistoria || '');
+    S.historiaLeida = true;
+  } catch (e) {
+    S.citasHistoria = []; S.desdeHistoria = ''; S.historiaLeida = false;
+  }
+}
 
 /* ── avisos: el detalle crudo NUNCA se tira ──────────────────────────────
    Un "error al consultar" sin el status, el host y el cuerpo obliga a
@@ -488,7 +511,10 @@ async function cruzar() {
   b.disabled = true; b.textContent = 'Consultando…';
   aviso('av-cruce', 'carga', 'Consultando transferencias ' + d1 + ' → ' + d2 + '…');
   try {
-    var r = await traerOperaciones(d1, d2);
+    // En paralelo: las operaciones tardan segundos y la historia de citas es
+    // un archivo chico. Encadenarlas sumaría la espera por nada.
+    var par = await Promise.all([traerOperaciones(d1, d2), traerHistoriaCitas()]);
+    var r = par[0];
     S.ops = r.ops;
     S.faltantes = r.faltantes;
     S.consultado = { d1: d1, d2: d2, cuando: new Date() };
@@ -580,8 +606,30 @@ function partirVentana(t) {
           { desde: new Date(a.getTime() + mitad * DIA).toISOString().slice(0, 10), hasta: t.hasta }];
 }
 
+// Lo que el cruce al revés encontró, en texto, para el detalle del aviso. La
+// advertencia de "sin historia" no es cosmética: con sólo las citas del
+// reporte de hoy, cada transferencia de la semana pasada se ve huérfana y la
+// lista exagera. Quien la mira tiene que saberlo.
+function detalleSinCita() {
+  var d = S.sinCita;
+  if (!d) return '';
+  var l = ['Cruce al revés (transferencias hacia CD de Walmart): ' + num(d.universo) + ' revisadas.',
+           '· ' + num(d.podPendiente.length) + ' con cita que Walmart nunca declaró (' + num(d.palletsPod) + ' pallets)',
+           '· ' + num(d.sinCitaRegistrada.length) + ' despachadas sin número de cita (' + num(d.palletsSinCita) + ' pallets)',
+           '· corte ' + (d.corte || 'sin corte') + ', espera mínima ' + d.diasGracia + ' días'];
+  if (S.historiaLeida) l.push('· historial de citas desde ' + (d.pisoHistoria || 'el primer reporte guardado'));
+  else l.push('· OJO: no se pudo leer el historial de citas. Sólo se usaron las del reporte cargado, ' +
+              'así que esta lista puede estar inflada.');
+  return l.join('\n');
+}
+
 function rehacer() {
   S.r = N.cruzar(S.filas, S.ops);
+  // El cruce al revés usa las MISMAS operaciones ya leídas: no consulta nada.
+  // Se calcula acá, junto al cruce, para que la bandeja de correos y lo que se
+  // ve en pantalla salgan del mismo dato.
+  S.sinCita = N.transferenciasSinCita(S.ops, S.filas,
+    { citasConocidas: S.citasHistoria, desdeHistoria: S.desdeHistoria });
   var c = S.consultado;
   S.graves = (S.faltantes || []).filter(function (f) { return N.seSolapan(f.tramo, S.propio); });
   if (S.graves.length) {
@@ -605,7 +653,7 @@ function rehacer() {
       S.faltantes.map(function (f) { return f.tramo.desde + ' → ' + f.tramo.hasta + ' · ' + f.motivo; }).join('\n'));
   } else if (S.ops.length) {
     aviso('av-cruce', 'ok', num(S.ops.length) + ' operaciones leídas · ' + c.d1 + ' → ' + c.d2 +
-          ' · verificado ' + c.cuando.toLocaleTimeString('es-CL'));
+          ' · verificado ' + c.cuando.toLocaleTimeString('es-CL'), detalleSinCita());
   }
   pintarTodo();
   // El seguimiento va DESPUÉS de pintar: el cruce ya está en pantalla y la
@@ -866,14 +914,22 @@ function pintarCorreos() {
     return;
   }
 
-  S.correos = CW.correos(S.r, S.filas, { enviado: selloLargo() });
+  S.correos = CW.correos(S.r, S.filas,
+    { enviado: selloLargo(), sinCita: S.sinCita });
   var van = S.correos.filter(function (c) { return c.corresponde; });
   $('t-correo').textContent = num(van.length);
 
   var pallets = van.reduce(function (a, c) { return a + c.totales.porAvisar; }, 0);
+  // Los pallets del cruce al revés van APARTE y no sumados a los de arriba:
+  // son otra cosa. "Por regularizar" es lo que Walmart declaró de más y el
+  // cliente documenta; "sin declarar" salió del portal y Walmart nunca dijo
+  // haberlo recibido. Sumarlos daría un número que no significa nada.
+  var sd = (S.sinCita || {});
   var cifras = [[van.length, 'correos por enviar'],
                 [S.correos.length - van.length, 'clientes sin nada abierto'],
-                [pallets, 'pallets por regularizar']];
+                [pallets, 'pallets por regularizar'],
+                [sd.palletsPod || 0, 'pallets que Walmart no declaró'],
+                [sd.palletsSinCita || 0, 'pallets despachados sin cita']];
   var res = $('resumen-correo');
   res.textContent = '';
   cifras.forEach(function (c, i) {

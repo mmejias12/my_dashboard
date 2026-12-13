@@ -91,7 +91,28 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
     { archivo: 'Reporte-RedTec15.xlsx', citas: 71, filas: 162,
       recepcionDesde: '2026-11-17', recepcionHasta: '2026-11-17',
       primeraCarga: '2026-11-19T14:06:53.225Z', ultimaCarga: '2026-11-19T16:52:38.822Z',
+      quien: ['mmejias'] },
+    // El caso que Mauro vio en producción: un reporte VIEJO subido hace poco.
+    // Con la tabla ordenada por carga, la columna de recepción saltaba de
+    // diciembre a octubre y se veía revuelta.
+    { archivo: 'Reporte-RedTec4.xlsx', citas: 94, filas: 101,
+      recepcionDesde: '2026-10-27', recepcionHasta: '2026-10-27',
+      primeraCarga: '2026-12-09T09:00:00.000Z', ultimaCarga: '2026-12-09T09:00:00.000Z',
       quien: ['mmejias'] } ] };
+
+  // El contenido de un reporte, para el diálogo del punto 5.
+  const fArch = (cita, po, canje) => ({
+    ts: '2026-12-10T16:38:00.000Z', dia: '2026-12-10', archivo: 'Reporte-RedTec 09122026.xlsx',
+    quien: 'mmejias', cita: cita, po: po, rut: '91438000-6', cliente: 'CAMBIASO HNOS S A C',
+    cd: '6020', recepcion: '363653', fecha: '2026-12-09', total: canje + 2, malos: 2,
+    canje: canje, folio: 4150412, bandeja: 'porConfirmar' });
+  let DETALLE = { almacenamiento: true, meses: 6, hallado: true,
+    archivo: 'Reporte-RedTec 09122026.xlsx', total: 2, citas: 2,
+    recepcionDesde: '2026-12-09', recepcionHasta: '2026-12-09',
+    primeraCarga: '2026-12-10T16:38:00.000Z', ultimaCarga: '2026-12-10T16:38:00.000Z',
+    quien: ['mmejias'], pallets: { total: 23, malos: 4, canje: 19 },
+    filas: [fArch('42800001', '111', 10), fArch('42800002', '222', 9)] };
+  const pedidosDetalle = [];
   const pedidosArchivos = [];
   await pg.route('**/api/trazabilidad*', async (route) => {
     const url = new URL(route.request().url());
@@ -99,6 +120,12 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
       pedidosArchivos.push({ meses: url.searchParams.get('meses') });
       return route.fulfill({ status: 200, contentType: 'application/json',
                              body: JSON.stringify(ARCHIVOS) });
+    }
+    if (url.searchParams.get('archivo')) {
+      pedidosDetalle.push({ archivo: url.searchParams.get('archivo'),
+                            meses: url.searchParams.get('meses') });
+      return route.fulfill({ status: 200, contentType: 'application/json',
+                             body: JSON.stringify(DETALLE) });
     }
     consultas.push({ q: url.searchParams.get('q'), meses: url.searchParams.get('meses') });
     if (TRAZA_HTTP !== 200) return route.fulfill({ status: TRAZA_HTTP, contentType: 'application/json',
@@ -271,7 +298,7 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
   // buscar una cita primero.
   ok(pedidosArchivos.length === 1, 'se piden solos al abrir, una vez');
   const tArch = await pg.locator('#t-archivos').textContent();
-  ok(/Reportes cargados · 2/.test(tArch), 'el título dice cuántos hay: "' + tArch + '"');
+  ok(/Reportes cargados · 3/.test(tArch), 'el título dice cuántos hay: "' + tArch + '"');
   const filaArch = await pg.locator('#tb-archivos tbody tr').first().allInnerTexts();
   const txtArch = String(filaArch);
   ok(/2026-12-09/.test(txtArch), 'la fila trae la fecha de RECEPCIÓN');
@@ -303,6 +330,84 @@ const registro = require(path.join(RAIZ, 'api', 'shared', 'confirmaciones-regist
      'los reportes se vuelven a pedir con la ventana nueva: ' + JSON.stringify(pedidosArchivos[1]));
   await pg.locator('#meses').selectOption('6');
   await pg.waitForTimeout(200);
+
+  console.log('\n-- la tabla se ordena por columna --');
+  // El defecto que reportó Mauro mirando producción: con el orden por fecha de
+  // CARGA, la columna de recepción salía dic, oct, nov. Quien mira esta tabla
+  // está ubicando un día de operación, no una subida.
+  const col0 = async () => (await pg.locator('#tb-archivos tbody tr td:first-child').allInnerTexts());
+  const porDefecto = await col0();
+  ok(JSON.stringify(porDefecto) === JSON.stringify(['2026-12-09', '2026-11-17', '2026-10-27']),
+     'por defecto, recepción de la más nueva a la más vieja: ' + porDefecto.join(' '));
+
+  const cab = pg.locator('#tb-archivos thead th');
+  ok((await cab.nth(0).getAttribute('aria-sort')) === 'descending',
+     'y la columna activa lo dice: ' + await cab.nth(0).getAttribute('aria-sort'));
+  ok(/\u25BC/.test(await cab.nth(0).innerText()), 'con su flecha: ' + await cab.nth(0).innerText());
+
+  await cab.nth(4).click();                       // Subido el
+  await pg.waitForTimeout(150);
+  const porCarga = (await pg.locator('#tb-archivos tbody tr td:nth-child(5)').allInnerTexts());
+  ok(JSON.stringify(porCarga) === JSON.stringify(['2026-12-10', '2026-12-09', '2026-11-19']),
+     'al hacer clic en "Subido el" manda la carga: ' + porCarga.join(' '));
+  ok((await cab.nth(0).getAttribute('aria-sort')) === null, 'y la recepción deja de estar activa');
+  ok(pedidosArchivos.length === 3, 'ordenar NO vuelve a pedir al api: ' + pedidosArchivos.length);
+
+  await cab.nth(4).click();                       // el mismo da vuelta el sentido
+  await pg.waitForTimeout(150);
+  const alReves = (await pg.locator('#tb-archivos tbody tr td:nth-child(5)').allInnerTexts());
+  ok(JSON.stringify(alReves) === JSON.stringify(['2026-11-19', '2026-12-09', '2026-12-10']),
+     'el segundo clic da vuelta el sentido: ' + alReves.join(' '));
+  ok((await cab.nth(4).getAttribute('aria-sort')) === 'ascending', 'y la flecha cambia');
+
+  await cab.nth(1).click();                       // Archivo, que es texto
+  await pg.waitForTimeout(150);
+  ok((await cab.nth(1).getAttribute('aria-sort')) === 'ascending',
+     'un texto empieza de la A a la Z, no al revés');
+
+  await cab.nth(0).click();
+  await pg.waitForTimeout(150);
+  ok(JSON.stringify(await col0()) === JSON.stringify(porDefecto), 'y se puede volver a la recepción');
+
+  console.log('\n-- abrir un reporte y ver qué traía --');
+  ok(await pg.locator('#modal').isHidden(), 'el diálogo arranca cerrado');
+  await pg.locator('#tb-archivos tbody tr').first().click();
+  await pg.waitForTimeout(250);
+  ok(await pg.locator('#modal').isVisible(), 'se abre al hacer clic en la fila');
+  ok(pedidosDetalle.length === 1 &&
+     pedidosDetalle[0].archivo === 'Reporte-RedTec 09122026.xlsx',
+     'y pide ESE archivo: ' + JSON.stringify(pedidosDetalle[0]));
+  ok((await pg.locator('#m-t').innerText()) === 'Reporte-RedTec 09122026.xlsx',
+     'el título es el nombre del archivo');
+  const sub = await pg.locator('#m-sub').innerText();
+  ok(/2 filas/.test(sub) && /2 citas/.test(sub), 'con sus cifras: ' + sub);
+  ok(/23 pallets/.test(sub) && /19 aceptados/.test(sub), 'y los pallets: ' + sub);
+  // Lo que hay que decir siempre, o alguien va a creer que está viendo el Excel.
+  ok(/no se guarda/.test(await pg.locator('.modal-ojo').innerText()),
+     'avisa que el .xlsx original no se guarda');
+  const fil = await pg.locator('#m-tb tbody tr').count();
+  ok(fil === 2, 'muestra las dos filas del reporte: ' + fil);
+  const f1 = await pg.locator('#m-tb tbody tr').first().innerText();
+  ok(/42800001/.test(f1) && /CAMBIASO/.test(f1), 'con la cita y el cliente: ' + f1.replace(/\t/g, ' | '));
+
+  await pg.keyboard.press('Escape');
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#modal').isHidden(), 'Esc lo cierra');
+
+  console.log('\n-- un reporte fuera de la ventana no se muestra como caída --');
+  DETALLE = { almacenamiento: true, meses: 6, hallado: false,
+              archivo: 'Reporte-RedTec4.xlsx', total: 0, citas: 0, filas: [],
+              recepcionDesde: '', recepcionHasta: '', quien: [], pallets: {} };
+  await pg.locator('#tb-archivos tbody tr').nth(2).click();
+  await pg.waitForTimeout(250);
+  const avm = await pg.locator('#m-av').innerText();
+  ok(/Amplía la ventana/.test(avm), 'dice qué hacer: ' + avm);
+  ok((await pg.locator('#m-av').getAttribute('class')).indexOf('err') < 0,
+     'y NO se pinta como error, porque no lo es');
+  ok((await pg.locator('#m-tb tbody tr').count()) === 0, 'sin filas inventadas');
+  await pg.locator('#m-cerrar').click();
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#modal').isHidden(), 'el botón también cierra');
 
   console.log('\n-- buscar un pedido que no existe --');
   TRAZA = { termino: '9999999', almacenamiento: true, meses: 6, desde: '2026-06-01',

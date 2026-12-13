@@ -288,6 +288,57 @@ function diasFaltantes(cobertura, desde, hasta) {
   return out;
 }
 
+// LOS ARCHIVOS CARGADOS, uno por fila. Es el punto 3 de Juan Carlos: "mostrar
+// el detalle de lo cargado para fechas Walmart y cuándo se subió".
+//
+// LAS DOS FECHAS, otra vez, porque son justamente la pregunta: la fecha de
+// RECEPCIÓN es lo que el reporte dice de sí mismo —la "fecha interna" en
+// palabras de JC— y el `ts` es cuándo alguien lo subió acá. Un reporte del 17
+// se puede subir el 19, y de hecho pasa: el 19-nov se cargó el del 17 a las
+// 14:06 y el del 16 a las 16:53. Mostrar una sola de las dos es lo que hace
+// que alguien revise contra su propio archivo y crea que el dato está mal.
+//
+// `quien` va como lista porque dos personas pueden subir el mismo reporte sin
+// saber una de la otra, y cuando eso pasa conviene que se vea.
+function archivosCargados(filas) {
+  const porArchivo = Object.create(null);
+  (filas || []).forEach(function (f) {
+    if (!f || !esCita(f.cita)) return;
+    const a = texto(f.archivo) || '(sin nombre)';
+    if (!porArchivo[a]) porArchivo[a] = { archivo: a, citas: 0, filas: 0,
+      recepcionDesde: '', recepcionHasta: '', primeraCarga: '', ultimaCarga: '',
+      quien: [], _vistas: Object.create(null) };
+    const g = porArchivo[a];
+    g.filas++;
+    // Una cita trae varias filas cuando la visita cubre varias POs: se cuenta
+    // una vez por archivo.
+    if (!g._vistas[f.cita]) { g._vistas[f.cita] = 1; g.citas++; }
+    const d = cuando(f);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      if (!g.recepcionDesde || d < g.recepcionDesde) g.recepcionDesde = d;
+      if (!g.recepcionHasta || d > g.recepcionHasta) g.recepcionHasta = d;
+    }
+    const t = String(f.ts || '');
+    if (t) {
+      if (!g.primeraCarga || t < g.primeraCarga) g.primeraCarga = t;
+      if (!g.ultimaCarga  || t > g.ultimaCarga)  g.ultimaCarga  = t;
+    }
+    const q = texto(f.quien);
+    if (q && g.quien.indexOf(q) < 0) g.quien.push(q);
+  });
+  // De la carga MÁS NUEVA a la más vieja: lo último que se subió es lo que
+  // alguien viene a revisar.
+  return Object.keys(porArchivo).map(function (a) {
+    const g = porArchivo[a];
+    delete g._vistas;
+    g.quien.sort();
+    return g;
+  }).sort(function (x, y) {
+    return String(y.ultimaCarga).localeCompare(String(x.ultimaCarga)) ||
+           x.archivo.localeCompare(y.archivo);
+  });
+}
+
 // Lo que cambió entre una aparición y la siguiente. Es la pregunta que trajo
 // logística: la misma cita vuelve con otra cantidad.
 function cambios(apar) {
@@ -311,6 +362,6 @@ function cambios(apar) {
 }
 
 module.exports = { registrar, leerMes, mesesRecientes, apariciones, cambios, cuando, armarFila,
-                   universoCitas, coberturaPorFecha, diasFaltantes,
+                   universoCitas, coberturaPorFecha, diasFaltantes, archivosCargados,
                    hayStorage, blobMes, esNoExiste, esCita, texto, entero,
                    MAX_FILAS, MESES_ATRAS, CONTAINER };

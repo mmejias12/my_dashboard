@@ -592,6 +592,89 @@ async function correr(S, fuente) {
     igual(S.archivosCargados(null), []);
   });
 
+  /* ---- el contenido de un reporte (punto 5 de Juan Carlos) ------------- */
+
+  const af = (cita, fecha, archivo, extra) => Object.assign({
+    cita: cita, fecha: fecha, archivo: archivo, ts: '2026-12-10T10:00:00Z',
+    dia: '2026-12-10', quien: 'mmejias', po: '2851158713', rut: '91438000-6',
+    cliente: 'CAMBIASO HNOS S A C', cd: '6020', recepcion: '363653',
+    total: 10, malos: 2, canje: 8, folio: 4150412, bandeja: 'porConfirmar' }, extra || {});
+
+  prueba('P80 devuelve s\u00f3lo las filas de ESE archivo', function () {
+    const r = S.filasDeArchivo([af('42800001', '2026-12-07', 'r.xlsx'),
+                                af('42800002', '2026-12-07', 'r.xlsx'),
+                                af('42800003', '2026-12-07', 'otro.xlsx')], 'r.xlsx');
+    cierto(r.hallado, 'lo encuentra');
+    igual(r.filas.map(f => f.cita), ['42800001', '42800002']);
+    igual([r.total, r.citas], [2, 2], 'filas y citas:');
+  });
+
+  prueba('P81 el detalle y la tarjeta dicen LO MISMO', function () {
+    // Si la tarjeta dijera 3 filas y el detalle mostrara 2, nadie volver\u00eda a
+    // creerle a ninguna de las dos. Por eso el resumen sale de
+    // `archivosCargados`, no de una cuenta propia.
+    const filas = [af('42800001', '2026-12-07', 'r.xlsx'),
+                   af('42800001', '2026-12-07', 'r.xlsx', { po: '999' }),
+                   af('42800002', '2026-12-06', 'r.xlsx'),
+                   af('42800003', '2026-12-06', 'otro.xlsx')];
+    const tarjeta = S.archivosCargados(filas).filter(g => g.archivo === 'r.xlsx')[0];
+    const det = S.filasDeArchivo(filas, 'r.xlsx');
+    igual([det.total, det.citas], [tarjeta.filas, tarjeta.citas], 'filas y citas calzan:');
+    igual([det.recepcionDesde, det.recepcionHasta],
+          [tarjeta.recepcionDesde, tarjeta.recepcionHasta], 'y el rango de recepci\u00f3n:');
+    igual(det.filas.length, tarjeta.filas, 'y hay tantas filas como dice la tarjeta');
+  });
+
+  prueba('P82 de la recepci\u00f3n m\u00e1s nueva a la m\u00e1s vieja', function () {
+    // TRES fechas: con dos, invertir el arreglo y ordenarlo dan lo mismo y la
+    // prueba no muerde.
+    const r = S.filasDeArchivo([af('42800001', '2026-12-05', 'r.xlsx'),
+                                af('42800002', '2026-12-07', 'r.xlsx'),
+                                af('42800003', '2026-12-06', 'r.xlsx')], 'r.xlsx');
+    igual(r.filas.map(f => f.fecha), ['2026-12-07', '2026-12-06', '2026-12-05']);
+  });
+
+  prueba('P83 dentro de un d\u00eda, por cita y por PO', function () {
+    // Las dos filas de una misma visita (dos POs) tienen que quedar juntas.
+    const r = S.filasDeArchivo([af('42800009', '2026-12-07', 'r.xlsx', { po: 'B' }),
+                                af('42800001', '2026-12-07', 'r.xlsx', { po: 'B' }),
+                                af('42800009', '2026-12-07', 'r.xlsx', { po: 'A' })], 'r.xlsx');
+    igual(r.filas.map(f => f.cita + ':' + f.po),
+          ['42800001:B', '42800009:A', '42800009:B']);
+  });
+
+  prueba('P84 suma los pallets del reporte', function () {
+    const r = S.filasDeArchivo([af('42800001', '2026-12-07', 'r.xlsx', { total: 10, malos: 2, canje: 8 }),
+                                af('42800002', '2026-12-07', 'r.xlsx', { total: 5, malos: 1, canje: 4 })],
+                               'r.xlsx');
+    igual(r.pallets, { total: 15, malos: 3, canje: 12 });
+  });
+
+  prueba('P85 el archivo sin nombre tambi\u00e9n se puede abrir', function () {
+    // La tarjeta lo lista como "(sin nombre)": si ac\u00e1 no se tradujera igual,
+    // esa fila ser\u00eda la \u00fanica que no se puede abrir.
+    const r = S.filasDeArchivo([af('42800001', '2026-12-07', '')], '(sin nombre)');
+    cierto(r.hallado, 'lo encuentra igual');
+    igual(r.total, 1);
+  });
+
+  prueba('P86 lo que no existe no se inventa', function () {
+    falso(S.filasDeArchivo([af('42800001', '2026-12-07', 'r.xlsx')], 'otro.xlsx').hallado,
+          'un archivo que no est\u00e1');
+    falso(S.filasDeArchivo([af('42800001', '2026-12-07', 'r.xlsx')], '').hallado, 'sin nombre');
+    igual(S.filasDeArchivo(null, 'r.xlsx').filas, [], 'sin filas no revienta');
+  });
+
+  prueba('P87 lo que no es cita no entra, igual que en la tarjeta', function () {
+    const r = S.filasDeArchivo([af('42800001', '2026-12-07', 'r.xlsx'),
+                                af('7', '2026-12-07', 'r.xlsx')], 'r.xlsx');
+    // Hay que mirar LAS FILAS y no s\u00f3lo la cuenta: la cuenta sale de
+    // `archivosCargados`, que ya filtra por su lado, as\u00ed que seguir\u00eda diciendo
+    // 1 aunque el detalle mostrara la fila mala.
+    igual(r.total, 1, 'la cuenta deja fuera la fila sin cita v\u00e1lida');
+    igual(r.filas.map(f => f.cita), ['42800001'], 'y la tabla tampoco la muestra');
+  });
+
   return { ok, fallos };
 }
 
@@ -670,7 +753,16 @@ const MUTACIONES = [
   ['X33 los meses recientes no incluyen el actual', /out\.push\(y \+ '-' \+ String\(m\)\.padStart\(2, '0'\)\);\n    m--;/, "m--;\n    out.push(y + '-' + String(m).padStart(2, '0'));"],
   ['X34 el salto de año no baja el año',          /if \(m < 1\) \{ m = 12; y--; \}/, 'if (m < 1) { m = 12; }'],
   ['X35 una cita de cualquier largo vale',        /const esCita = \(v\) => \/\^\\d\{8\}\$\/\.test/, 'const esCita = (v) => /^\\d+$/.test'],
-  ['X36 la cita no se recorta antes de validar',  /: v\)\.trim\(\)\);/, ': v));']
+  ['X36 la cita no se recorta antes de validar',  /: v\)\.trim\(\)\);/, ': v));'],
+  ['X40 el detalle no filtra por archivo',        /return f && esCita\(f\.cita\) && \(texto\(f\.archivo\) \|\| '\(sin nombre\)'\) === n;/, 'return !!f;'],
+  ['X41 el archivo sin nombre no se traduce',     /\(texto\(f\.archivo\) \|\| '\(sin nombre\)'\) === n/, 'texto(f.archivo) === n'],
+  ['X42 el detalle entran filas sin cita',        /return f && esCita\(f\.cita\) && \(texto/, 'return f && (texto'],
+  ['X43 el detalle cuenta citas donde van filas', /\{ total: cuantas, filas: orden, pallets: pallets \}/, '{ total: resumen.citas, filas: orden, pallets: pallets }'],
+  ['X44 el detalle sale del viejo al nuevo',      /return String\(cuando\(b\)\)\.localeCompare\(String\(cuando\(a\)\)\) \|\|\n           String\(a\.cita\)/, 'return String(cuando(a)).localeCompare(String(cuando(b))) ||\n           String(a.cita)'],
+  ['X45 el detalle no desempata por cita',        /String\(a\.cita\)\.localeCompare\(String\(b\.cita\)\) \|\|\n           String\(a\.po \|\| ''\)/, "String(a.po || '')"],
+  ['X46 el detalle no desempata por PO',          /\|\|\n           String\(a\.po \|\| ''\)\.localeCompare\(String\(b\.po \|\| ''\)\);/, ';'],
+  ['X47 los pallets suman el canje como total',   /a\.total \+= entero\(f\.total\) \|\| 0;/, 'a.total += entero(f.canje) || 0;'],
+  ['X48 un archivo que no existe sale hallado',   /  if \(!mias\.length\) return vacio;/, '']
 ];
 
 async function mutar() {

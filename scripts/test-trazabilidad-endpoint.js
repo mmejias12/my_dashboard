@@ -480,6 +480,55 @@ async function correr(S) {
     cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
   });
 
+  pruebaAsync('T50 ?periodo=1 devuelve las filas del período, crudas', async function () {
+    // Crudas a propósito: el armado y la deduplicación los hace
+    // `filasDeHistorial` del núcleo, que es el módulo que la página ya carga y
+    // el que tiene las pruebas. Dos reglas de dedupe se desincronizan.
+    FILAS = [ap(dia(5), '42800001'), ap(dia(3), '42800002'), ap(dia(20), '42800009')];
+    const r = await pedir(S, { periodo: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['logistica']);
+    igual(r.status, 200);
+    igual(r.body.filas.map(function (f) { return f.cita; }), ['42800001', '42800002'],
+          'la del día 20 queda afuera:');
+    igual([r.body.desde, r.body.hasta], [dia(5), dia(3)]);
+  });
+
+  pruebaAsync('T50b el período se corta por RECEPCIÓN, no por carga', async function () {
+    // Un reporte del día 3 se sube el día 0: su fecha de recepción está dentro
+    // del período y su día de carga NO. Cortando por carga, esa recepción
+    // desaparece del correo semanal aunque Walmart la haya declarado dentro.
+    FILAS = [ap(dia(3), '42800001', { dia: dia(0), ts: dia(0) + 'T10:00:00.000Z' })];
+    const r = await pedir(S, { periodo: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['logistica']);
+    igual(r.body.filas.map(function (f) { return f.cita; }), ['42800001']);
+  });
+
+  pruebaAsync('T51 el período trae su cobertura y sus huecos', async function () {
+    FILAS = [ap(dia(5), '42800001'), ap(dia(3), '42800002')];
+    const r = await pedir(S, { periodo: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['logistica']);
+    igual(r.body.cobertura.map(function (g) { return g.fecha; }), [dia(5), dia(3)]);
+    igual(r.body.faltan, [dia(4)], 'el día del medio no tiene reporte');
+  });
+
+  pruebaAsync('T52 un período sin fechas o al revés se rechaza', async function () {
+    FILAS = [ap(dia(3), '42800001')];
+    igual((await pedir(S, { periodo: '1' }, 'GET', null, ['logistica'])).status, 400);
+    igual((await pedir(S, { periodo: '1', desde: dia(5) }, 'GET', null, ['logistica'])).status, 400);
+    const alReves = await pedir(S, { periodo: '1', desde: dia(3), hasta: dia(5) }, 'GET', null, ['logistica']);
+    igual(alReves.status, 400, 'al revés no se corrige solo');
+  });
+
+  pruebaAsync('T53 el período respeta el permiso de lectura', async function () {
+    FILAS = [ap(dia(3), '42800001')];
+    igual((await pedir(S, { periodo: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['conteos'])).status, 403);
+  });
+
+  pruebaAsync('T54 sin almacenamiento el período sale vacío y lo dice', async function () {
+    HAY = false;
+    const r = await pedir(S, { periodo: '1', desde: dia(5), hasta: dia(3) }, 'GET', null, ['logistica']);
+    HAY = true;
+    igual([r.body.almacenamiento, r.body.filas.length], [false, 0]);
+    cierto(/almacenamiento/.test(r.body.aviso), r.body.aviso);
+  });
+
   pruebaAsync('T45 ?citas=1 trae la cobertura por fecha de recepción', async function () {
     // Es lo que distingue "ese día no hubo recepción" de "nadie subió el
     // reporte", y es el punto 3 de Juan Carlos: que se vea lo cargado con su
@@ -538,6 +587,13 @@ async function correr(S) {
 }
 
 const MUTACIONES = [
+  ['Y50 el período no filtra por fecha',         /return d >= String\(qp\.desde\) && d <= String\(qp\.hasta\);/, 'return true;'],
+  ['Y51 el período corta por el día de carga',   /const d = planillas\.cuando\(f\);\n        return d >= String\(qp\.desde\)/, 'const d = String(f.dia || "");\n        return d >= String(qp.desde)'],
+  ['Y52 un período sin fechas se acepta',         /if \(!ok\) return salir\(400, \{ error: 'un período necesita desde y hasta en formato AAAA-MM-DD' \}\);/, ''],
+  ['Y53 un período al revés se acepta',           /if \(String\(qp\.desde\) > String\(qp\.hasta\)\) return salir\(400, \{ error: 'el período está al revés' \}\);/, ''],
+  ['Y54 el período no devuelve las filas',        /filas: dentro, cobertura: cobP,/, 'filas: [], cobertura: cobP,'],
+  ['Y55 el período no devuelve los huecos',       /faltan: planillas\.diasFaltantes\(cobP, qp\.desde, qp\.hasta\) \}\);/, 'faltan: null });'],
+
   ['Y45 la cobertura no se calcula',            /const cobertura = planillas\.coberturaPorFecha\(filasU\);/, 'const cobertura = [];'],
   ['Y46 los huecos se calculan sin rango',      /const faltan = rango \? planillas\.diasFaltantes\(cobertura, q\.desde, q\.hasta\) : null;/, 'const faltan = planillas.diasFaltantes(cobertura, q.desde, q.hasta);'],
   ['Y47 un rango a medias se da por bueno',     /const rango = \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(String\(q\.desde \|\| ''\)\) &&/, "const rango = true ||"],

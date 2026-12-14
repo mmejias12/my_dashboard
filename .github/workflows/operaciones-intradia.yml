@@ -52,6 +52,10 @@ on:
         description: 'Cuántos días hacia atrás reescribir (por omisión 7)'
         required: false
         default: ''
+      dias_adelante:
+        description: 'Cuántos días hacia adelante reescribir (por omisión 14)'
+        required: false
+        default: ''
 
 concurrency:
   group: datos-diarios-redtecos
@@ -80,16 +84,35 @@ jobs:
         id: f
         env:
           IN_DIAS: ${{ inputs.dias_atras }}
+          IN_ADELANTE: ${{ inputs.dias_adelante }}
         run: |
           set -euo pipefail
           DIAS="${IN_DIAS:-7}"
+          ADELANTE="${IN_ADELANTE:-14}"
           if ! [[ $DIAS =~ ^[0-9]{1,3}$ ]] || [ "$DIAS" -lt 1 ]; then
             echo "::error::dias_atras inválido '$DIAS' — se espera un entero de 1 a 999"; exit 1
           fi
-          # HASTA es HOY, no ayer: el blob del día en curso también tiene que
-          # quedar escrito, si no lo único que lo sostiene es la cola viva.
+          if ! [[ $ADELANTE =~ ^[0-9]{1,3}$ ]]; then
+            echo "::error::dias_adelante inválido '$ADELANTE' — se espera un entero de 0 a 365"; exit 1
+          fi
+          # HASTA es HOY **Y LO QUE VIENE**, no ayer y no sólo hoy.
+          #
+          # El blob del día en curso tiene que quedar escrito o lo único que lo
+          # sostiene es la cola viva. Y además hay que escribir hacia ADELANTE:
+          # una operación se ingresa hoy para una fechaRequerida de la semana
+          # que viene, y acá cada fila se archiva bajo su fechaRequerida. La
+          # consulta YA la trae —el margen de entrada mira hacia atrás, que es
+          # donde está el horaIngreso—, pero backfill-operaciones.js descarta
+          # toda fila cuya fechaRequerida caiga fuera de [desde..hasta]. Con
+          # hasta=hoy, lo programado se traía y se botaba en cada corrida, y el
+          # día sólo aparecía cuando llegaba: por eso logística veía el día en
+          # curso corto y nada de lo que venía.
+          #
+          # Extenderlo NO cuesta tráfico: esas filas ya venían en la respuesta.
+          # Lo único que se agrega son uno o dos tramos de consulta que vuelven
+          # vacíos, porque nadie ingresa operaciones con fecha futura.
           echo "desde=$(TZ=America/Santiago date -d "$DIAS days ago" +%F)" >> "$GITHUB_OUTPUT"
-          echo "hasta=$(TZ=America/Santiago date +%F)" >> "$GITHUB_OUTPUT"
+          echo "hasta=$(TZ=America/Santiago date -d "$ADELANTE days" +%F)" >> "$GITHUB_OUTPUT"
 
       - name: Operaciones del pool (Redlink → Blob)
         env:

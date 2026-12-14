@@ -61,6 +61,42 @@ const cli = (nombre, meses, grafias) => ({
   };
   let HTTP = 200;
 
+  const pedidosDet = [];
+  let DETALLE = {
+    almacenamiento: true, desde: '2024-01-01', hasta: '2024-04-30',
+    concepto: 'transferencias', modo: 'grafias',
+    diasTotal: 121, diasLeidos: 121, faltantes: [],
+    total: 3, recortado: false,
+    frescura: { masViejo: '2026-10-05T03:00:00Z' },
+    resumen: {
+      pendiente: { operaciones: 1, despachados: 30, confirmados: 0, pendientes: 30 },
+      confirmada: { operaciones: 2, despachados: 50, confirmados: 50, pendientes: 0 },
+      anulada: { operaciones: 0, despachados: 0, confirmados: 0, pendientes: 0 }
+    },
+    filas: [
+      { folio: 4150412, cita: '42790100', etapa: 'Pendiente de Confirmación',
+        estado: 'pendiente', despachada: 30, confirmada: 0, pendiente: 30,
+        fechaRequerida: '2024-03-05', fechaConfirmacion: '', bodegaDestino: 'ZWM6009' },
+      { folio: 4150400, cita: '42790083', etapa: 'Transferencia Confirmada',
+        estado: 'confirmada', despachada: 30, confirmada: 30, pendiente: 0,
+        fechaRequerida: '2024-03-04', fechaConfirmacion: '2024-03-06T10:00:00Z',
+        bodegaDestino: 'ZWM6020' },
+      { folio: 4150390, cita: '42790066', etapa: 'Transferencia Confirmada',
+        estado: 'confirmada', despachada: 20, confirmada: 20, pendiente: 0,
+        fechaRequerida: '2024-03-01', fechaConfirmacion: '2024-03-02T10:00:00Z',
+        bodegaDestino: 'ZWM6011' }
+    ]
+  };
+  await pg.route('**/api/detalle-cliente*', async (route) => {
+    const url = new URL(route.request().url());
+    pedidosDet.push({ grafias: url.searchParams.get('grafias'),
+                      concepto: url.searchParams.get('concepto'),
+                      desde: url.searchParams.get('desde'),
+                      hasta: url.searchParams.get('hasta') });
+    await route.fulfill({ status: 200, contentType: 'application/json',
+                          body: JSON.stringify(DETALLE) });
+  });
+
   await pg.route('**/api/hist-clientes*', async (route) => {
     const url = new URL(route.request().url());
     pedidos.push({ desde: url.searchParams.get('desde'), hasta: url.searchParams.get('hasta') });
@@ -232,6 +268,54 @@ const cli = (nombre, meses, grafias) => ({
   ok(/2024-02-03/.test(av), 'y nombra los días');
   ok((await pg.locator('#av').getAttribute('class')).indexOf('ok') < 0,
      'y NO se pinta de verde, que diría que está todo bien');
+
+  console.log('\n-- el detalle de un cliente, documento por documento --');
+  // Es lo que Isabel se lleva a la reunión: qué documentos tiene el cliente y
+  // cuánto le queda pendiente.
+  await pg.locator('#btn-cargar').click();
+  await pg.waitForTimeout(400);
+  ok(await pg.locator('#modal').isHidden(), 'el diálogo arranca cerrado');
+  await pg.locator('#tb tbody tr').first().click();
+  await pg.waitForTimeout(400);
+  ok(await pg.locator('#modal').isVisible(), 'se abre al hacer clic en la fila del cliente');
+  ok(pedidosDet.length === 1, 'y pide el detalle una vez');
+  // LO QUE HACE QUE EL DETALLE CUADRE CON EL TOTAL: se piden las grafías
+  // exactas de la fila, no el nombre que se ve.
+  ok(pedidosDet[0].grafias === 'PERNORD RICARD CHILE|PERNORD RICARD CHILE S A',
+     'con las grafías exactas de la fila: ' + pedidosDet[0].grafias);
+  ok(pedidosDet[0].desde === '2024-01-01' && pedidosDet[0].concepto === 'transferencias',
+     'y con el período y el concepto de la pantalla: ' + JSON.stringify(pedidosDet[0]));
+
+  ok(/PERNORD/.test(await pg.locator('#m-t').innerText()), 'el título es el cliente');
+  const msub = await pg.locator('#m-sub').innerText();
+  ok(/3 documento/.test(msub), 'con cuántos documentos: ' + msub);
+
+  // LA FRESCURA. El cold es una foto: sin esta línea alguien reporta esto como
+  // el dato vivo.
+  const fresco = await pg.locator('#m-fresco').innerText();
+  ok(/2026-10-05/.test(fresco), 'dice de cuándo es el estado: ' + fresco.slice(0, 60));
+  ok(/45 días/.test(fresco), 'y explica qué se refresca solo');
+
+  const cubos = await pg.locator('#m-cubos .cubo').allInnerTexts();
+  ok(cubos.length === 2, 'los cubos vacíos no se muestran: ' + cubos.length);
+  ok(/30/.test(cubos[0]) && /pendiente/.test(cubos[0]), 'el pendiente va primero: ' +
+     cubos[0].replace(/\n/g, ' '));
+  ok((await pg.locator('#m-cubos .cubo.pendiente').count()) === 1,
+     'y se pinta distinto, porque es lo que hay que gestionar');
+
+  const fil = await pg.locator('#m-tb tbody tr').count();
+  ok(fil === 3, 'la tabla trae los tres documentos: ' + fil);
+  const f1 = await pg.locator('#m-tb tbody tr').first().innerText();
+  // La etiqueta va en mayúsculas por CSS (text-transform): se compara sin caja.
+  ok(/4150412/.test(f1) && /pendiente/i.test(f1), 'con su folio y su estado: ' +
+     f1.replace(/\t/g, ' | '));
+  const cabDet = await pg.locator('#m-tb thead th').allInnerTexts();
+  ok(cabDet.some(t => /pendiente/i.test(t)), 'y hay columna de pendiente: ' +
+     JSON.stringify(cabDet));
+
+  await pg.keyboard.press('Escape');
+  await pg.waitForTimeout(150);
+  ok(await pg.locator('#modal').isHidden(), 'Esc lo cierra');
 
   console.log('\n-- la "i" explica qué lado se cuenta --');
   ok(await pg.locator('#h-ley').isHidden(), 'arranca cerrada');

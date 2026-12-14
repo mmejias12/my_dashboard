@@ -3953,13 +3953,20 @@ document.addEventListener('click', function(e){
     navDesde:'12-01', navHasta:'12-25',           // Navidad (MM-DD, inclusive)
     navFuerteDesde:'12-15', navFuerteHasta:'12-25',  // saludo y nevada
     anDesde:'12-26',  anHasta:'01-01',            // Año Nuevo
-    fondo:true,      // copos / chispas
-    luces:true,      // guirnalda bajo la barra (Navidad)
-    aviso:true,      // píldora central
-    gorro:true,      // gorro sobre la R
-    franja:true,     // franja de color al pie de la barra
-    arbol:true,      // árbol de pallets al pie de la barra lateral (Navidad)
-    estallido:true   // nevada o fuegos al ingresar (1 vez al día) y al hacer clic
+    /* El fondo y el estallido van SEPARADOS POR MODO desde el 14-dic-2026:
+       REDTEC pidió sacar la nieve de Navidad y los copos compartían
+       interruptor con las chispas doradas de Año Nuevo, así que apagarlo
+       entero se habría llevado también lo del 26-dic al 1-ene. Para
+       devolver la nieve basta poner en true los dos ...Nav. */
+    fondoNav:false,      // copos de Navidad — APAGADO a pedido del área
+    fondoAn:true,        // chispas doradas de Año Nuevo
+    luces:true,          // guirnalda bajo la barra (Navidad)
+    aviso:true,          // píldora central
+    gorro:true,          // gorro sobre la R
+    franja:true,         // franja de color al pie de la barra
+    arbol:true,          // árbol de pallets al pie de la barra lateral (Navidad)
+    estallidoNav:false,  // nevada al entrar y al hacer clic — APAGADO
+    estallidoAn:true     // fuegos artificiales de Año Nuevo
   };
 
   /* Árbol armado con pallets rojos: cinco pisos, luces y la R de REDTEC.
@@ -3978,6 +3985,10 @@ document.addEventListener('click', function(e){
   if (!MODO) return;
   var ES_NAV = MODO === 'nav';
   var FUERTE = ES_NAV ? dentro(NV.navFuerteDesde, NV.navFuerteHasta) : true;
+  /* Se resuelven UNA vez acá y no en cada uso: si cada punto preguntara por
+     su cuenta, apagar un modo obligaría a tocar tres lugares y uno se olvida. */
+  var FONDO     = ES_NAV ? NV.fondoNav     : NV.fondoAn;
+  var ESTALLIDO = ES_NAV ? NV.estallidoNav : NV.estallidoAn;
   /* En diciembre el año que se saluda es el SIGUIENTE; el 1 de enero, el
      que ya empezó. Calculado, nunca escrito a mano. */
   var ANIO = (hoy.getMonth() === 11) ? hoy.getFullYear()+1 : hoy.getFullYear();
@@ -3995,7 +4006,7 @@ document.addEventListener('click', function(e){
     if (getComputedStyle(bar).position === 'static') bar.style.position = 'relative';
 
     /* 1 · fondo */
-    if (NV.fondo && !reduce) pintarFondo();
+    if (FONDO && !reduce) pintarFondo();
 
     /* 2 · guirnalda de luces, sólo en Navidad */
     if (NV.luces && ES_NAV){
@@ -4012,7 +4023,7 @@ document.addEventListener('click', function(e){
 
     /* 3 · píldora */
     if (NV.aviso && FUERTE){
-      var clickeable = NV.estallido && !reduce;
+      var clickeable = ESTALLIDO && !reduce;
       var a = document.createElement('div');
       a.id = 'nv-aviso';
       if (clickeable){
@@ -4076,7 +4087,7 @@ document.addEventListener('click', function(e){
     }
 
     /* 6 · bienvenida, una vez al día */
-    if (NV.estallido && FUERTE && !reduce){
+    if (ESTALLIDO && FUERTE && !reduce){
       var clave = 'nv_bienvenida', hoyISO = hoy.getFullYear()+'-'+md, visto = null;
       try { visto = localStorage.getItem(clave); } catch(e){}
       if (visto !== hoyISO){

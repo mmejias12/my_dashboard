@@ -78,6 +78,11 @@ async function leerDia(container, fecha, opts) {
       // y el mapeo se puede corregir o sacar sin volver a tocar 1.372 archivos.
       etapas.aplicarAFila(o);
     }
+    // conMeta: devolver tambien CUANDO se escribio el blob. Lo pide la vista de
+    // detalle por cliente para poder declarar la frescura en pantalla: el cold
+    // es una foto, y un detalle que no dice de cuando es se reporta como si
+    // fuera el dato vivo. Es aditivo: sin la opcion, la forma de siempre.
+    if (opts && opts.conMeta) return { operaciones: arr, guardado: j._guardado || '' };
     return arr;
   } catch (e) {
     if (/BlobNotFound|ContainerNotFound|AuthenticationFailed/.test(e.message)) return null;

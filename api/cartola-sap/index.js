@@ -49,6 +49,15 @@ const CORS = {
 };
 
 function contenedor() { return process.env.OS_CARTOLA_CONTAINER || 'redtec-os-cartola'; }
+/*  EL DETALLE DIARIO VIVE EN OTRO BLOB, a proposito. `cartola-sap/` es lo que
+ *  SAP dice y se reconstruye desde SAP con el mismo resultado; el dia sale del
+ *  cold store, que es una foto movil. Separados, borrar `cartola-dias/`
+ *  devuelve la vista a grano semanal sin tocar la cartola. */
+function prefijoDias() {
+  const v = String(process.env.OS_CARTOLA_DIAS_PREFIJO || 'cartola-dias/');
+  return v.endsWith('/') ? v : v + '/';
+}
+
 function prefijo() {
   const v = String(process.env.OS_CARTOLA_SAP_PREFIJO || 'cartola-sap/');
   return v.endsWith('/') ? v : v + '/';
@@ -156,6 +165,41 @@ function resumen(filas) {
            neto: Math.round(clp), sin_uf: incompletos };
 }
 
+/*  La misma llave que escribe el armador de dias. Si las dos se separan, el
+ *  pegado falla en silencio y la pantalla vuelve a semana sin decir por que,
+ *  asi que la respuesta informa cuantas filas quedaron con dia. */
+function llaveFila(f) {
+  return [fecha10(f.periodoDesde), String(f.cardCode == null ? '' : f.cardCode),
+          String(f.itemCode == null ? '' : f.itemCode)].join('|');
+}
+
+/*  PEGAR LOS DIAS, VERIFICANDO.
+ *  Los dos blobs pueden quedar desfasados: la cartola se puede rehacer desde
+ *  SAP mientras el detalle diario sigue siendo el de antes. Un dia viejo
+ *  pegado a una semana nueva se veria perfectamente creible y estaria mal, asi
+ *  que antes de pegar se exige que los dias sumen EXACTAMENTE la cantidad y el
+ *  monto de la fila. Los que no cuadran se descartan y se cuentan. */
+function pegarDias(filas, blobsDias) {
+  const idx = Object.create(null);
+  for (const b of blobsDias) {
+    for (const f of (b && Array.isArray(b.filas) ? b.filas : [])) {
+      if (f && f.k && Array.isArray(f.dias)) idx[f.k] = f.dias;
+    }
+  }
+  let pegadas = 0, descartadas = 0;
+  for (const fila of filas) {
+    const dias = idx[llaveFila(fila)];
+    if (!dias || !dias.length) continue;
+    const cant = dias.reduce((a, d) => a + (Number(d.cantidad) || 0), 0);
+    const clp = dias.reduce((a, d) => a + (Number(d.netoCLP) || 0), 0);
+    if (cant !== (Number(fila.cantidad) || 0) ||
+        clp !== Math.round(Number(fila.netoCLP) || 0)) { descartadas++; continue; }
+    fila.dias = dias;
+    pegadas++;
+  }
+  return { pegadas, descartadas };
+}
+
 async function leerBlob(cc, ruta) {
   try {
     const buf = await cc.getBlobClient(ruta).downloadToBuffer();
@@ -208,6 +252,19 @@ module.exports = async function (context, req) {
     }
 
     const filas = filtrar(blobs, rango.d1, rango.d2);
+
+    /*  El detalle diario es OPCIONAL: que no exista no es un error, la vista
+     *  simplemente muestra la semana. `?dias=0` lo apaga sin desplegar nada. */
+    let dias = { pegadas: 0, descartadas: 0 };
+    if (String((req.query || {}).dias || '') !== '0') {
+      const prefD = prefijoDias();
+      // En paralelo: son blobs chicos y en serie agregarian una vuelta por mes
+      // a una respuesta que ya tiene su propio techo de 45 s.
+      const leidos = await Promise.all(meses.map(m => leerBlob(cc, prefD + m + '.json')));
+      const blobsDias = leidos.filter(Boolean);
+      if (blobsDias.length) dias = pegarDias(filas, blobsDias);
+    }
+
     const ef = rangoEfectivo(filas);
     const rs = resumen(filas);
 
@@ -227,7 +284,9 @@ module.exports = async function (context, req) {
         'X-Cartola-Clientes': String(rs.clientes),
         'X-Cartola-Neto-CLP': String(rs.neto),
         'X-Cartola-Sin-UF': String(rs.sin_uf),
-        'X-Cartola-Faltan': faltanDelRango.join(',')
+        'X-Cartola-Faltan': faltanDelRango.join(','),
+        'X-Cartola-Con-Dia': String(dias.pegadas),
+        'X-Cartola-Dia-Descartado': String(dias.descartadas)
       },
       body: JSON.stringify(filas)
     };
@@ -246,4 +305,4 @@ module.exports = async function (context, req) {
 module.exports._cliente = null;   // la prueba inyecta aca un storage de mentira
 module.exports._test = { esNoExiste, fecha10, leerRango, mesDe, mesAnterior,
                          mesesDelRango, solapa, filtrar, rangoEfectivo, resumen,
-                         contenedor, prefijo };
+                         contenedor, prefijo, prefijoDias, llaveFila, pegarDias };

@@ -253,6 +253,33 @@ th .fl{margin-left:5px;font-size:9px}
 </style>
 <style>
 /* ── lo propio de esta pantalla ───────────────────────────────────────── */
+/* el detalle de un cliente, documento por documento */
+.modal{position:fixed;inset:0;z-index:70;background:rgba(5,7,11,.74);display:flex;
+  align-items:center;justify-content:center;padding:24px}
+.modal[hidden]{display:none}
+.modal-caja{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  padding:18px;width:min(1240px,100%);max-height:90vh;display:flex;flex-direction:column;
+  box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.modal-cab{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.modal-cab>div:first-child{flex:1;min-width:0}
+.modal-cab h2{font-size:14.5px;margin-top:3px}
+.modal-sub{font-size:11.5px;color:var(--muted);font-family:var(--mono);margin-top:5px;
+  line-height:1.6;word-break:break-word}
+.modal-bot{display:flex;gap:8px;flex-shrink:0}
+.frescura{margin-top:12px;border-left:2px solid var(--warning);padding-left:10px;
+  font-size:11.5px;color:var(--text-2);line-height:1.55}
+.cubos{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.cubo{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
+  padding:9px 12px;min-width:120px}
+.cubo b{display:block;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}
+.cubo span{font-size:11px;color:var(--text-2)}
+.cubo i{display:block;font-size:10.5px;color:var(--muted);font-style:normal;margin-top:2px}
+.cubo.pendiente{border-color:rgba(250,178,25,.45);background:rgba(250,178,25,.07)}
+.cubo.anulada,.cubo.reversada{border-color:rgba(208,59,59,.4);background:rgba(208,59,59,.06)}
+.modal .tabla-caja{overflow:auto;flex:1;min-height:0;margin-top:13px}
+tbody tr.clic{cursor:pointer}
+tbody tr.clic:hover{background:var(--surface-2)}
+
 /* el selector de período */
 .rango{position:relative}
 .rango-btn{display:flex;align-items:center;gap:10px;background:var(--surface-3);
@@ -355,6 +382,26 @@ td.tot{font-weight:600}
     <div class="tabla-caja"><table id="tb"></table></div>
   </div>
 
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-caja" role="dialog" aria-modal="true" aria-labelledby="m-t">
+    <div class="modal-cab">
+      <div>
+        <span class="eyebrow">Detalle del cliente</span>
+        <h2 id="m-t">—</h2>
+        <div class="modal-sub" id="m-sub"></div>
+      </div>
+      <div class="modal-bot">
+        <button id="m-csv">Bajar para Excel</button>
+        <button id="m-cerrar" class="pri">Cerrar</button>
+      </div>
+    </div>
+    <p class="frescura" id="m-fresco"></p>
+    <div class="cubos" id="m-cubos"></div>
+    <div class="aviso" id="m-av"></div>
+    <div class="tabla-caja"><table id="m-tb"></table></div>
+  </div>
 </div>
 
 <div class="tip" id="tip"></div>
@@ -662,6 +709,11 @@ function pintarTabla() {
   var cuerpo = document.createElement('tbody');
   filas.forEach(function (f) {
     var r = document.createElement('tr');
+    // El total de arriba contesta "cuánto"; el clic contesta "qué", que es lo
+    // que se lleva a una reunión con el cliente.
+    r.className = 'clic';
+    r.title = 'Ver los documentos de ' + f.cliente;
+    r.addEventListener('click', function () { abrirCliente(f); });
     var td = document.createElement('td'); td.className = 'libre fija';
     var n = document.createElement('div'); n.textContent = f.cliente; td.appendChild(n);
     // Si se juntaron dos grafías, se dice: esconderlo haría dudar del total.
@@ -701,6 +753,198 @@ function pintarTabla() {
   cuerpo.appendChild(tr2);
   tb.appendChild(cuerpo);
 }
+
+/* El mismo armador de tablas que usa el historial de confirmaciones, copiado
+   tal cual para que las dos pantallas se vean y se comporten igual. */
+function tabla(el, cols, filas, fila, vacio, alClic, orden) {
+  el.textContent = '';
+  if (!filas.length) {
+    var cap = document.createElement('caption');
+    cap.className = 'vacio'; cap.textContent = vacio;
+    el.appendChild(cap);
+    return;
+  }
+  var thead = document.createElement('thead'), tr = document.createElement('tr');
+  cols.forEach(function (c, i) {
+    var th = document.createElement('th');
+    th.textContent = c.t;
+    var cl = [];
+    if (c.n) cl.push('n');
+    // ORDENAR POR COLUMNA. La flecha no es decoración: dice por cuál columna
+    // está ordenada la tabla y hacia dónde. Sin ella, el clic parece no hacer
+    // nada cuando el orden nuevo se parece al viejo.
+    if (orden && c.ord) {
+      cl.push('ord');
+      th.tabIndex = 0;
+      th.setAttribute('role', 'button');
+      if (orden.por === i) {
+        cl.push('act');
+        var fl = document.createElement('span');
+        fl.className = 'fl';
+        fl.textContent = orden.dir > 0 ? '\u25B2' : '\u25BC';
+        th.appendChild(fl);
+        th.setAttribute('aria-sort', orden.dir > 0 ? 'ascending' : 'descending');
+      }
+      var mover = function () { orden.alOrdenar(i); };
+      th.addEventListener('click', mover);
+      th.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); mover(); }
+      });
+    }
+    if (cl.length) th.className = cl.join(' ');
+    if (c.ancho) th.style.width = c.ancho;
+    tr.appendChild(th);
+  });
+  thead.appendChild(tr); el.appendChild(thead);
+  var tb = document.createElement('tbody');
+  filas.forEach(function (f) {
+    var r = document.createElement('tr');
+    if (alClic) { r.className = 'clic'; r.addEventListener('click', function () { alClic(f); }); }
+    fila(f).forEach(function (celda, i) {
+      var td = document.createElement('td');
+      if (cols[i].n) td.className = 'n';
+      if (cols[i].mono) td.className = 'mono';
+      if (cols[i].libre) td.className = 'libre';
+      if (celda && celda.nodeType) td.appendChild(celda);
+      else td.textContent = (celda === null || celda === undefined) ? '' : String(celda);
+      r.appendChild(td);
+    });
+    tb.appendChild(r);
+  });
+  el.appendChild(tb);
+}
+
+/* ── el detalle de un cliente ───────────────────────────────────────────────
+   Documento por documento, con su estado y lo que queda pendiente. Sale del
+   cold store, igual que el agregado: cero consultas a Redlink.
+
+   SE PIDE POR LAS GRAFÍAS EXACTAS de la fila, no por el nombre que se ve. La
+   fila del agregado ya resolvió qué grafías son el mismo cliente; mandar el
+   nombre suelto haría que el detalle y el total no cuadren, y entonces no se
+   le cree a ninguno de los dos. */
+var MFILAS = [], MCLI = '';
+var CUBOS = [['pendiente', 'pendiente'], ['confirmada', 'confirmado'],
+              ['anulada', 'anulado'], ['reversada', 'reversado'],
+              ['otro', 'otro estado'], ['sin-etapa', 'sin etapa']];
+
+function cerrarModal() { $('modal').hidden = true; }
+$('m-cerrar').addEventListener('click', cerrarModal);
+$('modal').addEventListener('click', function (ev) { if (ev.target === $('modal')) cerrarModal(); });
+document.addEventListener('keydown', function (ev) {
+  if (ev.key === 'Escape' && !$('modal').hidden) cerrarModal();
+});
+
+function decirModal(txt, clase) {
+  var e = $('m-av'); e.className = 'aviso ver ' + (clase || ''); e.textContent = txt;
+}
+
+async function abrirCliente(f) {
+  MFILAS = []; MCLI = f.cliente;
+  $('m-t').textContent = f.cliente;
+  $('m-sub').textContent = 'leyendo\u2026';
+  $('m-fresco').textContent = '';
+  $('m-cubos').textContent = '';
+  $('m-tb').textContent = '';
+  $('m-av').className = 'aviso'; $('m-av').textContent = '';
+  $('modal').hidden = false;
+  $('m-cerrar').focus();
+  try {
+    var u = '/api/detalle-cliente?desde=' + encodeURIComponent(S.datos.desde) +
+            '&hasta=' + encodeURIComponent(S.datos.hasta) +
+            '&concepto=' + encodeURIComponent($('concepto').value) +
+            '&grafias=' + encodeURIComponent((f.grafias || [f.cliente]).join('|'));
+    var r = await fetch(u, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    var j = await r.json();
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    if (!j.almacenamiento) { $('m-sub').textContent = '\u2014';
+      decirModal(j.aviso || 'no hay hist\u00f3rico configurado', 'ojo'); return; }
+    MFILAS = j.filas || [];
+    pintarDetalle(j);
+  } catch (e) {
+    $('m-sub').textContent = '\u2014';
+    decirModal('No se pudo leer el detalle (' + ((e && e.message) || e) + ').', 'err');
+  }
+}
+
+function pintarDetalle(j) {
+  $('m-sub').textContent = j.concepto + ' \u00b7 ' + j.desde + ' a ' + j.hasta +
+    ' \u00b7 ' + num(j.total) + ' documento(s)' +
+    (j.recortado ? ' (se muestran los ' + num((j.filas || []).length) + ' m\u00e1s nuevos)' : '');
+
+  // LA FRESCURA VA SIEMPRE Y ARRIBA. El cold es una foto: la ventana diaria
+  // refresca los \u00faltimos 45 d\u00edas y lo anterior queda como qued\u00f3 en la \u00faltima
+  // relectura. Sin esta l\u00ednea alguien reporta esto como el dato vivo.
+  var fr = (j.frescura || {}).masViejo || '';
+  $('m-fresco').textContent = fr
+    ? 'Estado al ' + String(fr).slice(0, 10) + ' para el d\u00eda m\u00e1s antiguo de este per\u00edodo. ' +
+      'Los \u00faltimos 45 d\u00edas se refrescan solos varias veces al d\u00eda; m\u00e1s atr\u00e1s el estado es ' +
+      'el de la \u00faltima relectura contra Redlink.'
+    : 'No se pudo determinar desde cu\u00e1ndo es este estado.';
+
+  var cajas = $('m-cubos');
+  cajas.textContent = '';
+  CUBOS.forEach(function (c) {
+    var d = (j.resumen || {})[c[0]];
+    if (!d || !d.operaciones) return;
+    var e = document.createElement('div');
+    e.className = 'cubo ' + c[0];
+    var b = document.createElement('b'); b.textContent = num(d.pendientes || d.confirmados || d.despachados);
+    var sp = document.createElement('span'); sp.textContent = 'pallets ' + c[1];
+    var i = document.createElement('i'); i.textContent = num(d.operaciones) + ' documento(s)';
+    e.appendChild(b); e.appendChild(sp); e.appendChild(i);
+    cajas.appendChild(e);
+  });
+
+  if ((j.faltantes || []).length) {
+    decirModal('Faltan ' + num(j.faltantes.length) + ' d\u00eda(s) sin agregado en el per\u00edodo: ' +
+               'no son d\u00edas sin movimiento, son d\u00edas de los que no tenemos el dato.', 'ojo');
+  }
+
+  tabla($('m-tb'),
+    [{ t: 'Requerida' }, { t: 'Pedido', mono: true }, { t: 'Cita', mono: true },
+     { t: 'Estado' }, { t: 'Despachado', n: true }, { t: 'Confirmado', n: true },
+     { t: 'Pendiente', n: true }, { t: 'Confirmado el' }, { t: 'Destino', libre: true }],
+    MFILAS,
+    function (x) {
+      return [x.fechaRequerida || '\u2014', x.folio, x.cita || '\u2014', chip(x),
+              num(x.despachada), num(x.confirmada), num(x.pendiente),
+              String(x.fechaConfirmacion || '').slice(0, 10) || '\u2014',
+              x.bodegaDestino || x.cliente || '\u2014'];
+    },
+    'sin documentos de este cliente en el per\u00edodo');
+}
+
+// El estado va como etiqueta y con el nombre REAL de la etapa en el t\u00edtulo: el
+// cubo agrupa decenas de nombres y a veces hay que saber cu\u00e1l era.
+function chip(x) {
+  var s = document.createElement('span');
+  s.className = 'et' + (x.estado === 'confirmada' ? ' igual'
+                      : x.estado === 'pendiente' ? ' mas' : ' menos');
+  s.textContent = x.estado;
+  s.title = x.etapa || '';
+  return s;
+}
+
+$('m-csv').addEventListener('click', function () {
+  if (!MFILAS.length) { decirModal('No hay filas que bajar.', 'ojo'); return; }
+  var cab = ['requerida', 'pedido', 'cita', 'estado', 'etapa', 'despachado',
+             'confirmado', 'pendiente', 'confirmado_el', 'destino'];
+  var lineas = [cab.join(';')];
+  MFILAS.forEach(function (x) {
+    lineas.push([x.fechaRequerida, x.folio, x.cita, x.estado, x.etapa, x.despachada,
+                 x.confirmada, x.pendiente, String(x.fechaConfirmacion || '').slice(0, 10),
+                 x.bodegaDestino]
+      .map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[;\r\n]/g, ' '); })
+      .join(';'));
+  });
+  var b = new Blob(['\ufeff' + lineas.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(b);
+  a.download = 'detalle-' + MCLI.replace(/[^A-Za-z0-9]+/g, '-') + '-' +
+               S.datos.desde + '-a-' + S.datos.hasta + '.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+});
 
 /* ── bajar ──────────────────────────────────────────────────────────────── */
 function csv() {

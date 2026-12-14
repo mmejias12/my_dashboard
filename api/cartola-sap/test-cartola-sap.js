@@ -188,7 +188,11 @@ async function llamar(query, porRuta, metodo) {
   cierto('las filas traen los campos que consume la pagina',
     cuerpo.every(x => 'cardCode' in x && 'netoCLP' in x));
   es('lee el mes anterior al rango',
-    r.pedidas, ['cartola-sap/2026-10.json', 'cartola-sap/2026-11.json']);
+    r.pedidas.filter(x => x.startsWith('cartola-sap/')),
+    ['cartola-sap/2026-10.json', 'cartola-sap/2026-11.json']);
+  es('y busca el detalle diario de los mismos meses',
+    r.pedidas.filter(x => x.startsWith('cartola-dias/')).sort(),
+    ['cartola-dias/2026-10.json', 'cartola-dias/2026-11.json']);
 
   es('declara la fuente', r.res.headers['X-Cartola-Fuente'], 'sap');
   es('declara el grano', r.res.headers['X-Cartola-Grano'], 'semanal');
@@ -254,6 +258,109 @@ async function llamar(query, porRuta, metodo) {
   cierto('nunca imprime el valor de OS_STORAGE_CONN',
     sinCom.indexOf('OS_STORAGE_CONN') >= 0 &&
     !/(context\.log|console)\.[a-z]*\([^)]*process\.env\.OS_STORAGE_CONN/.test(sinCom));
+
+  // ======================================================== detalle diario
+  /*  LA LLAVE TIENE QUE SER LA MISMA que escribe backfill/armar-detalle-diario.js.
+   *  Si las dos se separan, nada falla: simplemente no se pega nada y la
+   *  pantalla vuelve a semana sin decir por que. Por eso se fija aca el
+   *  literal, y el payload del armador declara el mismo texto. */
+  es('la llave de pegado es semana|cliente|concepto',
+    T.llaveFila({ periodoDesde: '2026-11-02', cardCode: 'C1', itemCode: 'SERV-EMISIONES' }),
+    '2026-11-02|C1|SERV-EMISIONES');
+  es('la llave tolera campos ausentes', T.llaveFila({ periodoDesde: '2026-11-02' }), '2026-11-02||');
+
+  const filaBase = () => ({ periodoDesde: '2026-11-02', periodoHasta: '2026-11-08',
+                            cardCode: 'C1', itemCode: 'SERV-EMISIONES',
+                            cantidad: 100, netoCLP: 100000 });
+  const diasOK = [{ fecha: '2026-11-03', cantidad: 60, netoCLP: 60000 },
+                  { fecha: '2026-11-05', cantidad: 40, netoCLP: 40000 }];
+
+  let fs1 = [filaBase()];
+  let rp = T.pegarDias(fs1, [{ filas: [{ k: '2026-11-02|C1|SERV-EMISIONES', dias: diasOK }] }]);
+  es('pega los dias cuando cuadran', rp, { pegadas: 1, descartadas: 0 });
+  es('y la fila queda con sus dias', fs1[0].dias.length, 2);
+
+  /*  LOS DOS BLOBS PUEDEN QUEDAR DESFASADOS: la cartola se rehace desde SAP y
+   *  el detalle diario sigue siendo el viejo. Un dia viejo pegado a una semana
+   *  nueva se ve creible y esta mal, asi que se verifica antes de pegar. */
+  fs1 = [filaBase()];
+  rp = T.pegarDias(fs1, [{ filas: [{ k: '2026-11-02|C1|SERV-EMISIONES',
+    dias: [{ fecha: '2026-11-03', cantidad: 60, netoCLP: 60000 }] }] }]);
+  es('descarta los dias cuya cantidad no da la semana', rp, { pegadas: 0, descartadas: 1 });
+  cierto('y la fila se queda sin dias', fs1[0].dias === undefined);
+
+  fs1 = [filaBase()];
+  rp = T.pegarDias(fs1, [{ filas: [{ k: '2026-11-02|C1|SERV-EMISIONES',
+    dias: [{ fecha: '2026-11-03', cantidad: 60, netoCLP: 60000 },
+            { fecha: '2026-11-05', cantidad: 40, netoCLP: 39999 }] }] }]);
+  es('descarta los dias cuya plata no da la semana', rp, { pegadas: 0, descartadas: 1 });
+
+  /*  El caso que separa los dos controles: la PLATA da justo y la CANTIDAD no.
+   *  Con un solo control esto pasaria, y la pantalla mostraria una semana cuyos
+   *  dias suman bien en pesos y mal en pallets. */
+  fs1 = [filaBase()];
+  rp = T.pegarDias(fs1, [{ filas: [{ k: '2026-11-02|C1|SERV-EMISIONES',
+    dias: [{ fecha: '2026-11-03', cantidad: 60, netoCLP: 60000 },
+            { fecha: '2026-11-05', cantidad: 41, netoCLP: 40000 }] }] }]);
+  es('descarta cuando la plata da pero la cantidad no', rp, { pegadas: 0, descartadas: 1 });
+
+  /*  Un detalle VACIO significa "no hay detalle para esta fila", no "hay un
+   *  detalle que no cuadra": no se cuenta como descartado. */
+  fs1 = [filaBase()];
+  rp = T.pegarDias(fs1, [{ filas: [{ k: '2026-11-02|C1|SERV-EMISIONES', dias: [] }] }]);
+  es('un detalle vacio no es un descarte', rp, { pegadas: 0, descartadas: 0 });
+
+  fs1 = [filaBase()];
+  rp = T.pegarDias(fs1, [{ filas: [{ k: 'otra|llave|distinta', dias: diasOK }] }]);
+  es('una llave que no calza no pega nada', rp, { pegadas: 0, descartadas: 0 });
+  rp = T.pegarDias([filaBase()], [{}]);
+  es('un blob de dias sin filas no revienta', rp, { pegadas: 0, descartadas: 0 });
+
+  // --- de punta a punta, con el blob de dias presente
+  const DIAS_BLOB = { mes: '2026-11', filas: [] };
+  for (const f of JSON.parse(JSON.stringify(BLOBS[1].filas || BLOBS[1]))) {
+    DIAS_BLOB.filas.push({ k: T.llaveFila(f), itemCode: f.itemCode,
+      dias: [{ fecha: f.periodoDesde, cantidad: f.cantidad, netoCLP: Math.round(f.netoCLP) }] });
+  }
+  const RUTAS2 = { 'cartola-sap/2026-10.json': BLOBS[0],
+                   'cartola-sap/2026-11.json': BLOBS[1],
+                   'cartola-dias/2026-11.json': DIAS_BLOB };
+  const rd = await llamar({ fechainicial: '2026-11-01', fechafinal: '2026-11-30' }, RUTAS2);
+  es('con detalle diario sigue respondiendo 200', rd.res.status, 200);
+  cierto('y declara cuantas filas quedaron con dia',
+    Number(rd.res.headers['X-Cartola-Con-Dia']) > 0);
+  es('ninguna descartada', rd.res.headers['X-Cartola-Dia-Descartado'], '0');
+  cierto('el cuerpo trae los dias', JSON.parse(rd.res.body).some(x => Array.isArray(x.dias)));
+
+  /*  Que el detalle diario NO exista es lo normal mientras no se arme, y no
+   *  puede ser un error: la vista muestra la semana y ya. */
+  const rs2 = await llamar({ fechainicial: '2026-11-01', fechafinal: '2026-11-30' },
+    { 'cartola-sap/2026-10.json': BLOBS[0], 'cartola-sap/2026-11.json': BLOBS[1] });
+  es('sin blob de dias responde 200 igual', rs2.res.status, 200);
+  es('y declara cero filas con dia', rs2.res.headers['X-Cartola-Con-Dia'], '0');
+  cierto('ninguna fila trae dias', !JSON.parse(rs2.res.body).some(x => 'dias' in x));
+
+  /*  Un mes con detalle y otro sin el: se pega lo que hay y no se rompe nada. */
+  const rMix = await llamar({ fechainicial: '2026-11-01', fechafinal: '2026-11-30' },
+    { 'cartola-sap/2026-10.json': BLOBS[0], 'cartola-sap/2026-11.json': BLOBS[1],
+      'cartola-dias/2026-11.json': DIAS_BLOB });
+  es('con un mes sin detalle diario sigue respondiendo 200', rMix.res.status, 200);
+  cierto('y pega el detalle del mes que si lo tiene',
+    Number(rMix.res.headers['X-Cartola-Con-Dia']) > 0);
+
+  /*  Interruptor para volver a semana sin desplegar nada. */
+  const rOff = await llamar({ fechainicial: '2026-11-01', fechafinal: '2026-11-30', dias: '0' }, RUTAS2);
+  es('con ?dias=0 no pega nada', rOff.res.headers['X-Cartola-Con-Dia'], '0');
+  es('y ni siquiera pide los blobs de dias',
+    rOff.pedidas.filter(x => x.startsWith('cartola-dias/')), []);
+
+  es('el prefijo de dias por defecto', (() => { const v = process.env.OS_CARTOLA_DIAS_PREFIJO;
+    delete process.env.OS_CARTOLA_DIAS_PREFIJO; const r = T.prefijoDias();
+    if (v !== undefined) process.env.OS_CARTOLA_DIAS_PREFIJO = v; return r; })(), 'cartola-dias/');
+  es('al prefijo de dias sin barra se le agrega', (() => { const v = process.env.OS_CARTOLA_DIAS_PREFIJO;
+    process.env.OS_CARTOLA_DIAS_PREFIJO = 'cartola-dias'; const r = T.prefijoDias();
+    if (v === undefined) delete process.env.OS_CARTOLA_DIAS_PREFIJO; else process.env.OS_CARTOLA_DIAS_PREFIJO = v;
+    return r; })(), 'cartola-dias/');
 
   console.log('\n' + ok + ' pruebas OK' + (mal ? '   ' + mal + ' FALLAN' : ''));
   process.exit(mal ? 1 : 0);

@@ -133,15 +133,73 @@ function rrhhWeb(cam) {
 
 /* ------------------------------------------------------------------ ICC -- */
 
-/*  El consumo por articulo y mes, con su descripcion. Son materiales, no
- *  personas: va completo. Se conserva el monto porque las unidades no son
- *  comparables entre familias —hay articulos en metros cubicos— y la plata es
- *  lo unico que se suma. */
+/*  NO TODA SALIDA DE MERCANCIA ES CONSUMO DE COMPONENTES, y confundirlo da un
+ *  total 245 millones mas alto. De los 180 codigos:
+ *    - 11111111110 es el PALLET TERMINADO: es el producto que sale, no un
+ *      insumo ($166.798.080 en 2026).
+ *    - los MOD-* dicen "COSTOS MO ATRIBUIDOS A ..." y son mano de obra: su
+ *      cantidad es cuantos pallets se intervinieron, o sea el DENOMINADOR del
+ *      indice, no consumo ($76.985.541).
+ *    - SERV-*, SERVICIO-*, TRANSP-* y REP-PAL-* son servicios internos
+ *      ($1.794.486).
+ *  Lo que queda son componentes: $2.502.242.331. La clase viaja en el dato para
+ *  que la pagina y el Excel usen ESTA regla y no cada uno la suya. */
+function claseItem(codigo) {
+  const c = String(codigo || '').trim().toUpperCase();
+  if (c.startsWith('MOD-FAB')) return 'fabricacion';
+  if (c.startsWith('MOD-REP')) return 'reparacion';
+  if (c.startsWith('REP-PAL')) return 'reparacion interna';
+  if (c.startsWith('SERV') || c.startsWith('TRANSP')) return 'servicio';
+  if (c === '11111111110-1' || c === '11111111110-2') return 'componente';
+  if (c.startsWith('11111111110')) return 'pallet';
+  return 'componente';
+}
+
+/*  La familia, para agrupar el gasto. La madera en METROS CUBICOS va aparte de
+ *  la madera en piezas: medido, los mismos cuatro articulos aparecen en las dos
+ *  unidades con las mismas medidas —~$178.000 el metro cubico contra ~$400 la
+ *  pieza— asi que lo mas probable es que sea la misma madera en dos etapas y
+ *  sumarlas cuente el gasto dos veces. Se separan para que se vea. */
+const FAMILIAS = [
+  ['21', 'Tablas'], ['23', 'Tablas'],
+  ['22', 'Tacos y varas'], ['24', 'Tacos y varas'],
+  ['30', 'Clavos'],
+  ['40', 'Pintura y tinta'], ['42', 'Pintura y tinta'],
+  ['47', 'Pintura y tinta'], ['48', 'Pintura y tinta'],
+  ['60', 'Insumos, repuestos y EPP']
+];
+
+function esM3(desc) {
+  const d = String(desc || '').toUpperCase();
+  return d.indexOf('(M3)') >= 0 || /\bM3\b/.test(d);
+}
+
+function familiaDe(codigo, desc) {
+  const c = String(codigo || '').trim().toUpperCase();
+  const k = claseItem(c);
+  if (k === 'pallet') return 'Pallet terminado';
+  if (k === 'fabricacion' || k === 'reparacion') return 'Mano de obra';
+  if (k === 'reparacion interna' || k === 'servicio') return 'Servicios internos';
+  if (c === '11111111110-1' || c === '11111111110-2') return 'Semielaborados';
+  for (const par of FAMILIAS) {
+    if (c.startsWith(par[0])) {
+      if (esM3(desc) && (par[1] === 'Tablas' || par[1] === 'Tacos y varas')) return par[1] + ' (en M3)';
+      return par[1];
+    }
+  }
+  return 'Otros';
+}
+
+/*  El consumo por articulo y mes, con su descripcion, su clase y su familia.
+ *  Son materiales, no personas: va completo. Se conserva el monto porque las
+ *  unidades no son comparables entre familias y la plata es lo unico que se
+ *  suma de verdad. */
 function iccWeb(cam) {
   const pi = (cam && cam.iccDetalle && cam.iccDetalle.porItem) || [];
   return {
     porItemMes: pi.map(r => ({
       item: r.item, mes: r.mes, descripcion: r.descripcion || '',
+      clase: claseItem(r.item), familia: familiaDe(r.item, r.descripcion),
       cantidad: num(r.cantidad), monto: num(r.monto), lineas: num(r.lineas)
     }))
   };
@@ -219,7 +277,12 @@ function main(argv) {
   console.log('  camiones         ' + out.camiones.porPatenteMes.length + ' cruces patente-mes de la flota');
   console.log('  rrhh             ' + out.rrhh.vigentes + ' vigentes · ' +
               Object.keys(out.rrhh.porArea).length + ' areas · ' + out.rrhh.tipos.length + ' tipos de ausencia');
+  const comp = out.icc.porItemMes.filter(r => r.clase === 'componente')
+    .reduce((a, r) => a + r.monto, 0);
+  const todo = out.icc.porItemMes.reduce((a, r) => a + r.monto, 0);
   console.log('  icc              ' + out.icc.porItemMes.length + ' cruces articulo-mes');
+  console.log('                   componentes $' + Math.round(comp).toLocaleString('es-CL') +
+              ' de $' + Math.round(todo).toLocaleString('es-CL') + ' de salidas totales');
   console.log('  campos prohibidos encontrados: 0');
   console.log('');
   console.log('  escrito ' + sal + '   ·  ' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' bytes');
@@ -230,6 +293,7 @@ function main(argv) {
 
 module.exports = {
   main, armar, camionesWeb, rrhhWeb, iccWeb, camposProhibidos, ultimoDia, num,
+  claseItem, familiaDe, esM3, FAMILIAS,
   args, PROHIBIDOS
 };
 

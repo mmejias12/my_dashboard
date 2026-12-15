@@ -120,6 +120,51 @@ es('el consumo viaja completo', OUT.icc.porItemMes.length, 1);
 es('con descripcion y monto',
    [OUT.icc.porItemMes[0].descripcion, OUT.icc.porItemMes[0].monto], ['TABLA SUPERFICIE', 32000]);
 
+console.log('\nNO TODA SALIDA ES CONSUMO DE COMPONENTES');
+/*  Este fue el defecto: la pagina sumaba los 180 codigos y daba 2.747.820.438,
+ *  cuando el consumo de componentes son 2.502.242.331. La diferencia son el
+ *  pallet terminado, la mano de obra y los servicios internos. */
+es('el pallet terminado no es componente', x.claseItem('11111111110'), 'pallet');
+/*  Pero los semielaborados SI: son piezas a medio armar que se consumen. */
+es('el semielaborado de piso si', x.claseItem('11111111110-1'), 'componente');
+es('el de superficie tambien', x.claseItem('11111111110-2'), 'componente');
+es('el modulo de armado es fabricacion', x.claseItem('MOD-FAB-PAL-ROJ'), 'fabricacion');
+es('el de reparacion es reparacion', x.claseItem('MOD-REP-PAL-ROJ TALCA'), 'reparacion');
+/*  REP-PAL-* son servicios internos a costo cero y podrian ser los mismos
+ *  pallets contados por otra via: no se mezclan con los modulos de mano de obra. */
+es('REP-PAL no se mezcla con la mano de obra', x.claseItem('REP-PAL-ROJOS'), 'reparacion interna');
+es('el servicio de chaflan es servicio', x.claseItem('SERV-CHAF-APR'), 'servicio');
+es('el transporte interplanta tambien', x.claseItem('TRANSP-INTERPLANTA-PALLETS'), 'servicio');
+es('una tabla es componente', x.claseItem('21111111110'), 'componente');
+es('un codigo vacio cae en componente', x.claseItem(''), 'componente');
+
+console.log('\nFAMILIAS Y LA MADERA EN DOS UNIDADES');
+es('la tabla por unidad', x.familiaDe('21111111110', 'TABLA SUPERFICIE 18 x 100 x 1000'), 'Tablas');
+/*  El mismo articulo en metros cubicos va a una familia aparte: si se sumaran,
+ *  la misma madera se contaria dos veces. */
+es('la misma tabla en M3 va aparte',
+   x.familiaDe('21114511110', 'TABLA SUPERFICIE 18 x 100 x 1000 (M3)'), 'Tablas (en M3)');
+es('la vara de taco en M3 tambien',
+   x.familiaDe('24112511110', 'VARAS DE TACO  90 x 100 x 3200 (M3)'), 'Tacos y varas (en M3)');
+/*  Un clavo en M3 no tiene sentido y no existe, pero si apareciera NO debe
+ *  inventarse una familia en M3: la separacion es solo para la madera. */
+es('un clavo no se separa por M3', x.familiaDe('30114001110', 'ROLLO CLAVO (M3)'), 'Clavos');
+es('la tinta', x.familiaDe('47114211110', 'TINTA PALLETS ROJO REDTEC'), 'Pintura y tinta');
+es('el gas licuado es insumo', x.familiaDe('60018000491', 'GAS LICUADO'), 'Insumos, repuestos y EPP');
+es('el pallet terminado tiene su propia familia',
+   x.familiaDe('11111111110', 'PALLET REDTEC ROJO'), 'Pallet terminado');
+es('la mano de obra tambien', x.familiaDe('MOD-REP-PAL-ROJ', 'COSTOS MO'), 'Mano de obra');
+es('los servicios tambien', x.familiaDe('SERV-CHAF-APR', '(INTERNO)'), 'Servicios internos');
+es('un codigo desconocido cae en Otros', x.familiaDe('99999', 'ALGO'), 'Otros');
+cierto('esM3 reconoce el parentesis', x.esM3('TABLA (M3)'));
+cierto('y la palabra suelta', x.esM3('TABLA EN M3'));
+cierto('pero no una palabra que la contenga', !x.esM3('TABLA M30 x 20'));
+cierto('ni una descripcion vacia', !x.esM3(''));
+
+console.log('\nLA CLASE VIAJA EN EL DATO');
+cierto('cada cruce trae su clase', OUT.icc.porItemMes.every(function(r){ return !!r.clase; }));
+cierto('y su familia', OUT.icc.porItemMes.every(function(r){ return !!r.familia; }));
+
 console.log('\nFECHAS Y NUMEROS');
 es('ultimo dia de un mes de 31', x.ultimoDia('2026-01'), '2026-01-31');
 es('ultimo dia de febrero', x.ultimoDia('2026-02'), '2026-02-28');

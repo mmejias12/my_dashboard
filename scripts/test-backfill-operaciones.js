@@ -347,6 +347,80 @@ async function correr(B) {
     igual([r.conservadas, r.movidas], [1, 1]);
   });
 
+  /* ---- a quien avisarle: el cliente de cada cambio ---------------------- */
+
+  await prueba('K01 el cliente sale del origen salvo en emisiones', () => {
+    // transferencia cliente -> retail: ningun lado es REDTEC, gana el origen
+    igual(B.clienteDe({ clienteOrigenStr: 'KUNSTMANN', clienteDestinoStr: 'WALMART CD' }), 'KUNSTMANN');
+    // retiro: el destino es REDTEC
+    igual(B.clienteDe({ clienteOrigenStr: 'HALEON', clienteDestinoStr: 'REDTEC S.A.' }), 'HALEON');
+    // emision: el origen es REDTEC, el cliente es el destino
+    igual(B.clienteDe({ clienteOrigenStr: 'REDTEC S.A.', clienteDestinoStr: 'QUINTA' }), 'QUINTA');
+    // relocalizacion interna: los dos son REDTEC, gana el origen
+    igual(B.clienteDe({ clienteOrigenStr: 'REDTEC PLANTA', clienteDestinoStr: 'REDTEC TALCA' }), 'REDTEC PLANTA');
+  });
+
+  await prueba('K02 el cliente tolera filas sin nombre', () => {
+    igual(B.clienteDe({}), '(sin cliente)');
+    igual(B.clienteDe(null), '(sin cliente)');
+    igual(B.clienteDe({ clienteOrigenStr: '  ', clienteDestinoStr: 'CAMBIASO' }), 'CAMBIASO');
+    igual(B.clienteDe({ clienteOrigenStr: 'REDTEC S.A.', clienteDestinoStr: '' }), 'REDTEC S.A.');
+  });
+
+  await prueba('K03 la fusion cuenta los cambios por cliente', () => {
+    const prev = [
+      op(1, '2024-03-01', { clienteOrigenStr: 'KUNSTMANN', etapaOperacion: 'Pendiente de Confirmacion' }),
+      op(2, '2024-03-01', { clienteOrigenStr: 'KUNSTMANN', etapaOperacion: 'Pendiente de Confirmacion' }),
+      op(3, '2024-03-01', { clienteOrigenStr: 'HALEON',    etapaOperacion: 'Pendiente de Confirmacion' })
+    ];
+    const nue = [
+      op(1, '2024-03-01', { clienteOrigenStr: 'KUNSTMANN', etapaOperacion: 'Transferencia Anulada' }),
+      op(2, '2024-03-01', { clienteOrigenStr: 'KUNSTMANN', etapaOperacion: 'Transferencia Confirmada', cantidadConfirmada: 7 }),
+      op(3, '2024-03-01', { clienteOrigenStr: 'HALEON',    etapaOperacion: 'Pendiente de Confirmacion' })
+    ];
+    const r = B.fusionarDia(prev, nue, new Set(['1', '2', '3']));
+    igual(r.porCliente.KUNSTMANN, { etapa: 2, cantidad: 1 }, 'dos de etapa y una de cantidad:');
+    cierto(!('HALEON' in r.porCliente), 'el que no cambio no aparece');
+  });
+
+  await prueba('K04 el cliente se toma de la fila nueva, no de la guardada', () => {
+    // Si el maestro corrigio el nombre, el que vale es el que Redlink dice HOY.
+    const r = B.fusionarDia(
+      [op(1, '2024-03-01', { clienteOrigenStr: 'KUNSTMAN',  etapaOperacion: 'Pendiente de Confirmacion' })],
+      [op(1, '2024-03-01', { clienteOrigenStr: 'KUNSTMANN', etapaOperacion: 'Transferencia Anulada' })],
+      new Set(['1']));
+    cierto('KUNSTMANN' in r.porCliente, 'usa el nombre nuevo');
+    cierto(!('KUNSTMAN' in r.porCliente), 'no el viejo');
+    igual(r.muestra[0].cliente, 'KUNSTMANN', 'y la muestra tambien lo lleva');
+  });
+
+  await prueba('K05 el resumen ordena por cuanto se movio cada cliente', () => {
+    const r = B.resumenClientes({
+      CHICO: { etapa: 1, cantidad: 0 },
+      GRANDE: { etapa: 5, cantidad: 4 },
+      MEDIO: { etapa: 2, cantidad: 1 }
+    });
+    igual(r.lista.map(c => c.nombre), ['GRANDE', 'MEDIO', 'CHICO']);
+    igual(r.lista[0].total, 9, 'el total suma etapa y cantidad:');
+    igual(r.resto, 0);
+  });
+
+  await prueba('K06 empate: alfabetico, para que dos corridas impriman igual', () => {
+    const r = B.resumenClientes({ ZETA: { etapa: 1, cantidad: 1 }, ALFA: { etapa: 1, cantidad: 1 } });
+    igual(r.lista.map(c => c.nombre), ['ALFA', 'ZETA']);
+  });
+
+  await prueba('K07 el resumen corta en el tope y dice cuantos quedaron fuera', () => {
+    const m = {};
+    for (let i = 1; i <= 12; i++) m['C' + (i < 10 ? '0' : '') + i] = { etapa: 20 - i, cantidad: 0 };
+    const r = B.resumenClientes(m);
+    igual(r.lista.length, 8, 'muestra ocho por omision:');
+    igual(r.resto, 4, 'y avisa de los otros cuatro:');
+    igual(B.resumenClientes(m, 3).resto, 9, 'con tope propio:');
+    igual(B.resumenClientes({}).lista, [], 'sin clientes, vacio');
+    igual(B.resumenClientes(null).resto, 0, 'y tolera nulo');
+  });
+
   /* ---- la guarda del modo ---------------------------------------------- */
 
   await prueba('G01 cuenta los dias del rango con los dos extremos', () => {
@@ -439,7 +513,15 @@ const MUTACIONES = [
   ['M26 los dias del rango no cuentan el ultimo',  /return Math\.round\(\(d1 - d0\) \/ 86400000\) \+ 1;/, 'return Math.round((d1 - d0) / 86400000);'],
   ['M27 un rango al reves cuenta negativo',        /if \(!isFinite\(d0\) \|\| !isFinite\(d1\) \|\| d1 < d0\) return 0;/, 'if (!isFinite(d0) || !isFinite(d1)) return 0;'],
   ['M28 el motivo no dice como seguir',            /'  Para reprocesar sin perder nada:  --fusionar     \(conserva lo que el origen ya no trae\)\\n' \+/, "'' +"],
-  ['M20 el peso de los tramos no se suma',         /    bytes    \+= \(r && r\.bytes\)    \|\| 0;/, '    bytes = (r && r.bytes) || 0;']
+  ['M20 el peso de los tramos no se suma',         /    bytes    \+= \(r && r\.bytes\)    \|\| 0;/, '    bytes = (r && r.bytes) || 0;'],
+  ['M29 el cliente es siempre el origen',          /  if \(o && !esRedtec\(o\)\) return o;\n  if \(d && !esRedtec\(d\)\) return d;/, '  if (o) return o;\n  if (d) return d;'],
+  ['M30 el cliente es siempre el destino',         /  if \(o && !esRedtec\(o\)\) return o;/, '  if (d && !esRedtec(d)) return d;\n  if (o && !esRedtec(o)) return o;'],
+  ['M31 cuenta por cliente filas que no cambiaron', /      if \(c\.etapa \|\| c\.cantidad\) \{\n        \/\/ El cliente se toma/, '      if (true) {\n        // El cliente se toma'],
+  ['M32 el cliente sale de la fila guardada',      /        const cl = clienteDe\(nueva\);/, '        const cl = clienteDe(f);'],
+  ['M33 el resumen por cliente ordena al reves',   /\}\)\)\.sort\(\(a, b\) => b\.total - a\.total \|\| a\.nombre\.localeCompare\(b\.nombre\)\);/, '})).sort((a, b) => a.total - b.total);'],
+  ['M34 el empate no desempata alfabetico',        / \|\| a\.nombre\.localeCompare\(b\.nombre\)\);/, ');'],
+  ['M35 el resumen no corta en el tope',           /return \{ lista: todos\.slice\(0, n\), resto: Math\.max\(0, todos\.length - n\) \};/, 'return { lista: todos, resto: 0 };'],
+  ['M36 la cuenta por cliente no se acumula',      /        if \(c\.etapa\)    acc\.etapa\+\+;\n        if \(c\.cantidad\) acc\.cantidad\+\+;/, '        acc.etapa = 0; acc.cantidad = 0;']
 ];
 
 async function mutar() {

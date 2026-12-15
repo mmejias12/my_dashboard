@@ -59,6 +59,28 @@ const MUTACIONES = [
    "    const k = (e && (e.area1 || e.departmentName)) || '(sin área)';",
    "    const k = (e && e.area1) || '';"],
 
+  /* ── la clasificacion del ICC, que es el defecto que se corrigio ── */
+  ['el pallet terminado vuelve a contarse como componente',
+   "  if (c.startsWith('11111111110')) return 'pallet';", "  ;"],
+  ['el semielaborado deja de ser componente',
+   "  if (c === '11111111110-1' || c === '11111111110-2') return 'componente';", "  ;"],
+  ['la mano de obra se cuenta como componente',
+   "  if (c.startsWith('MOD-FAB')) return 'fabricacion';\n  if (c.startsWith('MOD-REP')) return 'reparacion';", "  ;"],
+  ['la reparacion interna se mezcla con la mano de obra',
+   "  if (c.startsWith('REP-PAL')) return 'reparacion interna';", "  if (c.startsWith('REP-PAL')) return 'reparacion';"],
+  ['los servicios se cuentan como componente',
+   "  if (c.startsWith('SERV') || c.startsWith('TRANSP')) return 'servicio';", "  ;"],
+  ['la madera en M3 se suma con la madera en piezas',
+   "      if (esM3(desc) && (par[1] === 'Tablas' || par[1] === 'Tacos y varas')) return par[1] + ' (en M3)';",
+   "      ;"],
+  ['la separacion en M3 se aplica a cualquier familia',
+   "      if (esM3(desc) && (par[1] === 'Tablas' || par[1] === 'Tacos y varas')) return par[1] + ' (en M3)';",
+   "      if (esM3(desc)) return par[1] + ' (en M3)';"],
+  ['esM3 acepta cualquier palabra que empiece con M3',
+   "  return d.indexOf('(M3)') >= 0 || /\\bM3\\b/.test(d);", "  return d.indexOf('M3') >= 0;"],
+  ['la clase no viaja en el dato',
+   "      clase: claseItem(r.item), familia: familiaDe(r.item, r.descripcion),", "      "],
+
   /* ── fechas y numeros ── */
   ['el ultimo dia del mes se escribe fijo en 30',
    "  return mes + '-' + String(new Date(Date.UTC(a, m, 0)).getUTCDate()).padStart(2, '0');",

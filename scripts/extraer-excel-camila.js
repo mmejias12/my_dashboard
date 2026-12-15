@@ -38,8 +38,10 @@
  *  USO
  *      node scripts/extraer-excel-camila.js
  *      node scripts/extraer-excel-camila.js --desde=2026-01 --hasta=2026-12
- *      node scripts/extraer-excel-camila.js --icc     (lee y agrega las lineas
- *                                                      de bodega: ~3,8 MB x mes)
+ *      node scripts/extraer-excel-camila.js --icc=inventorygenexits/
+ *          Lee y agrega un prefijo del contenedor de SAP, mes a mes, y dice
+ *          que ItemCodes viven ahi. Sin valor usa lineasbod/, que YA SE MIDIO
+ *          y trae un solo articulo (el pallet rojo): no sirve para el ICC.
  *      node scripts/extraer-excel-camila.js --salida=data/excel-camila.json
  * ------------------------------------------------------------------------- */
 
@@ -191,6 +193,16 @@ async function traerRRHH(svc, meses) {
     });
   }
   return out;
+}
+
+/*  Que prefijo leer: el que pidio el usuario con --icc=<prefijo>, o el que se
+ *  encontro listando el contenedor. `--icc` a secas llega como true, que NO es
+ *  un prefijo: si se pasara tal cual, la clave del blob quedaria "true2026-01".
+ *  Se normaliza la barra final, porque la clave se arma concatenando. */
+function prefijoICC(pedido, hallado) {
+  const p = typeof pedido === 'string' && pedido ? pedido : (hallado || '');
+  if (!p) return '';
+  return /\/$/.test(p) ? p : p + '/';
 }
 
 /*  La flota propia: las patentes que viajan CON capacidad, agregadas por
@@ -476,16 +488,26 @@ async function main(argv) {
 
   //  Las lineas de verdad solo se leen si se piden: son ~3,8 MB por mes.
   let iccDetalle = null;
-  if (o.icc && icc.prefijo_lineas) {
+  if (o.icc) {
+    //  MEDIDO el 15-12-2026: lineasbod/ NO es consumo de componentes. Trae un
+    //  solo ItemCode, 11111111110, que es el pallet rojo, con tipo/desde/hacia:
+    //  son los movimientos de bin del pallet, la extraccion de M3DATA. El
+    //  consumo de tablas, tacos, clavos y pintura no esta en ese prefijo. Por
+    //  eso el prefijo se pasa por parametro: para poder apuntar al que sea sin
+    //  volver a suponer que el nombre dice lo que hay adentro.
+    const pref = prefijoICC(o.icc, icc.prefijo_lineas);
+    if (!pref) {
+      console.log('       no hay prefijo que leer; pasa --icc=<prefijo>/');
+    } else {
     console.log('');
-    console.log('[4/4] ICC: leyendo y agregando las lineas de bodega');
-    iccDetalle = await agregarICC(svc, meses, icc.prefijo_lineas);
+    console.log('[4/4] leyendo y agregando el prefijo ' + pref);
+    iccDetalle = await agregarICC(svc, meses, pref);
     console.log('       arreglo: ' + (iccDetalle.clave_arreglo || '-'));
     console.log('       campos usados: ' + JSON.stringify(iccDetalle.usando || {}));
     if (iccDetalle.campos) {
       console.log('       campos que trae la linea:');
       for (const c of iccDetalle.campos.slice(0, 40))
-        console.log('         ' + c.campo + ' (' + c.con_valor + ')');
+        console.log('         ' + c.campo.padEnd(22) + c.en + ' de ' + c.de + ' filas');
     }
     for (const m of iccDetalle.meses)
       console.log('       ' + m.mes + '  filas=' + (m.filas == null ? '-' : m.filas) +
@@ -502,6 +524,11 @@ async function main(argv) {
                   (d ? '   ' + d : ''));
     }
     console.log('       items distintos: ' + Object.keys(porItem).length);
+    if (Object.keys(porItem).length <= 2) {
+      console.log('       OJO: con uno o dos items esto NO es consumo de');
+      console.log('            componentes, es el movimiento de un articulo.');
+    }
+    }
   } else if (!o.icc) {
     console.log('       (las lineas no se leyeron: agrega --icc para bajarlas y agregarlas)');
   }
@@ -526,5 +553,5 @@ if (require.main === module) {
 
 module.exports = {
   main, mesesEntre, ultimoDia, esNoExiste, fecha10, camposDe, valoresDe, num,
-  campoTipoAusencia, primerCampo, arregloDeLineas, flotaDe
+  campoTipoAusencia, primerCampo, arregloDeLineas, flotaDe, prefijoICC
 };

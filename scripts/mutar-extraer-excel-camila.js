@@ -86,7 +86,15 @@ const MUTACIONES = [
    "  return Object.values(flota).sort((x, y) => y.pallets - x.pallets ||\n                                             (x.patente < y.patente ? -1 : 1));",
    "  return Object.values(flota).sort((x, y) => y.pallets - x.pallets);"],
   ['una capacidad en 0 entra a la flota',
-   "    if (!r || !r.capacidad) continue;", "    if (!r || r.capacidad == null) continue;"]
+   "    if (!r || !r.capacidad) continue;", "    if (!r || r.capacidad == null) continue;"],
+  ['--icc a secas se concatena como si fuera un prefijo',
+   "  const p = typeof pedido === 'string' && pedido ? pedido : (hallado || '');",
+   "  const p = pedido || hallado || '';"],
+  ['el prefijo se usa sin normalizar la barra final',
+   "  return /\\/$/.test(p) ? p : p + '/';", "  return p;"],
+  ['un --icc vacio tapa el prefijo encontrado',
+   "  const p = typeof pedido === 'string' && pedido ? pedido : (hallado || '');",
+   "  const p = typeof pedido === 'string' ? pedido : (hallado || '');"]
 ];
 
 const original = fs.readFileSync(FUENTE, 'utf8');

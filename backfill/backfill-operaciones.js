@@ -383,6 +383,11 @@ if (require.main === module) (async () => {
       conservadas += fus.conservadas; movidas += fus.movidas;
       agregadas   += fus.agregadas;   refrescadas += fus.refrescadas;
       cambioEtapa += fus.cambioEtapa; cambioCantidad += fus.cambioCantidad;
+      // Se declaraba y se imprimía, pero nadie lo subía: el resumen decía
+      // "589.578 conservadas en 0 día(s)", que se contradice solo y hace dudar
+      // de si la fusión conservó algo. Lo destapó el refresco acotado a un bp,
+      // donde conservar es la regla y no la excepción.
+      if (fus.conservadas) diasConservando++;
       if (fus.cambioEtapa || fus.cambioCantidad) {
         diasConCambio++;
         if (muestras.length < 10) muestras.push({ fecha: f, casos: fus.muestra });

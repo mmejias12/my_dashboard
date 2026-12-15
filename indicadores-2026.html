@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indicadores 2026 · REDTEC</title>
+<!--
+  indicadores-2026.html  ·  consulta de indicadores por rango de fechas
+
+  DE DONDE SALE CADA COSA
+    data/stock-clientes.json    pool y stock por cliente     (serie diaria)
+    data/stock-retail.json      retailers y su stock         (serie diaria)
+    data/planta.json            stock de planta por bodega   (serie diaria)
+    data/indicadores-extra.json camiones, dotacion e ICC     (mensual)
+  Los tres primeros los regenera el cierre diario. El cuarto lo arma
+  scripts/armar-indicadores-web.js y va AGREGADO: no lleva nombres ni RUT.
+
+  COMO SE FECHA LA SERIE POR SOCIO
+  Cada socio trae `serie` como pares [indice, valor]. MEDIDO el 15-12-2026
+  contra la extraccion de SAP: el indice es la cantidad de dias desde el
+  2026-01-01, o sea indice N = 2026-01-01 + N dias. Comprobado en cinco
+  clientes: Colgate 100%, Cleaner 100%, Ballerina 99%, Demaria 99%, Cambiaso
+  91%. NO es la posicion dentro de `dias`, porque a ese arreglo le falta el
+  2026-09-19 y todo quedaria corrido un dia desde septiembre.
+
+  NIVELES Y FLUJOS NO SE TRATAN IGUAL
+  El stock es un NIVEL: sobre un rango se muestra apertura, cierre y cambio,
+  nunca una suma, porque sumar stock de dias distintos no significa nada. El
+  consumo, los pallets movidos y las ausencias son FLUJOS: esos si se suman.
+-->
+<style>
+  :root{
+    --fondo:#0f1419; --panel:#161d26; --panel2:#1c2531; --borde:#2a3644;
+    --texto:#e6edf3; --suave:#8b9bb0; --acento:#4a9eff; --ok:#3fb950;
+    --ojo:#d29922; --malo:#f85149;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--fondo);color:var(--texto);
+       font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{background:var(--panel);border-bottom:1px solid var(--borde);padding:18px 24px}
+  h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+  .corte{color:var(--suave);font-size:13px;margin-top:4px}
+  .barra{background:var(--panel2);border-bottom:1px solid var(--borde);
+         padding:14px 24px;display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;
+         position:sticky;top:0;z-index:5}
+  .campo{display:flex;flex-direction:column;gap:5px}
+  .campo label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--suave)}
+  input[type=date],select{background:var(--fondo);color:var(--texto);
+       border:1px solid var(--borde);border-radius:6px;padding:7px 10px;font-size:14px}
+  button{background:var(--acento);color:#0b1117;border:0;border-radius:6px;
+         padding:9px 16px;font-size:14px;font-weight:600;cursor:pointer}
+  button.sec{background:transparent;color:var(--texto);border:1px solid var(--borde);font-weight:500}
+  button:disabled{opacity:.5;cursor:default}
+  main{padding:24px;max-width:1400px}
+  section{background:var(--panel);border:1px solid var(--borde);border-radius:10px;
+          margin-bottom:20px;overflow:hidden}
+  section>h2{margin:0;padding:14px 18px;font-size:15px;font-weight:600;
+             border-bottom:1px solid var(--borde);display:flex;justify-content:space-between;
+             align-items:center;gap:12px}
+  section>h2 .nota{font-size:12px;font-weight:400;color:var(--suave)}
+  .tabla{overflow:auto;max-height:460px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:7px 12px;text-align:right;border-bottom:1px solid var(--borde);
+        white-space:nowrap}
+  th{position:sticky;top:0;background:var(--panel2);font-weight:600;font-size:11px;
+     text-transform:uppercase;letter-spacing:.04em;color:var(--suave);z-index:1}
+  td:first-child,th:first-child{text-align:left}
+  tr:hover td{background:var(--panel2)}
+  tfoot td{font-weight:700;background:var(--panel2);position:sticky;bottom:0}
+  .pos{color:var(--ok)} .neg{color:var(--malo)}
+  .aviso{padding:14px 18px;color:var(--ojo);font-size:13px;line-height:1.6;
+         border-bottom:1px solid var(--borde);background:rgba(210,153,34,.07)}
+  .vacio{padding:28px 18px;color:var(--suave);text-align:center}
+  #estado{color:var(--suave);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Indicadores 2026</h1>
+  <div class="corte" id="corte">cargando…</div>
+</header>
+
+<div class="barra">
+  <div class="campo"><label for="desde">Desde</label><input type="date" id="desde"></div>
+  <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+  <div class="campo"><label for="vista">Mostrar</label>
+    <select id="vista">
+      <option value="todo">Todo</option>
+      <option value="pool">Pool de pallets</option>
+      <option value="clientes">Clientes</option>
+      <option value="retail">Retailers</option>
+      <option value="planta">Planta por bodega</option>
+      <option value="camiones">Camiones</option>
+      <option value="rrhh">Dotación</option>
+      <option value="icc">ICC componentes</option>
+    </select>
+  </div>
+  <button id="aplicar">Aplicar</button>
+  <button class="sec" id="excel" disabled>Descargar Excel</button>
+  <span id="estado"></span>
+</div>
+
+<main id="main"></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+'use strict';
+
+/*  El indice de la serie por socio son dias desde esta fecha. Medido, no
+ *  supuesto: ver el comentario de la cabecera. */
+var BASE = '2026-01-01';
+
+var D = { clientes:null, retail:null, planta:null, extra:null };
+var SEC = [];           // lo que se dibujo, para que el Excel use lo mismo
+var $ = function(id){ return document.getElementById(id); };
+
+function mil(n){
+  var v = Math.round(Number(n) || 0);
+  return v.toLocaleString('es-CL');
+}
+function dec(n, d){
+  var v = Number(n) || 0;
+  return v.toLocaleString('es-CL', { minimumFractionDigits: d||0, maximumFractionDigits: d||0 });
+}
+function dias(a, b){
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+}
+function fechaDeIndice(n){
+  var t = Date.parse(BASE + 'T00:00:00Z') + n * 86400000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/*  El valor de un socio en una fecha: el ultimo punto de su serie en esa fecha
+ *  o antes. Si no hay ninguno, vale su `partida`, que es el saldo con que
+ *  entro al anio. Arrastrar el ultimo conocido es lo correcto para un nivel:
+ *  un dia sin movimiento no es un dia en cero. */
+function valorEn(socio, fecha){
+  var ser = socio.serie || [];
+  var idx = dias(BASE, fecha);
+  var v = null;
+  for (var i = 0; i < ser.length; i += 2){
+    if (ser[i] <= idx) v = ser[i+1]; else break;
+  }
+  return v === null ? (Number(socio.partida) || 0) : v;
+}
+
+/*  Un nivel sobre un rango: la apertura es el cierre del dia ANTERIOR al
+ *  desde, porque el cierre de un dia es la apertura del siguiente. */
+function nivelEnRango(socio, desde, hasta){
+  var anterior = fechaDeIndice(dias(BASE, desde) - 1);
+  var ap = valorEn(socio, anterior);
+  var ci = valorEn(socio, hasta);
+  /*  El minimo y el maximo del rango tienen que incluir el valor ARRASTRADO
+   *  desde antes del desde, no solo los dias con medicion. Un cliente que
+   *  estuvo en cero hasta marzo tiene minimo 0 en el rango del anio, aunque su
+   *  primer punto de serie valga 540: los dias de enero y febrero tambien son
+   *  dias del rango y en esos tenia cero. */
+  var min = ap, max = ap;
+  var ser = socio.serie || [];
+  var i0 = dias(BASE, desde), i1 = dias(BASE, hasta);
+  for (var i = 0; i < ser.length; i += 2){
+    if (ser[i] >= i0 && ser[i] <= i1){
+      if (ser[i+1] < min) min = ser[i+1];
+      if (ser[i+1] > max) max = ser[i+1];
+    }
+  }
+  return { apertura: ap, cierre: ci, cambio: ci - ap, minimo: min, maximo: max };
+}
+
+function enRango(d, desde, hasta){ return d >= desde && d <= hasta; }
+function mesEnRango(m, desde, hasta){
+  return m >= desde.slice(0,7) && m <= hasta.slice(0,7);
+}
+
+/* ------------------------------------------------------------- dibujar -- */
+
+function tabla(cols, filas, pie){
+  var h = '<div class="tabla"><table><thead><tr>';
+  cols.forEach(function(c){ h += '<th>' + c + '</th>'; });
+  h += '</tr></thead><tbody>';
+  if (!filas.length) h += '<tr><td colspan="' + cols.length + '" class="vacio">Sin datos en el rango</td></tr>';
+  filas.forEach(function(f){
+    h += '<tr>';
+    f.forEach(function(v, i){
+      var cls = '';
+      if (i > 0 && typeof v === 'number') cls = v > 0 ? ' class="pos"' : (v < 0 ? ' class="neg"' : '');
+      h += '<td' + cls + '>' + (typeof v === 'number' ? mil(v) : (v === null ? '' : v)) + '</td>';
+    });
+    h += '</tr>';
+  });
+  h += '</tbody>';
+  if (pie){
+    h += '<tfoot><tr>';
+    pie.forEach(function(v){ h += '<td>' + (typeof v === 'number' ? mil(v) : (v||'')) + '</td>'; });
+    h += '</tr></tfoot>';
+  }
+  return h + '</table></div>';
+}
+
+function seccion(id, titulo, nota, cols, filas, pie, aviso){
+  SEC.push({ id:id, titulo:titulo, cols:cols, filas:filas, pie:pie });
+  return '<section data-sec="' + id + '"><h2>' + titulo +
+         (nota ? '<span class="nota">' + nota + '</span>' : '') + '</h2>' +
+         (aviso ? '<div class="aviso">' + aviso + '</div>' : '') +
+         tabla(cols, filas, pie) + '</section>';
+}
+
+/* --------------------------------------------------------- las vistas -- */
+
+function vistaPool(desde, hasta){
+  var f = [];
+  [['Clientes', D.clientes], ['Retailers', D.retail]].forEach(function(p){
+    if (!p[1]) return;
+    var ds = (p[1].dias || []).filter(function(d){ return enRango(d.dia, desde, hasta); });
+    if (!ds.length) return;
+    var ap = ds[0].apertura, ci = ds[ds.length-1].cierre;
+    f.push([p[0], ap, ci, ci - ap,
+            ds.reduce(function(a,d){ return a + (d.entradas||0); }, 0),
+            ds.reduce(function(a,d){ return a + (d.salidas||0); }, 0)]);
+  });
+  if (D.planta){
+    var bs = (D.planta.bodegas || []).filter(function(b){ return b.indicador; });
+    var ap = 0, ci = 0, ent = 0, sal = 0;
+    bs.forEach(function(b){
+      var ds = (b.dias || []).filter(function(d){ return enRango(d.dia, desde, hasta); });
+      if (!ds.length) return;
+      ap += ds[0].apertura || 0; ci += ds[ds.length-1].cierre || 0;
+      ds.forEach(function(d){ ent += d.entradas||0; sal += d.salidas||0; });
+    });
+    f.push(['Planta (bodegas del indicador)', ap, ci, ci - ap, ent, sal]);
+  }
+  var pie = ['TOTAL POOL'];
+  for (var c = 1; c <= 5; c++){
+    pie.push(f.reduce(function(a,r){ return a + (r[c]||0); }, 0));
+  }
+  return seccion('pool', 'Pool de pallets',
+    'nivel al inicio y al final del rango; entradas y salidas son el flujo del periodo',
+    ['Bloque','Apertura','Cierre','Cambio','Entradas','Salidas'], f, pie);
+}
+
+function vistaSocios(id, titulo, fuente, desde, hasta){
+  if (!fuente) return '';
+  var f = (fuente.socios || []).map(function(s){
+    var n = nivelEnRango(s, desde, hasta);
+    return [s.nom, n.apertura, n.cierre, n.cambio, n.minimo, n.maximo];
+  }).filter(function(r){ return r[1] || r[2] || r[3]; })
+    .sort(function(a,b){ return b[2] - a[2]; });
+  var pie = ['TOTAL'];
+  for (var c = 1; c <= 3; c++) pie.push(f.reduce(function(a,r){ return a + r[c]; }, 0));
+  pie.push('', '');
+  var nv = fuente.nivel || {};
+  var aviso = '';
+  if (nv.bodega && nv.socios && Math.abs(nv.socios - nv.bodega) > 0){
+    aviso = 'El total de la bodega que declara SAP es ' + mil(nv.bodega) +
+            ' y la suma de los socios da ' + mil(nv.socios) + ': ' +
+            mil(Math.abs(nv.socios - nv.bodega)) + ' de diferencia. ' +
+            'Las cifras por socio sirven para comparar y ordenar; el total de la ' +
+            'bodega es el que manda y ese descuadre está en revisión.';
+  }
+  return seccion(id, titulo, 'nivel: apertura, cierre y cambio en el rango',
+    ['Socio','Apertura','Cierre','Cambio','Mínimo','Máximo'], f, pie, aviso);
+}
+
+function vistaPlanta(desde, hasta){
+  if (!D.planta) return '';
+  var f = (D.planta.bodegas || []).map(function(b){
+    var ds = (b.dias || []).filter(function(d){ return enRango(d.dia, desde, hasta); });
+    if (!ds.length) return null;
+    var ap = ds[0].apertura || 0, ci = ds[ds.length-1].cierre || 0;
+    return [b.nombre + ' (' + b.whs + ')', b.indicador ? 'sí' : 'no', ap, ci, ci - ap,
+            ds.reduce(function(a,d){ return a + (d.entradas||0); }, 0),
+            ds.reduce(function(a,d){ return a + (d.salidas||0); }, 0)];
+  }).filter(Boolean);
+  var pie = ['TOTAL', ''];
+  for (var c = 2; c <= 6; c++) pie.push(f.reduce(function(a,r){ return a + (r[c]||0); }, 0));
+  var neg = ((D.planta.aperturas_imposibles) || []).length;
+  var aviso = neg ? ('Hay ' + neg + ' bodega(s) que abren el año con nivel negativo, ' +
+    'la mayor en ' + mil(Math.min.apply(null, D.planta.aperturas_imposibles.map(function(a){ return a.apertura; }))) +
+    '. Eso infla enero y hace que la caída del año no se lea como real.') : '';
+  return seccion('planta', 'Planta por bodega', 'nivel por bodega en el rango',
+    ['Bodega','Del indicador','Apertura','Cierre','Cambio','Entradas','Salidas'], f, pie, aviso);
+}
+
+function vistaCamiones(desde, hasta){
+  if (!D.extra) return '';
+  var pm = ((D.extra.camiones||{}).porPatenteMes || [])
+    .filter(function(r){ return mesEnRango(r.mes, desde, hasta); });
+  var por = {};
+  pm.forEach(function(r){
+    var k = r.patente;
+    if (!por[k]) por[k] = { patente:k, transportista:r.transportista, capacidad:r.capacidad,
+                            operaciones:0, pallets:0 };
+    por[k].operaciones += r.operaciones; por[k].pallets += r.pallets;
+  });
+  var f = Object.keys(por).map(function(k){
+    var r = por[k];
+    return [r.patente, r.transportista, r.capacidad, r.operaciones, r.pallets];
+  }).sort(function(a,b){ return b[4] - a[4]; });
+  var pie = ['TOTAL FLOTA','',''];
+  pie.push(f.reduce(function(a,r){ return a + r[3]; }, 0));
+  pie.push(f.reduce(function(a,r){ return a + r[4]; }, 0));
+  var sp = (D.extra.camiones||{}).sinPatente || {};
+  return seccion('camiones', 'Carga de camiones',
+    'por mes completo: el rango se aplica al mes, no al día',
+    ['Camión','Transportista','Capacidad','Operaciones','Pallets'], f, pie,
+    'Solo la flota de REDTEC, que son las patentes con capacidad conocida. Las ' +
+    'operaciones con patente de terceros no entran, y otras ' + mil(sp.filas) +
+    ' operaciones del año (' + mil(sp.pallets) + ' pallets) no traen patente. ' +
+    '"Camiones en tránsito" es un estado de ahora mismo y no una serie del rango.');
+}
+
+function vistaRrhh(desde, hasta){
+  if (!D.extra) return '';
+  var r = D.extra.rrhh || {};
+  var tipos = r.tipos || [];
+  var ms = (r.meses || []).filter(function(m){ return mesEnRango(m.mes, desde, hasta); });
+  var cols = ['Mes','Dotación al cierre','Altas del mes'].concat(tipos).concat(['Días de ausencia']);
+  var f = ms.map(function(m){
+    return [m.mes, m.dotacion, m.altas].concat(tipos.map(function(t){
+      return (m.ausencias||{})[t] || 0;
+    })).concat([m.diasAusencia]);
+  });
+  var pie = ['TOTAL',''];
+  for (var c = 2; c < cols.length; c++) pie.push(f.reduce(function(a,x){ return a + (x[c]||0); }, 0));
+  var areas = Object.keys(r.porArea || {}).sort(function(a,b){
+    return r.porArea[b] - r.porArea[a];
+  }).map(function(k){ return k + ' ' + r.porArea[k]; }).join(' · ');
+  return seccion('rrhh', 'Dotación y ausencias',
+    'por mes completo; la dotación es un nivel y no se suma',
+    cols, f, pie,
+    'El snapshot de Talana guarda SOLO a las personas vigentes: hoy son ' +
+    mil(r.vigentes) + ' y ninguna figura finiquitada, así que quien ya no está no ' +
+    'aparece. La dotación al cierre cuenta a los vigentes de hoy que ya estaban ' +
+    'contratados ese mes, así que subestima a quien entró y salió durante el año. ' +
+    'Esta vista es agregada a propósito: no lleva nombres ni RUT. Vigentes por área: ' + areas + '.');
+}
+
+function vistaIcc(desde, hasta){
+  if (!D.extra) return '';
+  var pi = ((D.extra.icc||{}).porItemMes || [])
+    .filter(function(r){ return mesEnRango(r.mes, desde, hasta); });
+  var por = {};
+  pi.forEach(function(r){
+    if (!por[r.item]) por[r.item] = { item:r.item, descripcion:'', cantidad:0, monto:0 };
+    if (r.descripcion && !por[r.item].descripcion) por[r.item].descripcion = r.descripcion;
+    por[r.item].cantidad += r.cantidad; por[r.item].monto += r.monto;
+  });
+  var f = Object.keys(por).map(function(k){
+    var r = por[k];
+    return [r.item, r.descripcion, r.cantidad, r.monto];
+  }).sort(function(a,b){ return b[3] - a[3]; });
+  var pie = ['TOTAL','', f.reduce(function(a,r){ return a + r[2]; }, 0),
+             f.reduce(function(a,r){ return a + r[3]; }, 0)];
+  return seccion('icc', 'ICC · uso de componentes',
+    'por mes completo; el consumo es un flujo y se suma',
+    ['Artículo','Descripción','Cantidad','Gasto $'], f, pie,
+    'Ordenado por plata y no por cantidad: las unidades no son comparables entre ' +
+    'familias —hay artículos en metros cúbicos y otros por unidad—, así que el total ' +
+    'de cantidad es aritmético y no una cantidad de piezas. La madera aparece dos ' +
+    'veces, en piezas y en metros cúbicos, y podría ser la misma madera en dos etapas: ' +
+    'eso está por confirmarse con producción y costos.');
+}
+
+/* ----------------------------------------------------------- orquesta -- */
+
+function pintar(){
+  var desde = $('desde').value, hasta = $('hasta').value;
+  if (!desde || !hasta || desde > hasta){
+    $('estado').textContent = 'Revisa el rango: el desde tiene que ser anterior al hasta.';
+    return;
+  }
+  $('estado').textContent = '';
+  SEC = [];
+  var v = $('vista').value;
+  var h = '';
+  function si(id){ return v === 'todo' || v === id; }
+  if (si('pool'))     h += vistaPool(desde, hasta);
+  if (si('clientes')) h += vistaSocios('clientes', 'Clientes y su stock', D.clientes, desde, hasta);
+  if (si('retail'))   h += vistaSocios('retail', 'Retailers y su stock', D.retail, desde, hasta);
+  if (si('planta'))   h += vistaPlanta(desde, hasta);
+  if (si('camiones')) h += vistaCamiones(desde, hasta);
+  if (si('rrhh'))     h += vistaRrhh(desde, hasta);
+  if (si('icc'))      h += vistaIcc(desde, hasta);
+  if (v === 'todo'){
+    h += '<section><h2>Transporte · tiempos en punto</h2>' +
+         '<div class="aviso">Sin datos. Las paradas vienen del GPS en vivo y no se ' +
+         'guarda historia, así que no hay serie que consultar por rango. Es lo único ' +
+         'de los seis indicadores que todavía no tiene fuente.</div></section>';
+  }
+  $('main').innerHTML = h;
+  $('excel').disabled = !SEC.length;
+}
+
+function aExcel(){
+  var desde = $('desde').value, hasta = $('hasta').value;
+  var wb = XLSX.utils.book_new();
+  var lectura = [
+    ['Indicadores 2026 · REDTEC'],
+    ['Rango consultado', desde + ' a ' + hasta],
+    ['Datos al', (D.extra && D.extra.corte) || ''],
+    ['Generado', new Date().toISOString().slice(0,19).replace('T',' ')],
+    [],
+    ['El stock es un nivel: sobre un rango se muestra apertura, cierre y cambio, nunca una suma.'],
+    ['Camiones, dotación e ICC son mensuales: el rango se aplica al mes completo.'],
+    ['La dotación de RRHH va agregada, sin nombres ni RUT.'],
+    ['Transporte tiempos en punto no tiene fuente: no aparece en este archivo.']
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lectura), 'Lectura');
+  SEC.forEach(function(s){
+    var aoa = [s.cols].concat(s.filas);
+    if (s.pie) aoa.push(s.pie);
+    /*  El nombre de hoja de Excel admite 31 caracteres y ningun : \ / ? * [ ] */
+    var nom = s.titulo.replace(/[:\\\/\?\*\[\]]/g, ' ').slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), nom);
+  });
+  XLSX.writeFile(wb, 'REDTEC-indicadores-' + desde + '_a_' + hasta + '.xlsx');
+}
+
+function cargar(){
+  var fuentes = [
+    ['clientes', 'data/stock-clientes.json'],
+    ['retail',   'data/stock-retail.json'],
+    ['planta',   'data/planta.json'],
+    ['extra',    'data/indicadores-extra.json']
+  ];
+  return Promise.all(fuentes.map(function(f){
+    return fetch(f[1], { credentials: 'same-origin' })
+      .then(function(r){ if (!r.ok) throw new Error(f[1] + ' HTTP ' + r.status); return r.json(); })
+      .then(function(j){ D[f[0]] = j; })
+      /*  Una fuente que no esta NO puede dejar la pagina en blanco: se anota y
+       *  las demas vistas siguen funcionando. */
+      .catch(function(e){ D[f[0]] = null; console.warn(e.message); });
+  }));
+}
+
+cargar().then(function(){
+  var faltan = Object.keys(D).filter(function(k){ return !D[k]; });
+  var corte = (D.extra && D.extra.corte) ||
+              (D.clientes && (D.clientes.ventana||{}).hasta) || '';
+  $('corte').textContent = 'Datos al ' + (corte || 'sin determinar') +
+    (faltan.length ? '   ·   no se pudo leer: ' + faltan.join(', ') : '');
+  var hasta = corte || new Date().toISOString().slice(0,10);
+  $('desde').value = hasta.slice(0,4) + '-01-01';
+  $('hasta').value = hasta;
+  $('desde').min = $('hasta').min = hasta.slice(0,4) + '-01-01';
+  $('desde').max = $('hasta').max = hasta;
+  pintar();
+});
+
+$('aplicar').addEventListener('click', pintar);
+$('vista').addEventListener('change', pintar);
+$('excel').addEventListener('click', aExcel);
+</script>
+</body>
+</html>

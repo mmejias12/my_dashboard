@@ -92,19 +92,54 @@ const MUTACIONES = [
    "  const p = pedido || hallado || '';"],
   ['el prefijo se usa sin normalizar la barra final',
    "  return /\\/$/.test(p) ? p : p + '/';", "  return p;"],
+  /* ── los nombres de campo que manda SAP ── */
+  ['la descripcion vuelve a buscarse sin ItemDescription',
+   "    desc: primerCampo(filas, ['ItemDescription', 'Dscription', 'ItemName', 'descripcion', 'nombre']),",
+   "    desc: primerCampo(filas, ['Dscription', 'ItemName', 'descripcion', 'nombre']),"],
+  ['la bodega vuelve a buscarse sin WarehouseCode',
+   "    bodega: primerCampo(filas, ['WarehouseCode', 'WhsCode', 'bodega', 'Warehouse', 'almacen']),",
+   "    bodega: primerCampo(filas, ['WhsCode', 'bodega', 'Warehouse', 'almacen']),"],
+  /* ── el acumulado ── */
+  ['la descripcion se pisa con la ultima linea, aunque venga vacia',
+   "    if (!r.descripcion && u.desc && f[u.desc]) r.descripcion = String(f[u.desc]).slice(0, 60);",
+   "    if (u.desc) r.descripcion = String(f[u.desc] || '').slice(0, 60);"],
+  ['la cantidad se reemplaza en vez de sumarse',
+   "    r.cantidad += q;\n    if (u.monto) r.monto += Number(f[u.monto]) || 0;",
+   "    r.cantidad = q;\n    if (u.monto) r.monto += Number(f[u.monto]) || 0;"],
+  ['el monto se reemplaza en vez de sumarse',
+   "    if (u.monto) r.monto += Number(f[u.monto]) || 0;",
+   "    if (u.monto) r.monto = Number(f[u.monto]) || 0;"],
+  ['el mes sale de la llave y los meses se mezclan',
+   "    const k = it + '|' + mes;", "    const k = it;"],
+  ['el codigo no se recorta y queda duplicado',
+   "    const it = String(f[u.item] == null ? '' : f[u.item]).trim();\n    if (!it) continue;\n    const k = it + '|' + mes;",
+   "    const it = String(f[u.item] == null ? '' : f[u.item]);\n    if (!it) continue;\n    const k = it + '|' + mes;"],
+  ['una cantidad negativa se toma en valor absoluto',
+   "    const q = Number(f[u.cant]) || 0;\n    r.cantidad += q;",
+   "    const q = Math.abs(Number(f[u.cant]) || 0);\n    r.cantidad += q;"],
+  ['la cantidad basura pasa como NaN',
+   "    const q = Number(f[u.cant]) || 0;\n    r.cantidad += q;",
+   "    const q = Number(f[u.cant]);\n    r.cantidad += q;"],
+  ['la bodega acumula lineas en vez de cantidad',
+   "      r.bodegas[b] = (r.bodegas[b] || 0) + q;", "      r.bodegas[b] = (r.bodegas[b] || 0) + 1;"],
+  ['sin campos reconocidos igual intenta acumular',
+   "  if (!u || !u.item || !u.cant) return 0;", "  if (!u) return 0;"],
+  ['una fila nula revienta el acumulado',
+   "    if (!f) continue;\n    const it = String(f[u.item] == null ? '' : f[u.item]).trim();",
+   "    const it = String(f[u.item] == null ? '' : f[u.item]).trim();"],
   ['un --icc vacio tapa el prefijo encontrado',
    "  const p = typeof pedido === 'string' && pedido ? pedido : (hallado || '');",
    "  const p = typeof pedido === 'string' ? pedido : (hallado || '');"]
 ];
 
 const original = fs.readFileSync(FUENTE, 'utf8');
-let muertas = 0, vivas = 0;
+let muertas = 0, vivas = 0, rancias = 0;
 
 try {
   MUTACIONES.forEach(([titulo, de, a], i) => {
     if (original.indexOf(de) < 0) {
       console.log((i + 1) + '. NO APLICA (el fuente cambio): ' + titulo);
-      vivas++;
+      rancias++;
       return;
     }
     fs.writeFileSync(FUENTE, original.replace(de, a));
@@ -118,5 +153,10 @@ try {
   fs.writeFileSync(FUENTE, original);
 }
 
-console.log('\n' + muertas + ' de ' + MUTACIONES.length + ' mutaciones muertas, ' + vivas + ' vivas');
-process.exit(vivas ? 1 : 0);
+console.log('\n' + muertas + ' de ' + MUTACIONES.length + ' mutaciones muertas, ' + vivas + ' vivas' +
+            (rancias ? ', ' + rancias + ' RANCIAS (no se aplicaron)' : ''));
+/*  Una mutacion rancia tambien hace fallar: el texto que busca ya no esta en el
+ *  fuente, asi que esa regla dejo de estar medida aunque el contador de vivas
+ *  salga en cero. Contarla como viva era peor: confundia "no se probo" con
+ *  "se probo y sobrevivio". */
+process.exit(vivas || rancias ? 1 : 0);

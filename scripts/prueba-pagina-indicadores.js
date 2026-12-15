@@ -62,7 +62,7 @@ const cierto = (t, v) => { if (v) ok++; else { mal++; console.log('  FALLA  ' + 
 
   console.log('\nLAS SIETE SECCIONES');
   const secs = await pg.$$eval('section', ns => ns.map(n => n.querySelector('h2').textContent.trim()));
-  es('estan todas', secs.length, 8);
+  es('estan todas', secs.length, 9);
   for (const t of ['Pool de pallets','Clientes y su stock','Retailers y su stock','Planta por bodega','Carga de camiones','Dotación y ausencias','ICC','tiempos en punto']) {
     cierto('aparece ' + t, secs.some(s => s.indexOf(t) >= 0));
   }
@@ -87,7 +87,27 @@ const cierto = (t, v) => { if (v) ok++; else { mal++; console.log('  FALLA  ' + 
   cierto('CCRC36 suma sus 253.113 pallets del anio', cam && cam[4].replace(/\./g,'') === '253113');
   const icc = await fila('icc', '21114511110');
   console.log('      21114511110:', icc && icc.join(' | '));
-  cierto('el articulo en M3 trae su gasto', icc && Number(icc[3].replace(/\./g,'')) > 300000000);
+  cierto('el articulo en M3 trae su familia aparte', icc && icc[2] === 'Tablas (en M3)');
+  cierto('y su gasto', icc && Number(icc[4].replace(/\./g,'')) > 300000000);
+
+  console.log('\nEL TOTAL DEL ICC SON SOLO COMPONENTES');
+  /*  El defecto que hubo: la vista sumaba los 180 codigos y daba 2.747.820.438,
+   *  cuando el consumo de componentes son 2.502.242.331. La diferencia es el
+   *  pallet terminado, la mano de obra y los servicios internos. */
+  const pieIcc = await pg.$$eval('section[data-sec="icc"] tfoot td', ts => ts.map(t => t.textContent.trim()));
+  console.log('      pie del ICC:', pieIcc.join(' | '));
+  es('el pie dice que son componentes', pieIcc[0], 'TOTAL COMPONENTES');
+  es('y suma 2.502.242.331', pieIcc[4].replace(/\./g,''), '2502242331');
+  const pieOtros = await pg.$$eval('section[data-sec="icc-otros"] tfoot td', ts => ts.map(t => t.textContent.trim()));
+  console.log('      pie de lo que no es consumo:', pieOtros.join(' | '));
+  es('lo que no es consumo suma 245.578.107', pieOtros[4].replace(/\./g,''), '245578107');
+  /*  Y el pallet terminado NO puede estar en la tabla de componentes. */
+  cierto('el pallet terminado no esta entre los componentes',
+    !(await fila('icc', '11111111110')) || (await fila('icc', '11111111110'))[0] !== '11111111110');
+  cierto('pero si en la tabla de abajo', !!(await fila('icc-otros', '11111111110')));
+  cierto('y la mano de obra tambien', !!(await fila('icc-otros', 'MOD-REP-PAL-ROJ')));
+  /*  Los semielaborados SI son consumo: son piezas a medio armar. */
+  cierto('el semielaborado queda como componente', !!(await fila('icc', '11111111110-1')));
 
   console.log('\nEL RANGO FILTRA DE VERDAD');
   await pg.fill('#desde', '2026-11-01'); await pg.fill('#hasta', '2026-11-30');
@@ -125,7 +145,7 @@ const cierto = (t, v) => { if (v) ok++; else { mal++; console.log('  FALLA  ' + 
   const wb = XLSX.readFile(destino);
   console.log('      hojas: ' + wb.SheetNames.join(' | '));
   cierto('trae la hoja de Lectura', wb.SheetNames[0] === 'Lectura');
-  es('y una hoja por seccion dibujada', wb.SheetNames.length, 8);
+  es('y una hoja por seccion dibujada', wb.SheetNames.length, 9);
   const lec = XLSX.utils.sheet_to_json(wb.Sheets.Lectura, { header: 1 });
   cierto('la Lectura dice el rango', lec.some(r => String(r[1]||'').indexOf('2026-01-01 a 2026-12-15') >= 0));
   cierto('y advierte que el stock es un nivel', lec.some(r => /nunca una suma/.test(String(r[0]||''))));

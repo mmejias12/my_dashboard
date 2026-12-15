@@ -355,6 +355,53 @@ function arregloDeLineas(b) {
   return { clave: null, filas: [] };
 }
 
+/*  Que campo de la linea cumple cada papel. MEDIDO: en inventorygenexits/ la
+ *  descripcion viene en ItemDescription y la bodega en WarehouseCode. La
+ *  primera version de estas listas no los tenia y la corrida devolvio la
+ *  descripcion vacia en las 40.635 filas, aunque backfill-sap.js los proyecta
+ *  explicitamente. Los nombres de SAP se escriben como SAP los manda, no como
+ *  uno se acuerda. */
+function camposUsados(filas) {
+  return {
+    item: primerCampo(filas, ['ItemCode', 'itemCode', 'codigo', 'articulo', 'Item']),
+    cant: primerCampo(filas, ['Quantity', 'cantidad', 'cant', 'qty', 'Cantidad']),
+    bodega: primerCampo(filas, ['WarehouseCode', 'WhsCode', 'bodega', 'Warehouse', 'almacen']),
+    desc: primerCampo(filas, ['ItemDescription', 'Dscription', 'ItemName', 'descripcion', 'nombre']),
+    monto: primerCampo(filas, ['LineTotal', 'monto', 'total'])
+  };
+}
+
+/*  Acumula las lineas de un mes sobre `acum`, con la llave articulo|mes.
+ *  Devuelve cuantas filas entraron. Es la parte con reglas, asi que va aparte
+ *  del acceso al storage para poder probarla. */
+function acumularLineas(acum, filas, mes, u) {
+  if (!u || !u.item || !u.cant) return 0;
+  let n = 0;
+  for (const f of filas || []) {
+    if (!f) continue;
+    const it = String(f[u.item] == null ? '' : f[u.item]).trim();
+    if (!it) continue;
+    const k = it + '|' + mes;
+    const r = acum[k] || (acum[k] = {
+      item: it, mes, descripcion: '', cantidad: 0, monto: 0, lineas: 0,
+      bodegas: Object.create(null)
+    });
+    //  La descripcion se toma de la primera fila que SI la trae: una linea
+    //  suelta sin descripcion no puede dejar al articulo sin nombre.
+    if (!r.descripcion && u.desc && f[u.desc]) r.descripcion = String(f[u.desc]).slice(0, 60);
+    const q = Number(f[u.cant]) || 0;
+    r.cantidad += q;
+    if (u.monto) r.monto += Number(f[u.monto]) || 0;
+    if (u.bodega && f[u.bodega]) {
+      const b = String(f[u.bodega]);
+      r.bodegas[b] = (r.bodegas[b] || 0) + q;
+    }
+    r.lineas++;
+    n++;
+  }
+  return n;
+}
+
 async function agregarICC(svc, meses, prefijo) {
   const cont = svc.getContainerClient(CONT_SAP);
   const out = { prefijo, meses: [], campos: null, usando: null, porItem: [] };
@@ -369,30 +416,12 @@ async function agregarICC(svc, meses, prefijo) {
     if (!out.campos) {
       out.campos = camposDe(filas, 500);
       out.clave_arreglo = clave;
-      out.usando = {
-        item: primerCampo(filas, ['ItemCode', 'itemCode', 'codigo', 'articulo', 'Item']),
-        cant: primerCampo(filas, ['Quantity', 'cantidad', 'cant', 'qty', 'Cantidad']),
-        bodega: primerCampo(filas, ['WhsCode', 'bodega', 'Warehouse', 'almacen']),
-        desc: primerCampo(filas, ['Dscription', 'ItemName', 'descripcion', 'nombre'])
-      };
+      out.usando = camposUsados(filas);
     }
     const u = out.usando || {};
     if (!u.item || !u.cant) { out.meses.push({ mes, hay: true, filas: filas.length, sin_campos: true }); continue; }
 
-    let n = 0;
-    for (const f of filas) {
-      const it = String(f[u.item] == null ? '' : f[u.item]).trim();
-      if (!it) continue;
-      const q = Number(f[u.cant]) || 0;
-      const k = it + '|' + mes;
-      const r = acum[k] || (acum[k] = {
-        item: it, mes, descripcion: u.desc ? String(f[u.desc] || '').slice(0, 60) : '',
-        cantidad: 0, lineas: 0
-      });
-      r.cantidad += q;
-      r.lineas++;
-      n++;
-    }
+    const n = acumularLineas(acum, filas, mes, u);
     out.meses.push({ mes, hay: true, filas: filas.length, usadas: n });
   }
   out.porItem = Object.values(acum);
@@ -519,7 +548,7 @@ async function main(argv) {
     const top = Object.keys(porItem).sort((x, y) => porItem[y] - porItem[x]).slice(0, 25);
     console.log('       items con mas movimiento en el anio:');
     for (const it of top) {
-      const d = (iccDetalle.porItem.find(r => r.item === it) || {}).descripcion || '';
+      const d = (iccDetalle.porItem.find(r => r.item === it && r.descripcion) || {}).descripcion || '';
       console.log('         ' + it.padEnd(22) + String(Math.round(porItem[it])).padStart(12) +
                   (d ? '   ' + d : ''));
     }
@@ -553,5 +582,6 @@ if (require.main === module) {
 
 module.exports = {
   main, mesesEntre, ultimoDia, esNoExiste, fecha10, camposDe, valoresDe, num,
-  campoTipoAusencia, primerCampo, arregloDeLineas, flotaDe, prefijoICC
+  campoTipoAusencia, primerCampo, arregloDeLineas, flotaDe, prefijoICC,
+  acumularLineas, camposUsados
 };

@@ -257,6 +257,23 @@ const normEtapa = (v) => String(v === null || v === undefined ? '' : v)
   .toLowerCase().replace(/\s+/g, ' ').trim()
   .replace(/^transferencia cerrada$/, 'transferencia confirmada');
 
+// EL CLIENTE DE UNA FILA, con UNA sola regla para todos los conceptos: el
+// origen, salvo que el origen sea REDTEC —que es el caso de las emisiones— y
+// ahí es el destino. Reproduce exactamente el mapa LADO de hist-clientes
+// (transferencias y retiros por origen, emisiones por destino) sin tener que
+// traducir el nombre del servicio a concepto, que es donde se cuelan las
+// variantes nuevas: 'Emision 24 horas', 'Retiro LD', 'Trans Diferenciada'.
+// En una transferencia cliente→retail ningún lado es REDTEC y gana el origen,
+// que es el dueño de los pallets, igual que en el informe por cliente.
+const esRedtec = (v) => /redtec/i.test(String(v === null || v === undefined ? '' : v));
+function clienteDe(fila) {
+  const o = String((fila && fila.clienteOrigenStr)  || '').trim();
+  const d = String((fila && fila.clienteDestinoStr) || '').trim();
+  if (o && !esRedtec(o)) return o;
+  if (d && !esRedtec(d)) return d;
+  return o || d || '(sin cliente)';
+}
+
 function queCambio(previa, nueva) {
   const ea = normEtapa(previa && previa.etapaOperacion);
   const eb = normEtapa(nueva && nueva.etapaOperacion);
@@ -268,6 +285,19 @@ function queCambio(previa, nueva) {
            confDe: ca, confA: cb };
 }
 
+// Ordena el conteo por cliente para mostrarlo. Va aparte y puro porque la
+// parte con criterio es el ORDEN: quien más se movió primero, y el desempate
+// alfabético para que dos corridas iguales impriman igual.
+function resumenClientes(porCliente, tope) {
+  const n = tope === undefined ? 8 : tope;
+  const todos = Object.keys(porCliente || {}).map(nombre => ({
+    nombre: nombre,
+    etapa: porCliente[nombre].etapa, cantidad: porCliente[nombre].cantidad,
+    total: porCliente[nombre].etapa + porCliente[nombre].cantidad
+  })).sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre));
+  return { lista: todos.slice(0, n), resto: Math.max(0, todos.length - n) };
+}
+
 function fusionarDia(previas, nuevas, vistos) {
   const ver = vistos || new Set();
   const nuevasPorId = new Map();
@@ -277,18 +307,30 @@ function fusionarDia(previas, nuevas, vistos) {
   let refrescadas = 0, movidas = 0, conservadas = 0;
   let cambioEtapa = 0, cambioCantidad = 0;
   const muestra = [];
+  // POR CLIENTE, que es lo que logística necesita para saber a quién mirar.
+  // Sale gratis: la comparación ya está hecha acá, y sin esto el área se entera
+  // del descalce reclamando en vez de que nosotros le avisemos.
+  const porCliente = {};
   for (const f of (previas || [])) {
     if (!f) continue;
     const id = llave(f.formHeaderiD);
     if (nuevasPorId.has(id)) {
       refrescadas++;
-      const c = queCambio(f, nuevasPorId.get(id));
+      const nueva = nuevasPorId.get(id);
+      const c = queCambio(f, nueva);
       if (c.etapa)    cambioEtapa++;
       if (c.cantidad) cambioCantidad++;
+      if (c.etapa || c.cantidad) {
+        // El cliente se toma de la fila NUEVA: es lo que el origen dice HOY.
+        const cl = clienteDe(nueva);
+        const acc = porCliente[cl] || (porCliente[cl] = { etapa: 0, cantidad: 0 });
+        if (c.etapa)    acc.etapa++;
+        if (c.cantidad) acc.cantidad++;
+      }
       // Unas pocas por día, para poder mirar un caso concreto sin volcar miles.
       if ((c.etapa || c.cantidad) && muestra.length < 3) {
         muestra.push({ folio: f.nroPedido, id: id, de: c.de, a: c.a,
-                       confDe: c.confDe, confA: c.confA });
+                       confDe: c.confDe, confA: c.confA, cliente: clienteDe(nueva) });
       }
       continue;
     }
@@ -297,7 +339,7 @@ function fusionarDia(previas, nuevas, vistos) {
   }
   return { filas: [...salida.values()], refrescadas, movidas, conservadas,
            agregadas: nuevasPorId.size - refrescadas,
-           cambioEtapa, cambioCantidad, muestra };
+           cambioEtapa, cambioCantidad, muestra, porCliente };
 }
 
 // Lo que el blob del día ya tiene. Un día que no existe devuelve lista vacía:
@@ -334,6 +376,7 @@ function diasAEscribir(porDia, desde, hasta) {
 }
 
 module.exports = { recolectar, diasAEscribir, diasDelRango, fusionarDia, leerDia, llave,
+                   clienteDe, resumenClientes,
                    queCambio, normEtapa,
                    revisarModo, diasDeRango, VENTANA_DIAS, addDias, MARGEN_DIAS, DIAS_TRAMO };
 
@@ -371,6 +414,7 @@ if (require.main === module) (async () => {
   let escritos = 0, totOps = 0, conservadas = 0, movidas = 0, agregadas = 0, refrescadas = 0;
   let diasConservando = 0, cambioEtapa = 0, cambioCantidad = 0, diasConCambio = 0;
   const muestras = [];
+  const porClienteTot = {};
   for (const f of fechas) {
     const nuevas = r.porDia[f] ? [...r.porDia[f].values()] : [];
     let filas = nuevas;
@@ -388,6 +432,11 @@ if (require.main === module) (async () => {
       // de si la fusión conservó algo. Lo destapó el refresco acotado a un bp,
       // donde conservar es la regla y no la excepción.
       if (fus.conservadas) diasConservando++;
+      for (const cl of Object.keys(fus.porCliente)) {
+        const acc = porClienteTot[cl] || (porClienteTot[cl] = { etapa: 0, cantidad: 0 });
+        acc.etapa    += fus.porCliente[cl].etapa;
+        acc.cantidad += fus.porCliente[cl].cantidad;
+      }
       if (fus.cambioEtapa || fus.cambioCantidad) {
         diasConCambio++;
         if (muestras.length < 10) muestras.push({ fecha: f, casos: fus.muestra });
@@ -424,9 +473,17 @@ if (require.main === module) (async () => {
     if (!cambioEtapa && !cambioCantidad) {
       console.log('    (ninguna: este tramo ya estaba alineado)');
     }
+    // A QUIÉN MIRAR. El conteo global no le sirve a nadie del área; el nombre
+    // del cliente sí, porque es lo que le permite a logística revisar lo suyo
+    // sin esperar a que el cliente reclame.
+    const porCl = resumenClientes(porClienteTot);
+    if (porCl.lista.length) {
+      console.log('  POR CLIENTE: ' + porCl.lista.map(c => c.nombre + ' ' + fmt(c.total)).join(' · ') +
+                  (porCl.resto ? `  (y ${fmt(porCl.resto)} más)` : ''));
+    }
     for (const m of muestras.slice(0, 5)) {
       for (const c of m.casos) {
-        console.log(`    ${m.fecha}  folio ${c.folio}  "${c.de}" → "${c.a}"` +
+        console.log(`    ${m.fecha}  folio ${c.folio}  ${c.cliente || '-'}  "${c.de}" → "${c.a}"` +
                     (c.confDe !== c.confA ? `  conf ${c.confDe} → ${c.confA}` : ''));
       }
     }

@@ -164,5 +164,19 @@ es('una capacidad en 0 no es flota',
 es('sin filas da flota vacia', x.flotaDe([]).length, 0);
 es('null no revienta', x.flotaDe(null).length, 0);
 
+console.log('\nQUE PREFIJO SE LEE');
+/*  --icc a secas llega como true. Si eso se concatenara, la clave del blob
+ *  seria "true2026-01.json" y la corrida diria que no existe ningun mes. */
+es('--icc a secas cae en el prefijo encontrado',
+   x.prefijoICC(true, 'lineasbod/'), 'lineasbod/');
+es('--icc=<prefijo> manda sobre el encontrado',
+   x.prefijoICC('inventorygenexits/', 'lineasbod/'), 'inventorygenexits/');
+/*  La clave se arma concatenando prefijo + mes, asi que sin la barra quedaria
+ *  "inventorygenexits2026-01.json". */
+es('le pone la barra que falta', x.prefijoICC('inventorygenexits', ''), 'inventorygenexits/');
+es('no duplica la barra', x.prefijoICC('x/', ''), 'x/');
+es('sin nada devuelve vacio', x.prefijoICC(true, null), '');
+es('un texto vacio no gana sobre el encontrado', x.prefijoICC('', 'lineasbod/'), 'lineasbod/');
+
 console.log('\n' + ok + ' comprobaciones' + (mal ? '   ' + mal + ' FALLAN' : ', 0 fallas'));
 process.exit(mal ? 1 : 0);

@@ -335,30 +335,61 @@ function vistaRrhh(desde, hasta){
     'Esta vista es agregada a propósito: no lleva nombres ni RUT. Vigentes por área: ' + areas + '.');
 }
 
+/*  OJO CON EL TOTAL: no toda salida de mercancia es consumo de componentes. El
+ *  pallet terminado es el producto que sale, los MOD-* son mano de obra y los
+ *  SERV y REP-PAL son servicios internos. Sumar los 180 codigos da un total
+ *  245 millones mas alto que el consumo real, que es el error que tenia esta
+ *  vista. La clase la trae el dato desde scripts/armar-indicadores-web.js: una
+ *  regla, un lugar. */
 function vistaIcc(desde, hasta){
   if (!D.extra) return '';
   var pi = ((D.extra.icc||{}).porItemMes || [])
     .filter(function(r){ return mesEnRango(r.mes, desde, hasta); });
   var por = {};
   pi.forEach(function(r){
-    if (!por[r.item]) por[r.item] = { item:r.item, descripcion:'', cantidad:0, monto:0 };
+    if (!por[r.item]) por[r.item] = { item:r.item, descripcion:'', familia:r.familia || 'Otros',
+                                      clase:r.clase || 'componente', cantidad:0, monto:0 };
     if (r.descripcion && !por[r.item].descripcion) por[r.item].descripcion = r.descripcion;
     por[r.item].cantidad += r.cantidad; por[r.item].monto += r.monto;
   });
-  var f = Object.keys(por).map(function(k){
-    var r = por[k];
-    return [r.item, r.descripcion, r.cantidad, r.monto];
-  }).sort(function(a,b){ return b[3] - a[3]; });
-  var pie = ['TOTAL','', f.reduce(function(a,r){ return a + r[2]; }, 0),
-             f.reduce(function(a,r){ return a + r[3]; }, 0)];
-  return seccion('icc', 'ICC · uso de componentes',
+  var items = Object.keys(por).map(function(k){ return por[k]; });
+  var comps = items.filter(function(r){ return r.clase === 'componente'; });
+  var otros = items.filter(function(r){ return r.clase !== 'componente'; });
+  var f = comps.map(function(r){
+    return [r.item, r.descripcion, r.familia, r.cantidad, r.monto];
+  }).sort(function(a,b){ return b[4] - a[4]; });
+  var totComp = comps.reduce(function(a,r){ return a + r.monto; }, 0);
+  var pie = ['TOTAL COMPONENTES','','', f.reduce(function(a,r){ return a + r[3]; }, 0), totComp];
+
+  /*  Lo que NO es componente no se esconde: va en su propia tabla, abajo, para
+   *  que el que quiera el total de las salidas lo pueda armar sumando. */
+  var fo = otros.map(function(r){
+    return [r.item, r.descripcion, r.familia, r.cantidad, r.monto];
+  }).sort(function(a,b){ return b[4] - a[4]; });
+  var totOtros = otros.reduce(function(a,r){ return a + r.monto; }, 0);
+  var pieO = ['TOTAL (no es consumo)','','', '', totOtros];
+
+  var h = seccion('icc', 'ICC · uso de componentes',
     'por mes completo; el consumo es un flujo y se suma',
-    ['Artículo','Descripción','Cantidad','Gasto $'], f, pie,
+    ['Artículo','Descripción','Familia','Cantidad','Gasto $'], f, pie,
+    'El total de arriba son SOLO componentes: $' + mil(totComp) + '. Las salidas de ' +
+    'mercancía del rango suman $' + mil(totComp + totOtros) + ', pero esa diferencia ' +
+    'de $' + mil(totOtros) + ' no es consumo — es el pallet terminado, que es el ' +
+    'producto que sale, más la mano de obra de armado y reparación y los servicios ' +
+    'internos. Va en la tabla de abajo. ' +
     'Ordenado por plata y no por cantidad: las unidades no son comparables entre ' +
     'familias —hay artículos en metros cúbicos y otros por unidad—, así que el total ' +
-    'de cantidad es aritmético y no una cantidad de piezas. La madera aparece dos ' +
-    'veces, en piezas y en metros cúbicos, y podría ser la misma madera en dos etapas: ' +
-    'eso está por confirmarse con producción y costos.');
+    'de cantidad es aritmético y no una cantidad de piezas. Por lo mismo la madera ' +
+    'en metros cúbicos va en familia aparte de la madera en piezas: son los mismos ' +
+    'cuatro artículos con las mismas medidas y podría ser la misma madera en dos ' +
+    'etapas, lo que está por confirmarse con producción y costos.');
+  h += seccion('icc-otros', 'Salidas que no son consumo de componentes',
+    'el pallet terminado, la mano de obra y los servicios internos',
+    ['Artículo','Descripción','Familia','Cantidad','Gasto $'], fo, pieO,
+    'Esto va aparte a propósito. La cantidad de los MOD-* es cuántos pallets se ' +
+    'intervinieron —$272 por pallet en reparación Santiago, $388 en Talca y $680 en ' +
+    'fabricación— o sea el denominador del índice, no insumo gastado.');
+  return h;
 }
 
 /* ----------------------------------------------------------- orquesta -- */

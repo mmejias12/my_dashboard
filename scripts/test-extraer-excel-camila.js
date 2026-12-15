@@ -178,5 +178,98 @@ es('no duplica la barra', x.prefijoICC('x/', ''), 'x/');
 es('sin nada devuelve vacio', x.prefijoICC(true, null), '');
 es('un texto vacio no gana sobre el encontrado', x.prefijoICC('', 'lineasbod/'), 'lineasbod/');
 
+console.log('\nNOMBRES DE CAMPO QUE MANDA SAP');
+/*  Este fue el segundo defecto: la lista de candidatos para la descripcion no
+ *  tenia ItemDescription, que es justamente como se llama en InventoryGenExits
+ *  y como lo proyecta backfill-sap.js. Resultado: 40.635 filas con la
+ *  descripcion vacia y 180 codigos sin nombre que clasificar. */
+es('ItemDescription es candidato de descripcion',
+   x.primerCampo([{ ItemDescription: 'TABLA 1.00' }],
+                 ['ItemDescription', 'Dscription', 'ItemName']), 'ItemDescription');
+es('WarehouseCode es candidato de bodega',
+   x.primerCampo([{ WarehouseCode: 'RT13-100' }],
+                 ['WarehouseCode', 'WhsCode', 'bodega']), 'WarehouseCode');
+/*  La prueba de verdad es sobre el mapeo completo, con una fila como las que
+ *  manda InventoryGenExits: si una lista de candidatos pierde el nombre bueno,
+ *  esto lo caza. */
+const unaLinea = [{
+  DocNum: 1, ItemCode: '21111111110', ItemDescription: 'TABLA 1.00 x 0.10',
+  Quantity: 40, WarehouseCode: 'RT13-100', LineTotal: 12000, Price: 300
+}];
+es('el articulo sale de ItemCode', x.camposUsados(unaLinea).item, 'ItemCode');
+es('la cantidad sale de Quantity', x.camposUsados(unaLinea).cant, 'Quantity');
+es('la descripcion sale de ItemDescription', x.camposUsados(unaLinea).desc, 'ItemDescription');
+es('la bodega sale de WarehouseCode', x.camposUsados(unaLinea).bodega, 'WarehouseCode');
+/*  El monto es LineTotal y no Price: Price es unitario y sumarlo no significa
+ *  nada. */
+es('el monto sale de LineTotal', x.camposUsados(unaLinea).monto, 'LineTotal');
+/*  Y con la forma de lineasbod/, que usa nombres en castellano y no trae ni
+ *  bodega ni monto. */
+const lineaBod = [{ DocNum: 1, ItemCode: '11111111110', cantidad: 12, tipo: 'x',
+                    desde: 'A', hacia: 'B' }];
+es('con la forma de lineasbod toma cantidad', x.camposUsados(lineaBod).cant, 'cantidad');
+es('y reconoce que no hay bodega', x.camposUsados(lineaBod).bodega, null);
+es('y que no hay monto', x.camposUsados(lineaBod).monto, null);
+
+console.log('\nACUMULAR LAS LINEAS DEL MES');
+const U = { item: 'ItemCode', cant: 'Quantity', desc: 'ItemDescription',
+            bodega: 'WarehouseCode', monto: 'LineTotal' };
+const ac = Object.create(null);
+const n1 = x.acumularLineas(ac, [
+  { ItemCode: 'A', Quantity: 10, ItemDescription: 'TABLA', WarehouseCode: 'STGO', LineTotal: 1000 },
+  { ItemCode: 'A', Quantity: 5, ItemDescription: '', WarehouseCode: 'TALCA', LineTotal: 500 },
+  { ItemCode: 'B', Quantity: 7, ItemDescription: 'TACO', WarehouseCode: 'STGO', LineTotal: 70 }
+], '2026-01', U);
+es('cuenta las filas que entraron', n1, 3);
+es('suma la cantidad del mismo articulo', ac['A|2026-01'].cantidad, 15);
+es('suma el monto del mismo articulo', ac['A|2026-01'].monto, 1500);
+es('cuenta las lineas', ac['A|2026-01'].lineas, 2);
+/*  La descripcion llega en la primera fila y falta en la segunda: si se tomara
+ *  siempre la ultima, el articulo quedaria sin nombre. */
+es('la descripcion sobrevive a una linea sin ella', ac['A|2026-01'].descripcion, 'TABLA');
+es('reparte la cantidad por bodega', ac['A|2026-01'].bodegas.STGO, 10);
+es('y la otra bodega tambien', ac['A|2026-01'].bodegas.TALCA, 5);
+es('separa los articulos', ac['B|2026-01'].cantidad, 7);
+
+/*  El mes es parte de la llave: el mismo articulo en otro mes no se mezcla. */
+x.acumularLineas(ac, [{ ItemCode: 'A', Quantity: 99, ItemDescription: 'TABLA' }], '2026-02', U);
+es('el mes separa el acumulado', ac['A|2026-01'].cantidad, 15);
+es('y el otro mes tiene lo suyo', ac['A|2026-02'].cantidad, 99);
+
+const ac2 = Object.create(null);
+es('una fila sin ItemCode no entra',
+   x.acumularLineas(ac2, [{ Quantity: 10 }, { ItemCode: '  ', Quantity: 5 }], '2026-01', U), 0);
+es('y no deja llaves sueltas', Object.keys(ac2).length, 0);
+/*  Un codigo con espacios alrededor es el mismo codigo: sin recortar quedarian
+ *  dos articulos distintos en la hoja. */
+const ac3 = Object.create(null);
+x.acumularLineas(ac3, [{ ItemCode: ' A ', Quantity: 1 }, { ItemCode: 'A', Quantity: 1 }], '2026-01', U);
+es('el codigo se recorta y no se duplica', Object.keys(ac3).length, 1);
+/*  Una cantidad negativa es una devolucion al inventario y tiene que restar. */
+const ac4 = Object.create(null);
+x.acumularLineas(ac4, [{ ItemCode: 'A', Quantity: 10 }, { ItemCode: 'A', Quantity: -4 }], '2026-01', U);
+es('una cantidad negativa resta', ac4['A|2026-01'].cantidad, 6);
+es('una cantidad basura vale 0',
+   x.acumularLineas(ac4, [{ ItemCode: 'A', Quantity: 'x' }], '2026-01', U) &&
+   ac4['A|2026-01'].cantidad, 6);
+es('sin campo de articulo no acumula nada',
+   x.acumularLineas(Object.create(null), [{ ItemCode: 'A', Quantity: 1 }], '2026-01', { item: null }), 0);
+/*  Sin campo de CANTIDAD tampoco: acumular articulos con cantidad 0 llenaria la
+ *  hoja de filas en cero y haria creer que no hubo consumo, en vez de decir que
+ *  no se reconocio el campo. */
+const acSc = Object.create(null);
+es('sin campo de cantidad no acumula nada',
+   x.acumularLineas(acSc, [{ ItemCode: 'A', Quantity: 1 }], '2026-01', { item: 'ItemCode' }), 0);
+es('y no deja el articulo en cero', Object.keys(acSc).length, 0);
+es('una fila nula no revienta',
+   x.acumularLineas(Object.create(null), [null, { ItemCode: 'A', Quantity: 1 }], '2026-01', U), 1);
+/*  Sin campo de monto o de bodega el acumulado igual tiene que servir: eso pasa
+ *  en lineasbod/, que no los trae. */
+const ac5 = Object.create(null);
+x.acumularLineas(ac5, [{ ItemCode: 'A', cantidad: 3 }], '2026-01',
+                 { item: 'ItemCode', cant: 'cantidad' });
+es('sin monto queda en 0', ac5['A|2026-01'].monto, 0);
+es('sin bodega queda vacio', Object.keys(ac5['A|2026-01'].bodegas).length, 0);
+
 console.log('\n' + ok + ' comprobaciones' + (mal ? '   ' + mal + ' FALLAN' : ', 0 fallas'));
 process.exit(mal ? 1 : 0);

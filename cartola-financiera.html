@@ -2494,13 +2494,40 @@ function buildResumenMensual(d1, d2) {
     // Guardar fecha más temprana de la semana como referencia para el rango
     if (fechaISO < sw.fechaRef) sw.fechaRef = fechaISO;
 
-    // Nivel registro individual: guardamos el dato crudo enriquecido
-    sw.regs.push({
-      fecha: fechaISO,
-      doc: r.nroDoc || r.NroDoc || r.docNum || r.numero || '',
-      clp: clp, uf: uf, pal: pal,
-      detalle: r.detalle || r.Detalle || r.descripcion || ''
-    });
+    // Nivel registro individual: guardamos el dato crudo enriquecido.
+    //
+    // DETALLE DIARIO. La orden de venta de SAP declara un PERIODO SEMANAL y
+    // cobra la semana completa: el dia no existe en el documento. Cuando se
+    // puede reconstruir desde los movimientos, /api/cartola-sap pega un arreglo
+    // `dias` en la fila (lo arma backfill/armar-detalle-diario.js y el endpoint
+    // verifica que esos dias sumen la cantidad Y el monto de la semana antes de
+    // pegarlos). Si viene, se emite UN REGISTRO POR DIA; si no, uno solo con la
+    // fecha de inicio del periodo, rotulado como semana para que nadie lo lea
+    // como un dia con movimiento.
+    //
+    // Los acumulados de arriba (clp/uf/n/pal) NO se tocan: se calcularon una
+    // vez desde la fila y siguen siendo los mismos. Esto solo cambia las hojas
+    // del arbol, nunca un total.
+    var _doc = r.nroDoc || r.NroDoc || r.docNum || r.numero || '';
+    var _det = r.detalle || r.Detalle || r.descripcion || '';
+    if (Array.isArray(r.dias) && r.dias.length) {
+      r.dias.forEach(function(d){
+        sw.regs.push({
+          fecha: String(d.fecha || '').substring(0,10),
+          doc: _doc, detalle: _det,
+          clp: Number(d.netoCLP) || 0,
+          uf:  Number(d.netoUF)  || 0,
+          pal: Number(d.cantidad) || 0,
+          dia: true,
+          docs: Number(d.docs) || 0
+        });
+      });
+    } else {
+      sw.regs.push({
+        fecha: fechaISO, doc: _doc, detalle: _det,
+        clp: clp, uf: uf, pal: pal, dia: false
+      });
+    }
 
     ct.meses[mes].total.clp += clp;
     ct.meses[mes].total.uf  += uf;
@@ -2732,6 +2759,11 @@ function renderExpandible() {
           var lblSem = 'S'+String(sNum).padStart(2,'0') + (rango ? ' · '+rango : '');
           // Solo permitir expandir registros si hay al menos 1
           var expandible = sw.regs && sw.regs.length > 0;
+          // Si las hojas de esta semana son dias medidos, se dice en la propia
+          // semana: el area tiene que poder ver de un vistazo que conceptos se
+          // abren al dia y cuales se quedan en semana, sin tener que expandir.
+          var conDia = expandible && sw.regs.some(function(x){ return x.dia; });
+          if (conDia) lblSem += ' · al dia';
           var prefijo = expandible
             ? '<span class="exp-week-label" onclick="toggleExp(\''+sRowId+'\', this.closest(\'tr\')); event.stopPropagation();" style="cursor:pointer">▸ '+lblSem+'</span>'
             : '<span class="exp-week-label-flat">• '+lblSem+'</span>';
@@ -2749,7 +2781,17 @@ function renderExpandible() {
             });
             regsOrdenados.forEach(function(reg){
               var fechaCorta = reg.fecha.split('-').reverse().join('-'); // DD-MM-YYYY
-              var lblReg = '◦ ' + fechaCorta + (reg.doc ? ' · #'+reg.doc : '');
+              // Un dia medido y el inicio de un periodo NO se rotulan igual: la
+              // fecha de un periodo no es un dia con movimiento, y mostrarla
+              // pelada invita a leerla como si lo fuera.
+              var lblReg;
+              if (reg.dia) {
+                lblReg = '◦ ' + fechaCorta
+                  + (reg.docs ? ' · ' + reg.docs + ' ' + (reg.docs===1?'documento':'documentos') : '')
+                  + (reg.doc ? ' · OV #'+reg.doc : '');
+              } else {
+                lblReg = '◦ semana desde ' + fechaCorta + (reg.doc ? ' · #'+reg.doc : '');
+              }
               if (reg.detalle) lblReg += ' — ' + (reg.detalle.length > 40 ? reg.detalle.substring(0,40)+'…' : reg.detalle);
               html += '<tr class="exp-detail exp-lvl-5 hidden" data-parent="'+sRowId+'" data-ancestor="'+rowId+'">'
                 + '<td><span class="exp-reg-label">'+lblReg+'</span></td>'

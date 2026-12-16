@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Índices de planta · REDTEC</title>
+<!--
+  planta-indices.html  ·  ICC, IUC e IUP por rango de fechas, con descarga
+
+  DE DONDE SALE
+    data/planta-indices.json   agregado por dia y planta, lo arma
+                               scripts/armar-planta-indices.js desde el informe
+                               de OT de SAP que deja Marcelo en M3DATA\Planta
+    data/planta-origenes.json  de donde vuelven los pallets a inspeccion.
+                               Se pide SOLO al abrir esa seccion: son 1,2 MB y
+                               no entra en ningun indice.
+
+  LOS TRES INDICES, y uno va al reves
+    ICC = piezas de madera cambiadas / produccion        mas BAJO es mejor
+    IUC = clavos consumidos / produccion                 mas BAJO es mejor
+    IUP = pallets pintados / litros de tinta roja        mas ALTO es mejor
+  Pintar el IUP con el mismo criterio de color que los otros dos seria decir que
+  rendir mas pintura es peor. Por eso `mejorAlto` existe.
+
+  UN INDICE CON DENOMINADOR CERO NO ES CERO
+  Un dia sin produccion no tiene ICC: no es que se haya gastado cero madera por
+  pallet, es que no hay con que dividir. Esos dias salen con raya, no con 0,00.
+-->
+<style>
+  :root{
+    --fondo:#0f1419; --panel:#161d26; --panel2:#1c2531; --borde:#2a3644;
+    --texto:#e6edf3; --suave:#8b9bb0; --acento:#4a9eff; --ok:#3fb950;
+    --ojo:#d29922; --malo:#f85149;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--fondo);color:var(--texto);
+       font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{background:var(--panel);border-bottom:1px solid var(--borde);padding:18px 24px}
+  h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+  .corte{color:var(--suave);font-size:13px;margin-top:4px}
+  .barra{background:var(--panel2);border-bottom:1px solid var(--borde);padding:14px 24px;
+         display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+  .campo{display:flex;flex-direction:column;gap:5px}
+  .campo label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--suave)}
+  input[type=date],select{background:var(--fondo);color:var(--texto);border:1px solid var(--borde);
+       border-radius:6px;padding:7px 10px;font-size:14px}
+  button{background:var(--acento);color:#0b1117;border:0;border-radius:6px;padding:9px 16px;
+         font-size:14px;font-weight:600;cursor:pointer}
+  button.sec{background:transparent;color:var(--texto);border:1px solid var(--borde);font-weight:500}
+  button.chip{background:transparent;color:var(--suave);border:1px solid var(--borde);
+              font-weight:500;padding:6px 11px;font-size:13px}
+  button.chip.on{border-color:var(--acento);color:var(--acento)}
+  button:disabled{opacity:.5;cursor:default}
+  main{padding:24px;max-width:1400px}
+  .tarjetas{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:22px}
+  .t{background:var(--panel);border:1px solid var(--borde);border-radius:10px;padding:16px 18px}
+  .t .rot{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--suave)}
+  .t .val{font-size:30px;font-weight:650;letter-spacing:-.02em;margin:6px 0 2px}
+  .t .pie{font-size:12px;color:var(--suave)}
+  section{background:var(--panel);border:1px solid var(--borde);border-radius:10px;
+          margin-bottom:20px;overflow:hidden}
+  section>h2{margin:0;padding:14px 18px;font-size:15px;font-weight:600;border-bottom:1px solid var(--borde);
+             display:flex;justify-content:space-between;align-items:center;gap:12px}
+  section>h2 .nota{font-size:12px;font-weight:400;color:var(--suave)}
+  .tabla{overflow:auto;max-height:440px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:7px 12px;text-align:right;border-bottom:1px solid var(--borde);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--panel2);font-weight:600;font-size:11px;
+     text-transform:uppercase;letter-spacing:.04em;color:var(--suave);z-index:1}
+  td:first-child,th:first-child{text-align:left}
+  tr:hover td{background:var(--panel2)}
+  tfoot td{font-weight:700;background:var(--panel2);position:sticky;bottom:0}
+  .aviso{padding:13px 18px;color:var(--ojo);font-size:13px;line-height:1.6;
+         border-bottom:1px solid var(--borde);background:rgba(210,153,34,.07)}
+  .aviso ul{margin:6px 0 0;padding-left:18px}
+  .aviso li{margin:3px 0}
+  .vacio{padding:26px 18px;color:var(--suave);text-align:center}
+  #estado{color:var(--suave);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Índices de planta</h1>
+  <div class="corte" id="corte">cargando…</div>
+</header>
+
+<div class="barra">
+  <div class="campo"><label>Atajos</label><div id="atajos"></div></div>
+  <div class="campo"><label for="desde">Desde</label><input type="date" id="desde"></div>
+  <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+  <div class="campo"><label for="planta">Planta</label>
+    <select id="planta"><option value="">Todas</option></select></div>
+  <div class="campo"><label for="grano">Ver por</label>
+    <select id="grano"><option value="mes">Mes</option><option value="dia">Día</option></select></div>
+  <button id="aplicar">Aplicar</button>
+  <button class="sec" id="excel" disabled>Descargar Excel</button>
+  <span id="estado"></span>
+</div>
+
+<main id="main"></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+'use strict';
+
+var D = null, ORG = null, SEC = [], RESUMEN = null;
+var $ = function (id) { return document.getElementById(id); };
+
+function mil(n){ return (Math.round(Number(n) || 0)).toLocaleString('es-CL'); }
+function dec(n, d){
+  if (n === null || n === undefined) return '—';
+  return Number(n).toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+/*  Un indice con denominador cero no es cero: no se puede calcular. */
+function indices(t){
+  return {
+    icc: t.produccion ? t.piezas / t.produccion : null,
+    iuc: t.produccion ? t.clavos / t.produccion : null,
+    iup: t.litros ? t.pintados / t.litros : null
+  };
+}
+
+function vacio(){
+  return { produccion:0, piezas:0, clavos:0, pintados:0, litros:0, inspeccionados:0,
+           maderas:{}, rollos:{} };
+}
+function sumar(t, d){
+  t.produccion += d.produccion || 0; t.piezas += d.piezas || 0;
+  t.clavos += d.clavos || 0; t.pintados += d.pintados || 0;
+  t.litros += d.litros || 0; t.inspeccionados += d.inspeccionados || 0;
+  var k;
+  for (k in (d.maderas || {})) t.maderas[k] = (t.maderas[k] || 0) + d.maderas[k];
+  for (k in (d.rollos || {})) t.rollos[k] = (t.rollos[k] || 0) + d.rollos[k];
+  return t;
+}
+
+function filtrados(){
+  var desde = $('desde').value, hasta = $('hasta').value, pl = $('planta').value;
+  return (D.dias || []).filter(function (d){
+    return d.dia >= desde && d.dia <= hasta && (!pl || d.planta === pl);
+  });
+}
+
+/* ------------------------------------------------------------ atajos -- */
+
+/*  Los atajos se calculan contra el HOY local y no contra toISOString(), que en
+ *  Chile adelanta el dia desde las 21:00 y correria "este mes" al siguiente la
+ *  ultima noche del mes. */
+function hoyLocal(){
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+         '-' + String(d.getDate()).padStart(2, '0');
+}
+function rangoDe(atajo, hoy, minimo){
+  var a = +hoy.slice(0, 4), m = +hoy.slice(5, 7);
+  if (atajo === 'todo')      return { desde: minimo, hasta: hoy };
+  if (atajo === 'anio')      return { desde: a + '-01-01', hasta: hoy };
+  if (atajo === 'mes')       return { desde: hoy.slice(0, 7) + '-01', hasta: hoy };
+  if (atajo === 'mespasado'){
+    var pa = m === 1 ? a - 1 : a, pm = m === 1 ? 12 : m - 1;
+    var ini = pa + '-' + String(pm).padStart(2, '0');
+    return { desde: ini + '-01', hasta: ini + '-' + new Date(Date.UTC(pa, pm, 0)).getUTCDate() };
+  }
+  if (atajo === '90'){
+    /*  Los 90 dias CUENTAN hoy: con -90 el rotulo mentiria por un dia. */
+    var t = Date.parse(hoy + 'T00:00:00Z') - 89 * 86400000;
+    return { desde: new Date(t).toISOString().slice(0, 10), hasta: hoy };
+  }
+  if (atajo === '12m'){
+    var ma = m === 12 ? a : a - 1, mm = m === 12 ? 1 : m + 1;
+    return { desde: ma + '-' + String(mm).padStart(2, '0') + '-01', hasta: hoy };
+  }
+  return null;
+}
+var ATAJOS = [['todo','Todo el histórico'],['anio','Este año'],['12m','Últimos 12 meses'],
+              ['90','Últimos 90 días'],['mes','Este mes'],['mespasado','Mes pasado']];
+
+/* ----------------------------------------------------------- dibujar -- */
+
+function tarjeta(rot, val, pie, cls){
+  return '<div class="t"><div class="rot">' + rot + '</div>' +
+         '<div class="val' + (cls ? ' ' + cls : '') + '">' + val + '</div>' +
+         '<div class="pie">' + pie + '</div></div>';
+}
+
+function tabla(cols, filas, pie, id, titulo, nota, aviso){
+  SEC.push({ id:id, titulo:titulo, cols:cols, filas:filas, pie:pie });
+  var h = '<section data-sec="' + id + '"><h2>' + titulo +
+          (nota ? '<span class="nota">' + nota + '</span>' : '') + '</h2>' +
+          (aviso ? '<div class="aviso">' + aviso + '</div>' : '') +
+          '<div class="tabla"><table><thead><tr>';
+  cols.forEach(function (c){ h += '<th>' + c + '</th>'; });
+  h += '</tr></thead><tbody>';
+  if (!filas.length) h += '<tr><td colspan="' + cols.length + '" class="vacio">Sin datos en el rango</td></tr>';
+  filas.forEach(function (f){
+    h += '<tr>';
+    f.forEach(function (v){ h += '<td>' + (v === null || v === undefined ? '—' : v) + '</td>'; });
+    h += '</tr>';
+  });
+  h += '</tbody>';
+  if (pie){
+    h += '<tfoot><tr>';
+    pie.forEach(function (v){ h += '<td>' + (v === null || v === undefined ? '—' : v) + '</td>'; });
+    h += '</tr></tfoot>';
+  }
+  return h + '</table></div></section>';
+}
+
+function pintar(){
+  var desde = $('desde').value, hasta = $('hasta').value;
+  if (!desde || !hasta || desde > hasta){
+    $('estado').textContent = 'Revisa el rango: el desde tiene que ser anterior al hasta.';
+    return;
+  }
+  $('estado').textContent = '';
+  SEC = [];
+  var ds = filtrados();
+  var T = vacio();
+  ds.forEach(function (d){ sumar(T, d); });
+  var ix = indices(T);
+  RESUMEN = { desde:desde, hasta:hasta, planta:$('planta').value || 'Todas', total:T, indices:ix,
+              dias: ds.length };
+
+  var h = '<div class="tarjetas">' +
+    tarjeta('ICC · madera por pallet', dec(ix.icc, 2),
+            mil(T.piezas) + ' piezas / ' + mil(T.produccion) + ' producidos') +
+    tarjeta('IUC · clavos por pallet', dec(ix.iuc, 2),
+            mil(T.clavos) + ' clavos / ' + mil(T.produccion) + ' producidos') +
+    tarjeta('IUP · pallets por litro', dec(ix.iup, 1),
+            mil(T.pintados) + ' pintados / ' + mil(T.litros) + ' litros') +
+    tarjeta('Producción', mil(T.produccion), 'incluye rechazo') +
+    tarjeta('Inspeccionados', mil(T.inspeccionados), 'pallets que volvieron') +
+    '</div>';
+
+  /*  Por planta: es el corte que mas dice. Talca gasta mas por pallet que
+   *  Santiago y eso se ve de una. */
+  var plantas = {};
+  ds.forEach(function (d){ (plantas[d.planta] = plantas[d.planta] || []).push(d); });
+  var fp = Object.keys(plantas).sort().map(function (pl){
+    var t = vacio(); plantas[pl].forEach(function (d){ sumar(t, d); });
+    var i = indices(t);
+    return [pl, mil(t.produccion), dec(i.icc, 2), dec(i.iuc, 2), mil(t.pintados),
+            mil(t.litros), dec(i.iup, 1)];
+  });
+  h += tabla(['Planta','Producción','ICC','IUC','Pintados','Litros','IUP'], fp,
+             ['TOTAL', mil(T.produccion), dec(ix.icc, 2), dec(ix.iuc, 2),
+              mil(T.pintados), mil(T.litros), dec(ix.iup, 1)],
+             'plantas', 'Por planta', 'ICC e IUC: más bajo es mejor. IUP: más alto es mejor.');
+
+  /*  La serie, por mes o por dia. */
+  var grano = $('grano').value;
+  var por = {};
+  ds.forEach(function (d){
+    var k = grano === 'mes' ? d.dia.slice(0, 7) : d.dia;
+    (por[k] = por[k] || []).push(d);
+  });
+  var fs_ = Object.keys(por).sort().map(function (k){
+    var t = vacio(); por[k].forEach(function (d){ sumar(t, d); });
+    var i = indices(t);
+    return [k, mil(t.produccion), mil(t.piezas), dec(i.icc, 2),
+            mil(t.clavos), dec(i.iuc, 2), mil(t.pintados), mil(t.litros), dec(i.iup, 1)];
+  });
+  h += tabla(['Período','Producción','Piezas madera','ICC','Clavos','IUC','Pintados','Litros','IUP'],
+             fs_, null, 'serie', grano === 'mes' ? 'Mes a mes' : 'Día a día',
+             fs_.length + ' períodos',
+             'El IUP diario es ruido: la pintura se entrega a planta por tandas y no por ' +
+             'pallet, así que un día puede traer el consumo de varios. Mirarlo por mes o ' +
+             'acumulado. El ICC y el IUC sí son fiables día a día porque la madera y los ' +
+             'clavos se consumen dentro de la propia orden de trabajo.');
+
+  /*  El detalle por pieza, que es lo que permite ver QUE se cambia. */
+  var piezas = (D.piezas || []).slice().sort();
+  var fpz = piezas.map(function (p){
+    var q = T.maderas[p] || 0;
+    return [p, mil(q), T.piezas ? dec(100 * q / T.piezas, 1) + '%' : '—',
+            T.produccion ? dec(q / T.produccion, 3) : '—'];
+  }).sort(function (a, b){ return Number(String(b[1]).replace(/\./g,'')) - Number(String(a[1]).replace(/\./g,'')); });
+  h += tabla(['Pieza','Cantidad','% del total','Por pallet'], fpz,
+             ['TOTAL', mil(T.piezas), '100,0%', dec(ix.icc, 2)],
+             'piezas', 'Qué piezas se cambian');
+
+  var fcl = (D.calibres || []).map(function (c){
+    var r = T.rollos[c] || 0;
+    var u = c === 'grande' ? 225 : 300;
+    return [c, mil(r), mil(u), mil(r * u), T.produccion ? dec(r * u / T.produccion, 2) : '—'];
+  });
+  h += tabla(['Calibre','Rollos','Unidades por rollo','Clavos','Por pallet'], fcl,
+             ['TOTAL', mil((T.rollos.chico||0)+(T.rollos.mediano||0)+(T.rollos.grande||0)),
+              '', mil(T.clavos), dec(ix.iuc, 2)],
+             'clavos', 'Clavos por calibre');
+
+  h += '<section><h2>Cómo se calcula<span class="nota">definiciones y advertencias</span></h2>' +
+       '<div class="aviso"><strong>ICC</strong> = piezas de madera cambiadas ÷ producción ' +
+       '(incluye rechazo), con las cinco piezas: tabla superficie, traviesa, piso, taco chico y ' +
+       'taco grande.<br><strong>IUC</strong> = (rollo chico × 300 + mediano × 300 + grande × 225) ' +
+       '÷ producción. Los multiplicadores son las unidades por rollo y salen de la descripción del ' +
+       'artículo en SAP.<br><strong>IUP</strong> = pallets pintados ÷ litros de tinta roja. Va al ' +
+       'revés que los otros dos: más alto es mejor.' +
+       '<ul><li>' + (D.avisos || []).join('</li><li>') + '</li></ul></div></section>';
+
+  $('main').innerHTML = h;
+  $('excel').disabled = !SEC.length;
+}
+
+function aExcel(){
+  var wb = XLSX.utils.book_new();
+  var T = RESUMEN.total, ix = RESUMEN.indices;
+  var lectura = [
+    ['Índices de planta · REDTEC'],
+    ['Rango consultado', RESUMEN.desde + ' a ' + RESUMEN.hasta],
+    ['Planta', RESUMEN.planta],
+    ['Datos al', (D.rango && D.rango.hasta) || ''],
+    ['Fuente', (D.fuente && D.fuente.ot) || ''],
+    ['Generado', new Date().toISOString().slice(0, 19).replace('T', ' ')],
+    [],
+    ['Indicador', 'Valor', 'Numerador', 'Denominador'],
+    ['ICC · piezas de madera por pallet', ix.icc, T.piezas, T.produccion],
+    ['IUC · clavos por pallet', ix.iuc, T.clavos, T.produccion],
+    ['IUP · pallets por litro (más alto es mejor)', ix.iup, T.pintados, T.litros],
+    [],
+    ['Cómo se calcula'],
+    ['ICC', (D.definiciones || {}).icc || ''],
+    ['IUC', (D.definiciones || {}).iuc || ''],
+    ['IUP', (D.definiciones || {}).iup || ''],
+    []
+  ];
+  (D.avisos || []).forEach(function (a){ lectura.push(['OJO', a]); });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lectura), 'Lectura');
+
+  SEC.forEach(function (s){
+    var aoa = [s.cols].concat(s.filas);
+    if (s.pie) aoa.push(s.pie);
+    var nom = s.titulo.replace(/[:\\\/\?\*\[\]]/g, ' ').slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), nom);
+  });
+
+  /*  La sabana cruda del rango va SIEMPRE, aunque en pantalla se este viendo
+   *  por mes: quien descarga quiere el dia a dia para pivotear. */
+  var crudo = [['dia','planta','produccion','piezas madera','clavos','rollo chico',
+                'rollo mediano','rollo grande','pintados','litros','inspeccionados','ICC','IUC','IUP']];
+  filtrados().forEach(function (d){
+    var i = indices(d);
+    crudo.push([d.dia, d.planta, d.produccion, d.piezas, d.clavos,
+                (d.rollos||{}).chico || 0, (d.rollos||{}).mediano || 0, (d.rollos||{}).grande || 0,
+                d.pintados, d.litros, d.inspeccionados, i.icc, i.iuc, i.iup]);
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(crudo), 'Sábana diaria');
+
+  XLSX.writeFile(wb, 'REDTEC-indices-planta-' + RESUMEN.desde + '_a_' + RESUMEN.hasta + '.xlsx');
+}
+
+/* ------------------------------------------------------------ cargar -- */
+
+fetch('data/planta-indices.json', { credentials: 'same-origin' })
+  .then(function (r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  .then(function (j){
+    D = j;
+    var pls = {};
+    (D.dias || []).forEach(function (d){ pls[d.planta] = 1; });
+    Object.keys(pls).sort().forEach(function (p){
+      var o = document.createElement('option'); o.value = p; o.textContent = p;
+      $('planta').appendChild(o);
+    });
+    $('corte').textContent = 'Datos del ' + D.rango.desde + ' al ' + D.rango.hasta +
+      '   ·   ' + mil((D.fuente || {}).filas_ot) + ' líneas del informe de SAP' +
+      '   ·   actualizado ' + String(D.generado).slice(0, 10);
+
+    $('atajos').innerHTML = ATAJOS.map(function (a){
+      return '<button class="chip" data-a="' + a[0] + '">' + a[1] + '</button>';
+    }).join(' ');
+    Array.prototype.forEach.call($('atajos').querySelectorAll('button'), function (b){
+      b.addEventListener('click', function (){
+        var r = rangoDe(b.dataset.a, hoyLocal(), D.rango.desde);
+        if (!r) return;
+        /*  El atajo no puede pedir fuera de lo que hay: se recorta. */
+        $('desde').value = r.desde < D.rango.desde ? D.rango.desde : r.desde;
+        $('hasta').value = r.hasta > D.rango.hasta ? D.rango.hasta : r.hasta;
+        Array.prototype.forEach.call($('atajos').querySelectorAll('button'), function (x){
+          x.classList.toggle('on', x === b);
+        });
+        pintar();
+      });
+    });
+
+    $('desde').value = D.rango.desde; $('hasta').value = D.rango.hasta;
+    $('desde').min = $('hasta').min = D.rango.desde;
+    $('desde').max = $('hasta').max = D.rango.hasta;
+    $('atajos').querySelector('[data-a="todo"]').classList.add('on');
+    pintar();
+  })
+  .catch(function (e){
+    $('corte').textContent = 'No se pudo leer data/planta-indices.json (' + e.message +
+      '). Corre scripts/armar-planta-indices.js.';
+  });
+
+$('aplicar').addEventListener('click', pintar);
+$('planta').addEventListener('change', pintar);
+$('grano').addEventListener('change', pintar);
+$('excel').addEventListener('click', aExcel);
+</script>
+</body>
+</html>

@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock histórico · REDTEC</title>
+<!--
+  stock-historico.html  ·  stock por socio y por dia, con rango y descarga
+
+  DE DONDE SALE
+    data/stock-hist.json   lo arma scripts/armar-stock-historico.js desde los
+    informes de stock de SAP. Viene con ARREGLOS POSICIONALES para que pese 2 MB
+    en vez de 9: cada fila es
+        [dia, mundo, socio, entradas, salidas, stock, bodegas]
+    y los tres primeros son indices a los arreglos dias / mundos / socios.
+
+  EL STOCK ES UN NIVEL Y LAS ENTRADAS SON UN FLUJO
+  Sobre un rango, de un nivel se muestran apertura, cierre y cambio; NUNCA una
+  suma, porque sumar el stock de dos dias no significa nada. Las entradas y las
+  salidas si se suman: son el movimiento del periodo.
+
+  NO HACE FALTA ARRASTRAR
+  El informe trae una fila por cada dia y cada socio —93.375 filas son
+  exactamente 1.245 dias por 75 socios—, asi que la apertura es la fila del dia
+  anterior al desde y el cierre es la del hasta. Si algun dia faltara, el propio
+  JSON lo dice en `huecos` y la pagina lo advierte.
+-->
+<style>
+  :root{--fondo:#0f1419;--panel:#161d26;--panel2:#1c2531;--borde:#2a3644;
+        --texto:#e6edf3;--suave:#8b9bb0;--acento:#4a9eff;--ok:#3fb950;
+        --ojo:#d29922;--malo:#f85149}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--fondo);color:var(--texto);
+       font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{background:var(--panel);border-bottom:1px solid var(--borde);padding:18px 24px}
+  h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+  .corte{color:var(--suave);font-size:13px;margin-top:4px}
+  .barra{background:var(--panel2);border-bottom:1px solid var(--borde);padding:14px 24px;
+         display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+  .campo{display:flex;flex-direction:column;gap:5px}
+  .campo label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--suave)}
+  input[type=date],select{background:var(--fondo);color:var(--texto);border:1px solid var(--borde);
+       border-radius:6px;padding:7px 10px;font-size:14px}
+  button{background:var(--acento);color:#0b1117;border:0;border-radius:6px;padding:9px 16px;
+         font-size:14px;font-weight:600;cursor:pointer}
+  button.sec{background:transparent;color:var(--texto);border:1px solid var(--borde);font-weight:500}
+  button.chip{background:transparent;color:var(--suave);border:1px solid var(--borde);
+              font-weight:500;padding:6px 11px;font-size:13px}
+  button.chip.on{border-color:var(--acento);color:var(--acento)}
+  button:disabled{opacity:.5;cursor:default}
+  main{padding:24px;max-width:1400px}
+  .tarjetas{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:14px;margin-bottom:22px}
+  .t{background:var(--panel);border:1px solid var(--borde);border-radius:10px;padding:16px 18px}
+  .t .rot{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--suave)}
+  .t .val{font-size:29px;font-weight:650;letter-spacing:-.02em;margin:6px 0 2px}
+  .t .pie{font-size:12px;color:var(--suave)}
+  section{background:var(--panel);border:1px solid var(--borde);border-radius:10px;
+          margin-bottom:20px;overflow:hidden}
+  section>h2{margin:0;padding:14px 18px;font-size:15px;font-weight:600;border-bottom:1px solid var(--borde);
+             display:flex;justify-content:space-between;align-items:center;gap:12px}
+  section>h2 .nota{font-size:12px;font-weight:400;color:var(--suave)}
+  .tabla{overflow:auto;max-height:440px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:7px 12px;text-align:right;border-bottom:1px solid var(--borde);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--panel2);font-weight:600;font-size:11px;
+     text-transform:uppercase;letter-spacing:.04em;color:var(--suave);z-index:1}
+  td:first-child,th:first-child{text-align:left}
+  tr:hover td{background:var(--panel2)}
+  tfoot td{font-weight:700;background:var(--panel2);position:sticky;bottom:0}
+  .pos{color:var(--ok)}.neg{color:var(--malo)}
+  .aviso{padding:13px 18px;color:var(--ojo);font-size:13px;line-height:1.6;
+         border-bottom:1px solid var(--borde);background:rgba(210,153,34,.07)}
+  .aviso ul{margin:6px 0 0;padding-left:18px}
+  .vacio{padding:26px 18px;color:var(--suave);text-align:center}
+  #estado{color:var(--suave);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Stock histórico</h1>
+  <div class="corte" id="corte">cargando…</div>
+</header>
+
+<div class="barra">
+  <div class="campo"><label>Atajos</label><div id="atajos"></div></div>
+  <div class="campo"><label for="desde">Desde</label><input type="date" id="desde"></div>
+  <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+  <div class="campo"><label for="mundo">Bodega</label>
+    <select id="mundo"><option value="">Todas</option></select></div>
+  <div class="campo"><label for="grano">Serie por</label>
+    <select id="grano"><option value="mes">Mes</option><option value="dia">Día</option></select></div>
+  <button id="aplicar">Aplicar</button>
+  <button class="sec" id="excel" disabled>Descargar Excel</button>
+  <span id="estado"></span>
+</div>
+
+<main id="main"></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+'use strict';
+
+var D = null, SEC = [], RES = null, IDIA = null;
+var $ = function (id){ return document.getElementById(id); };
+function mil(n){ return (Math.round(Number(n) || 0)).toLocaleString('es-CL'); }
+
+/*  Las posiciones de cada fila. Escritas una sola vez: si el convertidor cambia
+ *  el orden, se cambia aca y no en seis lugares. */
+var P = { dia:0, mundo:1, socio:2, entradas:3, salidas:4, stock:5, bodegas:6 };
+
+/*  Indice dia -> filas, para no recorrer 93 mil filas en cada consulta. */
+function indexar(){
+  var m = {};
+  for (var i = 0; i < D.filas.length; i++){
+    var f = D.filas[i];
+    (m[f[P.dia]] = m[f[P.dia]] || []).push(f);
+  }
+  return m;
+}
+
+function iDeDia(fecha){
+  /*  El indice del dia pedido, o el del ultimo dia ANTERIOR si ese dia no esta
+   *  en el informe. Devolver -1 cuando no hay nada antes: no se inventa un cero. */
+  var lo = 0, hi = D.dias.length - 1, r = -1;
+  while (lo <= hi){
+    var m = (lo + hi) >> 1;
+    if (D.dias[m] <= fecha){ r = m; lo = m + 1; } else hi = m - 1;
+  }
+  return r;
+}
+
+function hoyLocal(){
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+         '-' + String(d.getDate()).padStart(2, '0');
+}
+function rangoDe(a, hoy, minimo){
+  var y = +hoy.slice(0, 4), m = +hoy.slice(5, 7);
+  if (a === 'todo') return { desde: minimo, hasta: hoy };
+  if (a === 'anio') return { desde: y + '-01-01', hasta: hoy };
+  if (a === 'mes')  return { desde: hoy.slice(0, 7) + '-01', hasta: hoy };
+  if (a === 'mespasado'){
+    var pa = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1;
+    var ini = pa + '-' + String(pm).padStart(2, '0');
+    return { desde: ini + '-01', hasta: ini + '-' + new Date(Date.UTC(pa, pm, 0)).getUTCDate() };
+  }
+  if (a === '90'){
+    var t = Date.parse(hoy + 'T00:00:00Z') - 89 * 86400000;
+    return { desde: new Date(t).toISOString().slice(0, 10), hasta: hoy };
+  }
+  if (a === '12m'){
+    var ma = m === 12 ? y : y - 1, mm = m === 12 ? 1 : m + 1;
+    return { desde: ma + '-' + String(mm).padStart(2, '0') + '-01', hasta: hoy };
+  }
+  return null;
+}
+var ATAJOS = [['todo','Todo el histórico'],['anio','Este año'],['12m','Últimos 12 meses'],
+              ['90','Últimos 90 días'],['mes','Este mes'],['mespasado','Mes pasado']];
+
+/* ----------------------------------------------------------- dibujar -- */
+
+function tarjeta(rot, val, pie, cls){
+  return '<div class="t"><div class="rot">' + rot + '</div><div class="val' +
+         (cls ? ' ' + cls : '') + '">' + val + '</div><div class="pie">' + pie + '</div></div>';
+}
+function tabla(cols, filas, pie, id, titulo, nota, aviso){
+  SEC.push({ id:id, titulo:titulo, cols:cols, filas:filas, pie:pie });
+  var h = '<section data-sec="' + id + '"><h2>' + titulo +
+          (nota ? '<span class="nota">' + nota + '</span>' : '') + '</h2>' +
+          (aviso ? '<div class="aviso">' + aviso + '</div>' : '') +
+          '<div class="tabla"><table><thead><tr>';
+  cols.forEach(function (c){ h += '<th>' + c + '</th>'; });
+  h += '</tr></thead><tbody>';
+  if (!filas.length) h += '<tr><td colspan="' + cols.length + '" class="vacio">Sin datos en el rango</td></tr>';
+  filas.forEach(function (f){
+    h += '<tr>';
+    f.forEach(function (v, i){
+      var cls = '';
+      if (i > 0 && typeof v === 'number') cls = v > 0 ? ' class="pos"' : (v < 0 ? ' class="neg"' : '');
+      h += '<td' + cls + '>' + (typeof v === 'number' ? mil(v) : (v === null ? '—' : v)) + '</td>';
+    });
+    h += '</tr>';
+  });
+  h += '</tbody>';
+  if (pie){
+    h += '<tfoot><tr>';
+    pie.forEach(function (v){ h += '<td>' + (typeof v === 'number' ? mil(v) : (v || '')) + '</td>'; });
+    h += '</tr></tfoot>';
+  }
+  return h + '</table></div></section>';
+}
+
+function pintar(){
+  var desde = $('desde').value, hasta = $('hasta').value, mu = $('mundo').value;
+  if (!desde || !hasta || desde > hasta){
+    $('estado').textContent = 'Revisa el rango: el desde tiene que ser anterior al hasta.';
+    return;
+  }
+  $('estado').textContent = '';
+  SEC = [];
+
+  var iHasta = iDeDia(hasta);
+  /*  La apertura es el cierre del dia ANTERIOR al desde. Si el rango empieza en
+   *  el primer dia del informe no hay anterior: la apertura es la del propio
+   *  primer dia, y se dice. */
+  var iAnt = iDeDia(desde) >= 0 && D.dias[iDeDia(desde)] === desde
+    ? iDeDia(desde) - 1 : iDeDia(desde);
+  var sinAnterior = iAnt < 0;
+  if (sinAnterior) iAnt = 0;
+
+  var iMu = mu ? D.mundos.indexOf(mu) : -1;
+  function deDia(i){
+    var fs = (IDIA[i] || []);
+    return iMu >= 0 ? fs.filter(function (f){ return f[P.mundo] === iMu; }) : fs;
+  }
+
+  /*  Apertura y cierre por socio, y el flujo sumado sobre el rango. */
+  var ap = {}, ci = {}, flu = {};
+  deDia(iAnt).forEach(function (f){ ap[f[P.mundo] + '|' + f[P.socio]] = f[P.stock]; });
+  deDia(iHasta).forEach(function (f){ ci[f[P.mundo] + '|' + f[P.socio]] = f[P.stock]; });
+  var i0 = iDeDia(desde);
+  if (i0 < 0 || D.dias[i0] < desde) i0 = i0 + 1;
+  var serie = [];
+  for (var i = i0; i <= iHasta; i++){
+    var ent = 0, sal = 0, stk = 0;
+    deDia(i).forEach(function (f){
+      ent += f[P.entradas]; sal += f[P.salidas]; stk += f[P.stock];
+      var k = f[P.mundo] + '|' + f[P.socio];
+      var a = flu[k] || (flu[k] = { e:0, s:0, min:null, max:null });
+      a.e += f[P.entradas]; a.s += f[P.salidas];
+      if (a.min === null || f[P.stock] < a.min) a.min = f[P.stock];
+      if (a.max === null || f[P.stock] > a.max) a.max = f[P.stock];
+    });
+    serie.push({ dia: D.dias[i], entradas: ent, salidas: sal, stock: stk });
+  }
+
+  var apTot = 0, ciTot = 0, entTot = 0, salTot = 0;
+  Object.keys(ci).forEach(function (k){ ciTot += ci[k]; });
+  Object.keys(ap).forEach(function (k){ apTot += ap[k]; });
+  serie.forEach(function (d){ entTot += d.entradas; salTot += d.salidas; });
+  RES = { desde:desde, hasta:hasta, mundo: mu || 'Todas', apertura:apTot, cierre:ciTot,
+          entradas:entTot, salidas:salTot, dias: serie.length, serie: serie };
+
+  var h = '<div class="tarjetas">' +
+    tarjeta('Stock al cierre', mil(ciTot), 'al ' + D.dias[iHasta]) +
+    tarjeta('Apertura', mil(apTot), sinAnterior ? 'primer día del informe' : 'cierre del día anterior') +
+    tarjeta('Cambio', mil(ciTot - apTot), 'cierre menos apertura',
+            ciTot - apTot >= 0 ? 'pos' : 'neg') +
+    tarjeta('Entradas', mil(entTot), 'flujo del período') +
+    tarjeta('Salidas', mil(salTot), 'flujo del período') +
+    '</div>';
+
+  /*  Por bodega madre. */
+  var porMu = {};
+  Object.keys(ci).forEach(function (k){
+    var m = D.mundos[+k.split('|')[0]];
+    var a = porMu[m] || (porMu[m] = { ap:0, ci:0, e:0, s:0 });
+    a.ci += ci[k];
+  });
+  Object.keys(ap).forEach(function (k){
+    var m = D.mundos[+k.split('|')[0]];
+    var a = porMu[m] || (porMu[m] = { ap:0, ci:0, e:0, s:0 });
+    a.ap += ap[k];
+  });
+  Object.keys(flu).forEach(function (k){
+    var m = D.mundos[+k.split('|')[0]];
+    var a = porMu[m] || (porMu[m] = { ap:0, ci:0, e:0, s:0 });
+    a.e += flu[k].e; a.s += flu[k].s;
+  });
+  var fmu = Object.keys(porMu).sort().map(function (m){
+    var a = porMu[m];
+    return [m, a.ap, a.ci, a.ci - a.ap, a.e, a.s];
+  });
+  h += tabla(['Bodega','Apertura','Cierre','Cambio','Entradas','Salidas'], fmu,
+             ['TOTAL', apTot, ciTot, ciTot - apTot, entTot, salTot],
+             'bodegas', 'Por bodega', null,
+             'El stock es un nivel: se muestran apertura y cierre, nunca una suma. ' +
+             'Las entradas y las salidas sí son flujo del período.');
+
+  /*  Por socio. */
+  var llaves = {};
+  Object.keys(ci).forEach(function (k){ llaves[k] = 1; });
+  Object.keys(ap).forEach(function (k){ llaves[k] = 1; });
+  var fso = Object.keys(llaves).map(function (k){
+    var p = k.split('|'), a = ap[k] || 0, c = ci[k] || 0, fl = flu[k] || { e:0, s:0, min:null, max:null };
+    return [D.socios[+p[1]], D.mundos[+p[0]], a, c, c - a, fl.e, fl.s, fl.min, fl.max];
+  }).filter(function (r){ return r[2] || r[3] || r[5] || r[6]; })
+    .sort(function (a, b){ return b[3] - a[3]; });
+  h += tabla(['Socio','Bodega','Apertura','Cierre','Cambio','Entradas','Salidas','Mínimo','Máximo'],
+             fso, ['TOTAL', '', apTot, ciTot, ciTot - apTot, entTot, salTot, '', ''],
+             'socios', 'Por socio', fso.length + ' socios con movimiento o saldo');
+
+  /*  La serie. */
+  var grano = $('grano').value;
+  var por = {};
+  serie.forEach(function (d){
+    var k = grano === 'mes' ? d.dia.slice(0, 7) : d.dia;
+    (por[k] = por[k] || []).push(d);
+  });
+  var fse = Object.keys(por).sort().map(function (k){
+    var g = por[k];
+    var e = 0, s = 0;
+    g.forEach(function (d){ e += d.entradas; s += d.salidas; });
+    /*  El stock del periodo es el del ULTIMO dia, no la suma: es un nivel. */
+    return [k, g[g.length - 1].stock, e, s, e - s];
+  });
+  h += tabla(['Período','Stock al cierre','Entradas','Salidas','Neto'], fse, null,
+             'serie', grano === 'mes' ? 'Mes a mes' : 'Día a día', fse.length + ' períodos',
+             'La columna de stock es el nivel al cierre del período, no la suma de los días.');
+
+  var hu = (D.huecos || []).filter(function (d){ return d >= desde && d <= hasta; });
+  h += '<section><h2>Cobertura<span class="nota">' + mil(serie.length) + ' días en el rango</span></h2>' +
+       '<div class="aviso">Informe de SAP del ' + D.rango.desde + ' al ' + D.rango.hasta + '. ' +
+       (hu.length
+         ? ('<strong>Faltan ' + hu.length + ' días dentro del rango consultado</strong> (' +
+            hu.slice(0, 8).join(', ') + (hu.length > 8 ? '…' : '') + '). Un día sin fila no es ' +
+            'un día en cero: si usas esto para cuadrar, el total sale corto.')
+         : 'El calendario del rango está completo, sin días faltantes.') +
+       '<ul><li>' + (D.avisos || []).join('</li><li>') + '</li></ul></div></section>';
+
+  $('main').innerHTML = h;
+  $('excel').disabled = !SEC.length;
+}
+
+function aExcel(){
+  var wb = XLSX.utils.book_new();
+  var lectura = [
+    ['Stock histórico · REDTEC'],
+    ['Rango consultado', RES.desde + ' a ' + RES.hasta],
+    ['Bodega', RES.mundo],
+    ['Informe de SAP', D.rango.desde + ' a ' + D.rango.hasta],
+    ['Generado', new Date().toISOString().slice(0, 19).replace('T', ' ')],
+    [],
+    ['Apertura', RES.apertura],
+    ['Cierre', RES.cierre],
+    ['Cambio', RES.cierre - RES.apertura],
+    ['Entradas', RES.entradas],
+    ['Salidas', RES.salidas],
+    ['Días en el rango', RES.dias],
+    []
+  ];
+  (D.avisos || []).forEach(function (a){ lectura.push(['OJO', a]); });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lectura), 'Lectura');
+  SEC.forEach(function (s){
+    var aoa = [s.cols].concat(s.filas);
+    if (s.pie) aoa.push(s.pie);
+    var nom = s.titulo.replace(/[:\\\/\?\*\[\]]/g, ' ').slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), nom);
+  });
+
+  /*  La sabana cruda del rango, dia por dia y socio por socio, aunque en
+   *  pantalla se este viendo por mes. */
+  var iMu = RES.mundo === 'Todas' ? -1 : D.mundos.indexOf(RES.mundo);
+  var crudo = [['dia','bodega','socio','entradas','salidas','stock','bodegas que aportaron']];
+  for (var i = 0; i < D.filas.length; i++){
+    var f = D.filas[i], dia = D.dias[f[P.dia]];
+    if (dia < RES.desde || dia > RES.hasta) continue;
+    if (iMu >= 0 && f[P.mundo] !== iMu) continue;
+    crudo.push([dia, D.mundos[f[P.mundo]], D.socios[f[P.socio]],
+                f[P.entradas], f[P.salidas], f[P.stock], f[P.bodegas]]);
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(crudo), 'Sábana diaria');
+  XLSX.writeFile(wb, 'REDTEC-stock-historico-' + RES.desde + '_a_' + RES.hasta + '.xlsx');
+}
+
+fetch('data/stock-hist.json', { credentials: 'same-origin' })
+  .then(function (r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  .then(function (j){
+    D = j; IDIA = indexar();
+    D.mundos.forEach(function (m){
+      var o = document.createElement('option'); o.value = m; o.textContent = m;
+      $('mundo').appendChild(o);
+    });
+    $('corte').textContent = 'Informe de SAP del ' + D.rango.desde + ' al ' + D.rango.hasta +
+      '   ·   ' + mil(D.dias.length) + ' días   ·   ' + mil(D.socios.length) + ' socios   ·   ' +
+      mil(D.filas.length) + ' filas día-socio';
+    $('atajos').innerHTML = ATAJOS.map(function (a){
+      return '<button class="chip" data-a="' + a[0] + '">' + a[1] + '</button>';
+    }).join(' ');
+    Array.prototype.forEach.call($('atajos').querySelectorAll('button'), function (b){
+      b.addEventListener('click', function (){
+        var r = rangoDe(b.dataset.a, hoyLocal(), D.rango.desde);
+        if (!r) return;
+        $('desde').value = r.desde < D.rango.desde ? D.rango.desde : r.desde;
+        $('hasta').value = r.hasta > D.rango.hasta ? D.rango.hasta : r.hasta;
+        Array.prototype.forEach.call($('atajos').querySelectorAll('button'), function (x){
+          x.classList.toggle('on', x === b);
+        });
+        pintar();
+      });
+    });
+    $('desde').value = D.rango.desde; $('hasta').value = D.rango.hasta;
+    $('desde').min = $('hasta').min = D.rango.desde;
+    $('desde').max = $('hasta').max = D.rango.hasta;
+    $('atajos').querySelector('[data-a="todo"]').classList.add('on');
+    pintar();
+  })
+  .catch(function (e){
+    $('corte').textContent = 'No se pudo leer data/stock-hist.json (' + e.message +
+      '). Corre scripts/armar-stock-historico.js.';
+  });
+
+$('aplicar').addEventListener('click', pintar);
+$('mundo').addEventListener('change', pintar);
+$('grano').addEventListener('change', pintar);
+$('excel').addEventListener('click', aExcel);
+</script>
+</body>
+</html>

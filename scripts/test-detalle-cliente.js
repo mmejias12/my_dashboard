@@ -72,6 +72,72 @@ function correr(D) {
     igual(folios(r), [1]);
   });
 
+  /* VARIOS CONCEPTOS EN UNA PASADA (18-dic-2026): la pantalla baja el detalle
+     completo de un cliente y pedirlo concepto por concepto releía los mismos
+     blobs una vez por concepto. */
+  prueba('D13 varios conceptos salen en la misma pasada', function () {
+    const r = D.detalle([
+      op({ nroPedido: 1 }),
+      op({ nroPedido: 2, operacion: 'Retiro', etapaOperacion: 'Confirmado' }),
+      op({ nroPedido: 3, operacion: 'Devolucion', etapaOperacion: 'Confirmado' }),
+      op({ nroPedido: 4, operacion: 'Relocalizacion' })      // no es de los pedidos
+    ], { conceptos: ['transferencias', 'retiros', 'devoluciones'],
+         grafias: ['EMPRESAS DEMARIA SA'] });
+    igual(folios(r).sort(), [1, 2, 3]);
+    igual(r.conceptos, ['transferencias', 'retiros', 'devoluciones']);
+  });
+
+  prueba('D14 cada fila dice de qué concepto es', function () {
+    const r = D.detalle([
+      op({ nroPedido: 1 }),
+      op({ nroPedido: 2, operacion: 'Retiro', etapaOperacion: 'Confirmado' })
+    ], { conceptos: ['transferencias', 'retiros'], grafias: ['EMPRESAS DEMARIA SA'] });
+    const porFolio = {};
+    r.filas.forEach(function (x) { porFolio[x.folio] = x.concepto; });
+    igual(porFolio, { 1: 'transferencias', 2: 'retiros' },
+          'sin esto el Excel junta cuatro conceptos sin poder separarlos:');
+  });
+
+  /* EL LADO SE RESUELVE POR LA FILA, no por lo pedido. En emisiones el cliente
+     es el DESTINO y en los demás el ORIGEN: con varios conceptos, mirar el
+     lado del primero deja fuera justo las emisiones del cliente. */
+  prueba('D15 cada concepto mira SU lado del cliente', function () {
+    const r = D.detalle([
+      // Transferencia: el cliente es el origen.
+      op({ nroPedido: 1, clienteOrigenStr: 'CAROZZI', clienteDestinoStr: 'CD RETAIL' }),
+      // Emisión: el cliente es el destino, y el origen es REDTEC.
+      op({ nroPedido: 2, operacion: 'Emision', etapaOperacion: 'Confirmado',
+           clienteOrigenStr: 'REDTEC S A', clienteDestinoStr: 'CAROZZI' })
+    ], { conceptos: ['transferencias', 'emisiones'], grafias: ['CAROZZI'] });
+    igual(folios(r).sort(), [1, 2], 'las dos tienen que entrar:');
+  });
+
+  prueba('D16 pedir un solo concepto sigue funcionando igual', function () {
+    const r = D.detalle([
+      op({ nroPedido: 1 }),
+      op({ nroPedido: 2, operacion: 'Retiro', etapaOperacion: 'Confirmado' })
+    ], DEM);
+    igual(folios(r), [1]);
+    igual(r.concepto, 'transferencias');
+    igual(r.conceptos, ['transferencias']);
+  });
+
+  prueba('D17 un concepto inventado no abre la puerta a todo', function () {
+    const r = D.detalle([
+      op({ nroPedido: 1 }),
+      op({ nroPedido: 2, operacion: 'Retiro', etapaOperacion: 'Confirmado' })
+    ], { conceptos: ['inventado'], grafias: ['EMPRESAS DEMARIA SA'] });
+    igual(r.conceptos, ['transferencias'], 'cae en el de siempre, no en "todos":');
+    igual(folios(r), [1]);
+  });
+
+  prueba('D18 un concepto repetido no duplica filas', function () {
+    const r = D.detalle([op({ nroPedido: 1 })],
+      { conceptos: ['transferencias', 'transferencias'], grafias: ['EMPRESAS DEMARIA SA'] });
+    igual(folios(r), [1]);
+    igual(r.conceptos, ['transferencias']);
+  });
+
   prueba('D03 varias grafías del mismo cliente entran todas', function () {
     const r = D.detalle([
       op({ nroPedido: 1, clienteOrigenStr: 'PERNORD RICARD CHILE' }),
@@ -180,7 +246,15 @@ const MUTACIONES = [
   ['N01 confirmada se mira antes que anulada', /\['anulada',    \/anulad\/i\],\n  \['reversada',  \/revers\/i\],\n  \['pendiente',  \/pendiente\/i\],\n  \['confirmada'/, "['confirmada', /confirmad|reconfirmad|cerrad|relocaliza/i],\n  ['anulada',    /anulad/i],\n  ['reversada',  /revers/i],\n  ['pendiente'"],
   ['N02 sin etapa se rotula "otro"',          /if \(!e\.trim\(\)\) return 'sin-etapa';/, ''],
   ['N03 emisiones miran el origen',           /return lado === 'clienteDestino' \? \(fila \|\| \{\}\)\.clienteDestinoStr : \(fila \|\| \{\}\)\.clienteOrigenStr;/, 'return (fila || {}).clienteOrigenStr;'],
-  ['N04 el concepto no filtra',               /if \(mov\.conceptoDe\(f\.operacion\) !== concepto\) return;/, ''],
+  ['N04 el concepto no filtra',               /if \(!quiero\[c\]\) return;/, ''],
+  ['N14 el lado se resuelve por lo PEDIDO y no por la fila',
+   /const nombre = nombreDe\(f, c\);/, 'const nombre = nombreDe(f, concepto);'],
+  ['N15 un concepto inventado se acepta',
+   /if \(hist\.CONCEPTOS\.indexOf\(c\) >= 0 && out\.indexOf\(c\) < 0\) out\.push\(c\);/,
+   'if (out.indexOf(c) < 0) out.push(c);'],
+  ['N16 sin concepto valido no cae en transferencias',
+   /return out\.length \? out : \['transferencias'\];/, 'return out;'],
+  ['N17 el concepto no viaja en la fila', /concepto: c,\n      operacion: f\.operacion,/, 'operacion: f.operacion,'],
   ['N05 las grafias se comparan por parecido', /if \(hayExactas \? !exactas\[n\] : \(q && n\.indexOf\(q\) < 0\)\) return;/, 'if (hayExactas ? n.indexOf(Object.keys(exactas)[0]) < 0 : (q && n.indexOf(q) < 0)) return;'],
   ['N06 sin cliente pedido devuelve todo',    /if \(hayExactas \? !exactas\[n\] : \(q && n\.indexOf\(q\) < 0\)\) return;/, ''],
   ['N07 el orden va de la mas vieja a la mas nueva', /return String\(b\.fechaRequerida\)\.localeCompare\(String\(a\.fechaRequerida\)\) \|\|\n           String\(b\.folio\)\.localeCompare\(String\(a\.folio\)\);/, 'return String(a.fechaRequerida).localeCompare(String(b.fechaRequerida)) ||\n           String(b.folio).localeCompare(String(a.folio));'],

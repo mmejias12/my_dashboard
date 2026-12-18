@@ -49,14 +49,20 @@ const cli = (nombre, meses, grafias) => ({
     almacenamiento: true, desde: '2024-01-01', hasta: '2024-04-30',
     diasTotal: 121, diasLeidos: 121, faltantes: [],
     meses: ['2024-01', '2024-02', '2024-03', '2024-04'],
-    lado: { transferencias: 'clienteOrigen', retiros: 'clienteOrigen', emisiones: 'clienteDestino' },
+    lado: { transferencias: 'clienteOrigen', retiros: 'clienteOrigen',
+            emisiones: 'clienteDestino', devoluciones: 'clienteOrigen' },
     conceptos: {
       transferencias: { total: 330, clientes: [
         cli('PERNORD RICARD CHILE', { '2024-01': 100, '2024-03': 90, '2024-04': 10 },
             ['PERNORD RICARD CHILE', 'PERNORD RICARD CHILE S A']),
         cli('CAMBIASO HNOS S A C', { '2024-02': 80, '2024-04': 50 })] },
-      retiros: { total: 40, clientes: [cli('TAK S A', { '2024-02': 40 })] },
-      emisiones: { total: 7, clientes: [cli('NUTRISCO CHILE S A', { '2024-01': 7 })] }
+      // CAMBIASO está en transferencias Y en retiros a propósito: es el caso
+      // que obliga a juntar la fila por llave y a mostrar el desglose.
+      retiros: { total: 65, clientes: [
+        cli('TAK S A', { '2024-02': 40 }),
+        cli('CAMBIASO HNOS S A C', { '2024-02': 25 })] },
+      emisiones: { total: 7, clientes: [cli('NUTRISCO CHILE S A', { '2024-01': 7 })] },
+      devoluciones: { total: 12, clientes: [cli('CAROZZI', { '2024-03': 12 })] }
     }
   };
   let HTTP = 200;
@@ -213,16 +219,80 @@ const cli = (nombre, meses, grafias) => ({
   ok((await pg.locator('#av').getAttribute('class')).indexOf('ok') >= 0,
      'y el aviso sale en verde porque el período está completo');
 
+  /* Desde el 18-dic-2026 los conceptos son checkbox y se pueden sumar. */
+  const marcar = async (conceptos) => {
+    const cajas = pg.locator('#conceptos input[type=checkbox]');
+    const n = await cajas.count();
+    for (let i = 0; i < n; i++) {
+      const c = cajas.nth(i);
+      const v = await c.getAttribute('value');
+      const puesto = await c.isChecked();
+      if (conceptos.indexOf(v) >= 0 ? !puesto : puesto) await c.click();
+    }
+    await pg.waitForTimeout(220);
+  };
+
   console.log('\n-- cambiar de concepto no vuelve a pedir --');
   const antesConcepto = pedidos.length;
-  await pg.locator('#concepto').selectOption('emisiones');
-  await pg.waitForTimeout(200);
+  await marcar(['emisiones']);
   ok(pedidos.length === antesConcepto, 'no hay llamada nueva: ' + pedidos.length);
   ok((await pg.locator('#c-pal').innerText()) === '7', 'y las cifras cambian: ' +
      await pg.locator('#c-pal').innerText());
   ok(/NUTRISCO/.test(await pg.locator('#tb tbody tr').first().innerText()), 'y la tabla también');
-  await pg.locator('#concepto').selectOption('transferencias');
-  await pg.waitForTimeout(200);
+  await marcar(['transferencias']);
+
+  /* ── LO QUE PIDIÓ LOGÍSTICA: ver varios conceptos juntos ──────────────── */
+  console.log('\n-- varios conceptos juntos --');
+  const antesJuntos = pedidos.length;
+  await marcar(['transferencias', 'retiros']);
+  ok(pedidos.length === antesJuntos, 'marcar otro concepto tampoco vuelve a pedir');
+  // transferencias 330 + retiros 40 = 370
+  ok((await pg.locator('#c-pal').innerText()) === '395',
+     'la cifra es la SUMA de los dos: ' + await pg.locator('#c-pal').innerText());
+  ok(/Transferencias \+ Retiros/.test(await pg.locator('#t-tabla').innerText()),
+     'el título dice cuáles: ' + await pg.locator('#t-tabla').innerText());
+  // TAK sólo tiene retiros: aparece recién ahora.
+  const nombresJuntos = await pg.locator('#tb tbody tr:not(.suma)').allInnerTexts();
+  ok(nombresJuntos.some(x => /TAK/.test(x)), 'entra el cliente que sólo tenía retiros');
+  ok((await pg.locator('#tb tbody tr.suma td').allInnerTexts())[1] === '395',
+     'y el pie de la tabla cuadra con las cifras de arriba');
+  // CAMBIASO: 130 de transferencias + 25 de retiros
+  const camb = (await pg.locator('#tb tbody tr:not(.suma)').allInnerTexts())
+    .filter(x => /CAMBIASO/.test(x))[0] || '';
+  ok(/155/.test(camb), 'el cliente que está en los dos se junta en UNA fila: ' +
+     camb.replace(/\n/g, ' | '));
+
+  console.log('\n-- el desglose de la celda --');
+  // CAMBIASO movió en transferencias y en retiros: su celda total se puede auditar.
+  const celdaDesg = pg.locator('#tb tbody tr:not(.suma) td.desg').first();
+  ok((await pg.locator('#tb tbody td.desg').count()) > 0, 'las celdas sumadas quedan marcadas');
+  await celdaDesg.hover();
+  await pg.waitForTimeout(250);
+  const tip = await pg.locator('#tip').innerText();
+  ok(/Transferencias/.test(tip) && /Retiros/.test(tip),
+     'el tooltip nombra los dos conceptos: ' + tip.replace(/\n/g, ' | '));
+  ok(/Suma/.test(tip), 'y muestra la suma');
+
+  console.log('\n-- el aviso de lados mezclados --');
+  ok(await pg.locator('#t-nota').isHidden(),
+     'transferencias + retiros NO mezcla lados: no hay aviso');
+  await marcar(['transferencias', 'emisiones']);
+  ok(await pg.locator('#t-nota').isVisible(), 'con emisiones adentro SÍ se avisa');
+  ok(/DESTINO/.test(await pg.locator('#t-nota').innerText()), 'y explica por qué');
+
+  console.log('\n-- el botón Todos --');
+  await pg.locator('#chk-todos').click();
+  await pg.waitForTimeout(220);
+  ok((await pg.locator('#conceptos input:checked').count()) === 4, 'marca los cuatro');
+  ok(/los 4 conceptos/.test(await pg.locator('#t-tabla').innerText()),
+     'y el título no los enumera: ' + await pg.locator('#t-tabla').innerText());
+  ok((await pg.locator('#chk-todos').innerText()) === 'Ninguno', 'el botón pasa a Ninguno');
+  await pg.locator('#chk-todos').click();
+  await pg.waitForTimeout(220);
+  ok((await pg.locator('#conceptos input:checked').count()) === 0, 'y los desmarca todos');
+  ok(/No hay ningún concepto marcado/.test(await pg.locator('#tb').innerText()),
+     'sin nada marcado la tabla lo dice en vez de quedar en blanco');
+  await marcar(['transferencias']);
 
   console.log('\n-- agrupar por año --');
   await pg.locator('#vista').selectOption('anio');
@@ -255,6 +325,23 @@ const cli = (nombre, meses, grafias) => ({
   const lineas = texto.trim().split('\r\n');
   ok(lineas[0] === 'cliente;total;2024-01;2024-02;2024-03;2024-04', 'el encabezado: ' + lineas[0]);
   ok(/^PERNORD RICARD CHILE;200;100;0;90;10$/.test(lineas[1]), 'y la fila: ' + lineas[1]);
+
+  // Con varios conceptos el Excel lleva el desglose: quien baja el archivo
+  // para revisar una cifra necesita lo mismo que muestra el tooltip.
+  await marcar(['transferencias', 'retiros']);
+  const texto2 = await pg.evaluate(() => window.__prueba.csv());
+  const l2 = texto2.trim().split('\r\n');
+  ok(l2[0] === 'cliente;total;Transferencias;Retiros;2024-01;2024-02;2024-03;2024-04',
+     'el encabezado trae una columna por concepto: ' + l2[0]);
+  const fc = l2.filter(x => /^CAMBIASO/.test(x))[0] || '';
+  ok(/^CAMBIASO HNOS S A C;155;130;25;/.test(fc), 'y la fila el total y cada aporte: ' + fc);
+
+  console.log('\n-- devoluciones, el concepto nuevo --');
+  await marcar(['devoluciones']);
+  ok((await pg.locator('#c-pal').innerText()) === '12', 'tiene sus propias cifras');
+  ok(/CAROZZI/.test(await pg.locator('#tb tbody tr').first().innerText()), 'y su propia tabla');
+  ok(/Devoluciones/.test(await pg.locator('#t-tabla').innerText()), 'con su rótulo');
+  await marcar(['transferencias']);
 
   console.log('\n-- los días sin agregado NO pasan piola --');
   CUERPO = Object.assign({}, CUERPO, { diasLeidos: 118, faltantes: ['2024-02-03', '2024-02-04', '2024-03-10'] });
@@ -316,6 +403,34 @@ const cli = (nombre, meses, grafias) => ({
   await pg.keyboard.press('Escape');
   await pg.waitForTimeout(150);
   ok(await pg.locator('#modal').isHidden(), 'Esc lo cierra');
+
+  console.log('\n-- el diálogo con varios conceptos marcados --');
+  // El detalle se pide por UN concepto: el endpoint resuelve el lado del
+  // cliente según cuál sea, y mezclarlos daría una lista incoherente.
+  ok(await pg.locator('#m-conc').isHidden() ||
+     (await pg.locator('#m-conc button').count()) === 0,
+     'con un solo concepto no hay switch');
+  await marcar(['transferencias', 'retiros']);
+  const antesDet = pedidosDet.length;
+  const filaCamb = pg.locator('#tb tbody tr:not(.suma)').filter({ hasText: 'CAMBIASO' }).first();
+  await filaCamb.click();
+  await pg.waitForTimeout(400);
+  ok(await pg.locator('#m-conc').isVisible(), 'con dos marcados aparece el switch');
+  ok((await pg.locator('#m-conc button').count()) === 2, 'con un botón por concepto');
+  // CAMBIASO movió 130 en transferencias y 25 en retiros: abre por el mayor.
+  ok(pedidosDet[pedidosDet.length - 1].concepto === 'transferencias',
+     'y abre el concepto donde más movió: ' + pedidosDet[pedidosDet.length - 1].concepto);
+  ok(/130/.test(await pg.locator('#m-conc').innerText()) &&
+     /25/.test(await pg.locator('#m-conc').innerText()),
+     'los botones dicen cuánto movió en cada uno');
+  await pg.locator('#m-conc button').nth(1).click();
+  await pg.waitForTimeout(400);
+  ok(pedidosDet[pedidosDet.length - 1].concepto === 'retiros',
+     'cambiar de botón vuelve a pedir ese concepto: ' + pedidosDet[pedidosDet.length - 1].concepto);
+  ok(pedidosDet.length === antesDet + 2, 'una consulta por concepto mirado, no más');
+  await pg.keyboard.press('Escape');
+  await pg.waitForTimeout(200);
+  await marcar(['transferencias']);
 
   console.log('\n-- la "i" explica qué lado se cuenta --');
   ok(await pg.locator('#h-ley').isHidden(), 'arranca cerrada');

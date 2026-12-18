@@ -25,6 +25,12 @@ const hist = require('../shared/hist-clientes.js');
 const ROLES = ['admin', 'logistica', 'jefatura', 'comercial'];
 const TOPE_DIAS = 400;
 const MAX_FILAS = 4000;
+/* Tope de la DESCARGA. La pantalla recorta la tabla a MAX_FILAS para no
+   congelar el diálogo, pero bajar un Excel recortado en silencio es peor que
+   no bajarlo: con `tope` se pide más, y la respuesta sigue diciendo
+   `recortado` si ni así alcanzó. El techo existe para que un parámetro mal
+   puesto no intente devolver un período entero en un solo JSON. */
+const MAX_DESCARGA = 60000;
 const LOTE = 24;
 
 function quien(req) {
@@ -100,11 +106,18 @@ module.exports = async function (context, req) {
       aviso: 'el api no tiene almacenamiento configurado: no hay histórico que leer' });
   }
 
-  const concepto = hist.CONCEPTOS.indexOf(String(p.concepto)) >= 0
-    ? String(p.concepto) : 'transferencias';
+  /* `conceptos=a,b` pide varios en UNA pasada sobre los blobs. Se mantiene
+     `concepto=` para quien ya lo usaba. */
+  const pedidos = String(p.conceptos || p.concepto || '')
+    .split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  const conceptos = detalle.listaConceptos({ conceptos: pedidos });
+
+  // Cuántas filas puede devolver esta llamada. Por omisión la de la tabla.
+  const topePedido = Math.floor(Number(p.tope) || 0);
+  const tope = topePedido > 0 ? Math.min(topePedido, MAX_DESCARGA) : MAX_FILAS;
 
   try {
-    const opciones = { concepto: concepto, grafias: grafias, q: termino };
+    const opciones = { conceptos: conceptos, grafias: grafias, q: termino };
     const r = await recorrer(cold.getContainer(), fechas, opciones);
     // El resumen se arma sobre el resultado YA filtrado, con la misma función
     // que agrupó cada día: una sola regla de cubos para todo.
@@ -123,17 +136,17 @@ module.exports = async function (context, req) {
              String(b.folio).localeCompare(String(a.folio));
     });
 
-    const recortado = r.filas.length > MAX_FILAS;
+    const recortado = r.filas.length > tope;
     return salir(200, {
       almacenamiento: true,
       desde: String(p.desde), hasta: String(p.hasta),
-      concepto: concepto, modo: arm.modo,
+      concepto: conceptos[0], conceptos: conceptos, tope: tope, modo: arm.modo,
       diasTotal: fechas.length, diasLeidos: r.dias, faltantes: r.faltantes,
       total: r.filas.length,
       // Se recorta la TABLA, nunca el resumen: las cifras de arriba siguen
       // siendo las de todo el período aunque abajo se muestre una parte.
       recortado: recortado,
-      filas: recortado ? r.filas.slice(0, MAX_FILAS) : r.filas,
+      filas: recortado ? r.filas.slice(0, tope) : r.filas,
       resumen: resumen,
       frescura: { masViejo: r.masViejo }
     });
@@ -145,5 +158,7 @@ module.exports = async function (context, req) {
 
 module.exports.recorrer = recorrer;
 module.exports.TOPE_DIAS = TOPE_DIAS;
+module.exports.MAX_FILAS = MAX_FILAS;
+module.exports.MAX_DESCARGA = MAX_DESCARGA;
 module.exports.MAX_FILAS = MAX_FILAS;
 module.exports.ROLES = ROLES;

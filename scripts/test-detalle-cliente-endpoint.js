@@ -188,6 +188,59 @@ function correr(S) {
     igual(re.body.filas.map(f => f.folio), [5]);
   });
 
+  /* VARIOS CONCEPTOS Y TOPE DE DESCARGA (18-dic-2026). La pantalla baja el
+     detalle completo de un cliente: pide los conceptos marcados en una sola
+     pasada sobre los blobs y levanta el tope para no bajar un Excel cortado. */
+  pruebaAsync('F12 conceptos= trae varios en UNA llamada', async function () {
+    sembrar();
+    DIAS['2026-12-03'].operaciones.push(op({ nroPedido: 5, operacion: 'Retiro',
+                                             fechaRequerida: '2026-12-03' }));
+    const r = await pedir(S, { desde: '2026-12-01', hasta: '2026-12-03',
+                               grafias: 'EMPRESAS DEMARIA SA',
+                               conceptos: 'transferencias,retiros' });
+    igual(r.body.filas.map(f => f.folio).sort(), [2, 5, 7]);
+    igual(r.body.conceptos, ['transferencias', 'retiros']);
+    const porFolio = {};
+    r.body.filas.forEach(function (f) { porFolio[f.folio] = f.concepto; });
+    igual(porFolio, { 2: 'transferencias', 5: 'retiros', 7: 'transferencias' },
+          'cada fila dice de qué concepto es:');
+  });
+
+  pruebaAsync('F13 conceptos= manda sobre concepto=', async function () {
+    sembrar();
+    DIAS['2026-12-03'].operaciones.push(op({ nroPedido: 5, operacion: 'Retiro',
+                                             fechaRequerida: '2026-12-03' }));
+    const r = await pedir(S, { desde: '2026-12-01', hasta: '2026-12-03',
+                               grafias: 'EMPRESAS DEMARIA SA',
+                               concepto: 'emisiones', conceptos: 'retiros' });
+    igual(r.body.conceptos, ['retiros']);
+    igual(r.body.filas.map(f => f.folio), [5]);
+  });
+
+  pruebaAsync('F14 el tope se puede subir para la descarga', async function () {
+    const muchas = [];
+    for (let i = 0; i < S.MAX_FILAS + 10; i++) {
+      muchas.push(op({ nroPedido: 10000 + i, fechaRequerida: '2026-12-03' }));
+    }
+    DIAS = { '2026-12-03': { guardado: '2026-12-13T03:00:00Z', operaciones: muchas } };
+    const base = { desde: '2026-12-03', hasta: '2026-12-03', grafias: 'EMPRESAS DEMARIA SA' };
+    const r = await pedir(S, Object.assign({}, base, { tope: '50000' }));
+    igual(r.body.recortado, false, 'con tope alto ya no se recorta:');
+    igual(r.body.filas.length, S.MAX_FILAS + 10, 'y vienen todas');
+    igual(r.body.tope, 50000, 'la respuesta declara con qué tope se armó');
+  });
+
+  pruebaAsync('F15 el tope pedido tiene techo', async function () {
+    sembrar();
+    const r = await pedir(S, Object.assign({}, DEM, { tope: '999999999' }));
+    igual(r.body.tope, S.MAX_DESCARGA,
+          'un tope absurdo no intenta devolver el período entero:');
+    const n = await pedir(S, Object.assign({}, DEM, { tope: 'muchas' }));
+    igual(n.body.tope, S.MAX_FILAS, 'un tope que no es número cae en el de la tabla');
+    const c = await pedir(S, Object.assign({}, DEM, { tope: '0' }));
+    igual(c.body.tope, S.MAX_FILAS, 'y cero también');
+  });
+
   pruebaAsync('F11 la tabla se recorta pero el resumen NO', async function () {
     // Un cliente grande en tres años puede pasar las 4.000 filas. Recortar el
     // resumen junto con la tabla haría que las cifras de arriba mientan.
@@ -229,8 +282,12 @@ const MUTACIONES = [
   ['G09 los dias faltantes no se informan', /faltantes: r\.faltantes,/, 'faltantes: [],'],
   ['G10 el resumen se recorta con la tabla', /r\.filas\.forEach\(function \(x\) \{\n      const c = resumen\[x\.estado\]/, 'r.filas.slice(0, MAX_FILAS).forEach(function (x) {\n      const c = resumen[x.estado]'],
   ['G11 el total es el de la tabla cortada', /total: r\.filas\.length,/, 'total: Math.min(r.filas.length, MAX_FILAS),'],
-  ['G12 no se recorta nunca',               /const recortado = r\.filas\.length > MAX_FILAS;/, 'const recortado = false;'],
-  ['G13 el concepto no se respeta',         /const concepto = hist\.CONCEPTOS\.indexOf\(String\(p\.concepto\)\) >= 0\n    \? String\(p\.concepto\) : 'transferencias';/, "const concepto = 'transferencias';"],
+  ['G12 no se recorta nunca',               /const recortado = r\.filas\.length > tope;/, 'const recortado = false;'],
+  ['G13 el concepto no se respeta',         /const conceptos = detalle\.listaConceptos\(\{ conceptos: pedidos \}\);/, "const conceptos = ['transferencias'];"],
+  ['G16 el tope pedido se ignora',          /const tope = topePedido > 0 \? Math\.min\(topePedido, MAX_DESCARGA\) : MAX_FILAS;/, 'const tope = MAX_FILAS;'],
+  ['G17 el tope pedido no tiene techo',     /Math\.min\(topePedido, MAX_DESCARGA\)/, 'topePedido'],
+  ['G18 el recorte usa otro tope',          /filas: recortado \? r\.filas\.slice\(0, tope\) : r\.filas,/, 'filas: r.filas,'],
+  ['G19 conceptos= no se lee',              /String\(p\.conceptos \|\| p\.concepto \|\| ''\)/, "String(p.concepto || '')"],
   ['G14 sin almacenamiento igual se lee',   /if \(!cold\.hayStorage\(\)\) \{/, 'if (false) {'],
   ['G15 el orden final se pierde',          /r\.filas\.sort\(function \(a, b\) \{\n      return String\(b\.fechaRequerida\)/, 'r.filas.sort(function (a, b) {\n      return String(a.fechaRequerida)']
 ];

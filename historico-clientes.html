@@ -166,6 +166,28 @@ button.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-wei
 
 /* ── trazabilidad ─────────────────────────────────────────────────────── */
 .busca{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+/* Conceptos con checkbox: logistica pide ver transferencias y retiros juntos,
+   asi que ya no es una eleccion sino una combinacion. */
+/* `flex:0 0 auto` y el ancho del checkbox van explicitos porque `.busca input`
+   le pone 200px de ancho y 9px de padding a TODO input que caiga adentro, y
+   esa regla la comparten varias pantallas: se neutraliza aca en vez de
+   acotarla alla y arriesgar las otras. */
+.chk{display:flex;gap:2px;align-items:center;background:var(--surface-3);
+  border:1px solid var(--line);border-radius:8px;padding:2px;flex:0 0 auto}
+.chk label{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);
+  padding:5px 9px;border-radius:6px;cursor:pointer;white-space:nowrap;user-select:none;flex:0 0 auto}
+.chk label:hover{background:rgba(255,255,255,.05);color:var(--text)}
+.chk label.on{background:rgba(255,255,255,.09);color:var(--text);font-weight:600}
+.chk input[type=checkbox]{accent-color:var(--brand);margin:0;cursor:pointer;
+  width:14px;height:14px;min-width:14px;padding:0;flex:0 0 auto}
+.chk .sep{width:1px;align-self:stretch;background:var(--line);margin:4px 2px}
+.chk button{padding:5px 9px;font-size:11.5px;border:0;background:transparent;color:var(--text-2)}
+.chk button:hover{background:rgba(255,255,255,.07);color:var(--text)}
+/* Ambar y no rojo: mezclar lados no es un error, es algo que hay que saber. */
+.nota-lados{margin:-4px 0 12px;font-size:11.5px;line-height:1.5;color:#fb923c}
+/* La celda con desglose se marca con un punteado: sin eso nadie descubre que
+   pasando el mouse hay más. */
+td.desg{text-decoration:underline dotted rgba(255,255,255,.28);text-underline-offset:3px;cursor:help}
 .busca input{background:var(--surface-3);border:1px solid var(--line);color:var(--text);
   border-radius:8px;padding:9px 12px;font-size:13px;font-family:var(--mono);width:200px}
 .busca input:focus{outline:none;border-color:rgba(255,255,255,.3)}
@@ -351,11 +373,14 @@ td.tot{font-weight:600}
           </div>
         </div>
       </div>
-      <select id="concepto" aria-label="Concepto">
-        <option value="transferencias" selected>Transferencias</option>
-        <option value="retiros">Retiros</option>
-        <option value="emisiones">Emisiones</option>
-      </select>
+      <div class="chk" id="conceptos" role="group" aria-label="Conceptos">
+        <label class="on"><input type="checkbox" value="transferencias" checked> Transferencias</label>
+        <label><input type="checkbox" value="retiros"> Retiros</label>
+        <label><input type="checkbox" value="emisiones"> Emisiones</label>
+        <label><input type="checkbox" value="devoluciones"> Devoluciones</label>
+        <span class="sep"></span>
+        <button type="button" id="chk-todos">Todos</button>
+      </div>
       <select id="vista" aria-label="Agrupar por">
         <option value="mes" selected>por mes</option>
         <option value="anio">por año</option>
@@ -374,6 +399,7 @@ td.tot{font-weight:600}
 
   <div class="card" id="card-tabla" style="display:none">
     <div class="chead"><span class="eyebrow">Detalle</span><h2 id="t-tabla">Por cliente</h2></div>
+    <p class="nota-lados" id="t-nota" hidden></p>
     <div class="busca">
       <input id="q-cli" type="search" autocomplete="off" placeholder="Filtrar por cliente"
              aria-label="Filtrar por cliente">
@@ -397,6 +423,7 @@ td.tot{font-weight:600}
         <button id="m-cerrar" class="pri">Cerrar</button>
       </div>
     </div>
+    <div class="chk" id="m-conc" hidden style="margin:0 0 10px"></div>
     <p class="frescura" id="m-fresco"></p>
     <div class="cubos" id="m-cubos"></div>
     <div class="aviso" id="m-av"></div>
@@ -406,12 +433,17 @@ td.tot{font-weight:600}
 
 <div class="tip" id="tip"></div>
 
+<script src="/data/hist-clientes-vista.js"></script>
 <script>
 (function () {
 'use strict';
 
 var $ = function (id) { return document.getElementById(id); };
 var num = function (n) { return (Number(n) || 0).toLocaleString('es-CL'); };
+
+// El motor que combina los conceptos marcados vive en data/hist-clientes-vista.js
+// y se prueba aparte: juntar las filas de dos conceptos no es sumar numeros.
+var V = window.HistClientesVista;
 
 /* ── el estado ──────────────────────────────────────────────────────────── */
 var S = { datos: null, cargando: false };
@@ -557,6 +589,8 @@ var EXPLICA = [
   ['Transferencias', 'Cuenta al cliente que DESPACHA (origen). En una transferencia el dueño de los pallets es quien los manda; el destino suele ser el CD del retail.'],
   ['Retiros', 'Cuenta al cliente de ORIGEN: los pallets vuelven desde el cliente hacia la planta.'],
   ['Emisiones', 'Cuenta al cliente de DESTINO: REDTEC emite hacia el cliente. Con origen saldría la planta de REDTEC en todas las filas.'],
+  ['Devoluciones', 'Cuenta al cliente de ORIGEN, igual que los retiros: los pallets vuelven desde el cliente.'],
+  ['Varios conceptos juntos', 'La celda muestra la SUMA de los marcados y el detalle de cada uno aparece al pasar el mouse. Si se mezcla emisiones con cualquier otro, la fila junta lo que el cliente DESPACHÓ con lo que RECIBIÓ: sigue siendo "cuánto se movió con este cliente", pero conviene saberlo.'],
   ['La cantidad', 'Son pallets confirmados (cantidadConfirmada), anclados al día de la operación. Es el mismo número que usan los tableros, no un cálculo aparte.'],
   ['Días sin agregado', 'Días del período sin blob guardado. NO son cero movimiento: es que de ese día no tenemos el agregado. Si hay varios, el total del período sale corto y hay que decirlo.'],
   ['Nombres repetidos', 'Redlink guarda el nombre como texto, así que el mismo cliente llega escrito de varias formas. Se juntan en una fila y la fila muestra las grafías que se juntaron. Dos formas societarias distintas (SPA y LTDA) nunca se juntan.']
@@ -634,8 +668,30 @@ function valorDe(cliente, col) {
   return t;
 }
 
-function clientesVisibles() {
-  var c = (((S.datos || {}).conceptos || {})[$('concepto').value] || {}).clientes || [];
+/* ── los conceptos marcados ──────────────────────────────────────────────
+   Antes era un select y la pantalla leía su valor en cada lugar que lo
+   necesitaba. Ahora son varios, así que la selección se lee una vez y la
+   combinación la hace data/hist-clientes-vista.js, que está probado aparte:
+   juntar las filas de dos conceptos no es sumar números, es juntar clientes
+   por su llave y conservar el desglose. */
+function seleccion() {
+  var out = [];
+  Array.prototype.forEach.call($('conceptos').querySelectorAll('input[type=checkbox]'),
+    function (x) { if (x.checked) out.push(x.value); });
+  return out;
+}
+function disponibles() { return Object.keys(((S.datos || {}).conceptos) || {}); }
+function rotuloSel() { return V.rotulo(seleccion(), disponibles()); }
+
+// El combinado se calcula una vez por repintado y lo comparten las cifras, la
+// tabla y el CSV: si cada uno lo recalculara, bastaría una diferencia de
+// filtro para que el pie de la tabla no cuadrara con las cifras de arriba.
+function combinado() {
+  return V.combinar(((S.datos || {}).conceptos) || {}, seleccion());
+}
+
+function clientesVisibles(comb) {
+  var c = (comb || combinado()).clientes;
   var q = String($('q-cli').value || '').trim().toUpperCase();
   if (!q) return c;
   return c.filter(function (x) {
@@ -646,12 +702,11 @@ function clientesVisibles() {
 function pintarTodo() { pintarCifras(); pintarTabla(); }
 
 function pintarCifras() {
-  var d = S.datos, concepto = $('concepto').value;
-  var bloque = (d.conceptos || {})[concepto] || { total: 0, clientes: [] };
+  var d = S.datos, comb = combinado();
   $('cifras').style.display = '';
-  $('c-cli').textContent = num(bloque.clientes.length);
-  $('c-cli-d').textContent = concepto;
-  $('c-pal').textContent = num(bloque.total);
+  $('c-cli').textContent = num(comb.clientes.length);
+  $('c-cli-d').textContent = rotuloSel();
+  $('c-pal').textContent = num(comb.total);
   $('c-pal-d').textContent = d.desde + ' → ' + d.hasta;
   $('c-mes').textContent = num((d.meses || []).length);
   $('c-mes-d').textContent = (d.meses || []).length
@@ -679,18 +734,37 @@ function pintarCifras() {
 
 function pintarTabla() {
   var cols = columnas();
-  var filas = clientesVisibles();
-  var concepto = $('concepto').value;
+  var comb = combinado();
+  var filas = clientesVisibles(comb);
+  var sel = comb.seleccion;
+  var rot = rotuloSel();
   $('card-tabla').style.display = '';
-  $('t-tabla').textContent = 'Por cliente · ' + concepto + ' · ' + num(filas.length) +
+  $('t-tabla').textContent = 'Por cliente · ' + rot + ' · ' + num(filas.length) +
                              (filas.length === 1 ? ' cliente' : ' clientes');
+
+  /* AVISO DE LADOS MEZCLADOS. La fila sigue contestando "cuánto se movió con
+     este cliente", pero con emisiones adentro junta lo que despachó con lo
+     que recibió. Decirlo acá es más barato que explicarlo después. */
+  var nota = $('t-nota');
+  if (V.mezclaLados(sel, (S.datos || {}).lado || {})) {
+    nota.textContent = 'Esta suma mezcla lados: emisiones cuenta al cliente de DESTINO y ' +
+      'los demás al de ORIGEN. La fila es "cuánto se movió con este cliente", no "cuánto despachó".';
+    nota.hidden = false;
+  } else { nota.hidden = true; }
 
   var tb = $('tb');
   tb.textContent = '';
+  if (!sel.length) {
+    var cap0 = document.createElement('caption');
+    cap0.className = 'vacio';
+    cap0.textContent = 'No hay ningún concepto marcado. Marca al menos uno arriba.';
+    tb.appendChild(cap0);
+    return;
+  }
   if (!filas.length) {
     var cap = document.createElement('caption');
     cap.className = 'vacio';
-    cap.textContent = 'Sin movimiento de ' + concepto + ' en este período.';
+    cap.textContent = 'Sin movimiento de ' + rot + ' en este período.';
     tb.appendChild(cap);
     return;
   }
@@ -725,11 +799,14 @@ function pintarTabla() {
     }
     r.appendChild(td);
     var tt = document.createElement('td'); tt.className = 'n tot';
-    tt.textContent = num(f.total); r.appendChild(tt);
+    tt.textContent = num(f.total);
+    conDesglose(tt, f, null, sel);
+    r.appendChild(tt);
     cols.forEach(function (c) {
       var v = valorDe(f, c);
       var e = document.createElement('td'); e.className = 'n';
       e.textContent = v ? num(v) : '';
+      if (v) conDesglose(e, f, c, sel);
       r.appendChild(e);
     });
     cuerpo.appendChild(r);
@@ -752,6 +829,73 @@ function pintarTabla() {
   });
   cuerpo.appendChild(tr2);
   tb.appendChild(cuerpo);
+}
+
+/* ── el desglose de una celda ────────────────────────────────────────────
+   La celda muestra la SUMA de los conceptos marcados. Quien quiera auditar de
+   dónde sale tiene que poder verlo sin cambiar la selección y sin bajar el
+   Excel: por eso cada celda guarda el aporte de cada concepto y lo muestra al
+   pasar el mouse. Con un solo concepto marcado no hay nada que desglosar. */
+function valorConcepto(f, concepto, col) {
+  var pc = (f.porConcepto || {})[concepto];
+  if (!pc) return 0;
+  if (col === null) return pc.total || 0;
+  var m = pc.meses || {};
+  if ($('vista').value !== 'anio') return m[col] || 0;
+  var t = 0;
+  Object.keys(m).forEach(function (k) { if (k.slice(0, 4) === col) t += m[k]; });
+  return t;
+}
+
+function conDesglose(el, f, col, sel) {
+  if (!sel || sel.length < 2) return;
+  var filas = [];
+  sel.forEach(function (c) {
+    var v = valorConcepto(f, c, col);
+    if (v) filas.push([V.ROTULO[c] || c, v]);
+  });
+  if (filas.length < 2) return;      // un solo aporte no es un desglose
+  el.classList.add('desg');
+  el._desglose = { titulo: f.cliente + (col ? ' · ' + col : ''), filas: filas };
+}
+
+// Un solo tooltip para toda la tabla: crear uno por celda con tres años de
+// meses son miles de nodos que nadie va a mirar.
+(function () {
+  var tip = $('tip');
+  function dentro(e) {
+    var td = e.target && e.target.closest ? e.target.closest('td') : null;
+    return (td && td._desglose) ? td : null;
+  }
+  $('tb').addEventListener('mouseover', function (e) {
+    var td = dentro(e);
+    if (!td) { tip.classList.remove('ver'); return; }
+    var d = td._desglose;
+    var h = '<b>' + esc(d.titulo) + '</b>';
+    var suma = 0;
+    d.filas.forEach(function (x) {
+      suma += x[1];
+      h += '<div class="fila"><span>' + esc(x[0]) + '</span><span>' + num(x[1]) + '</span></div>';
+    });
+    h += '<div class="fila"><span><b>Suma</b></span><span><b>' + num(suma) + '</b></span></div>';
+    tip.innerHTML = h;
+    tip.classList.add('ver');
+  });
+  $('tb').addEventListener('mousemove', function (e) {
+    if (!tip.classList.contains('ver')) return;
+    var x = e.clientX + 14, y = e.clientY + 14;
+    var r = tip.getBoundingClientRect();
+    if (x + r.width > window.innerWidth - 8) x = e.clientX - r.width - 14;
+    if (y + r.height > window.innerHeight - 8) y = e.clientY - r.height - 14;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  });
+  $('tb').addEventListener('mouseleave', function () { tip.classList.remove('ver'); });
+})();
+function esc(v) {
+  return String(v === null || v === undefined ? '' : v)
+    .replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
 }
 
 /* El mismo armador de tablas que usa el historial de confirmaciones, copiado
@@ -838,9 +982,26 @@ function decirModal(txt, clase) {
   var e = $('m-av'); e.className = 'aviso ver ' + (clase || ''); e.textContent = txt;
 }
 
-async function abrirCliente(f) {
+/* EL DETALLE SE PIDE POR UN CONCEPTO A LA VEZ, porque el endpoint resuelve el
+   lado del cliente según el concepto y mezclarlos daría una lista en la que
+   una fila es "lo que despachó" y la de al lado "lo que recibió". Con varios
+   marcados se abre el que más movió para ese cliente y se deja cambiar. */
+function conceptoDelDetalle(f, sel) {
+  var mejor = sel[0], max = -1;
+  sel.forEach(function (c) {
+    var v = ((f.porConcepto || {})[c] || {}).total || 0;
+    if (v > max) { max = v; mejor = c; }
+  });
+  return mejor;
+}
+
+async function abrirCliente(f, conceptoPedido) {
+  var sel = combinado().seleccion;
+  if (!sel.length) return;
+  var concepto = conceptoPedido || conceptoDelDetalle(f, sel);
   MFILAS = []; MCLI = f.cliente;
   $('m-t').textContent = f.cliente;
+  pintarSwitchDetalle(f, sel, concepto);
   $('m-sub').textContent = 'leyendo\u2026';
   $('m-fresco').textContent = '';
   $('m-cubos').textContent = '';
@@ -851,7 +1012,7 @@ async function abrirCliente(f) {
   try {
     var u = '/api/detalle-cliente?desde=' + encodeURIComponent(S.datos.desde) +
             '&hasta=' + encodeURIComponent(S.datos.hasta) +
-            '&concepto=' + encodeURIComponent($('concepto').value) +
+            '&concepto=' + encodeURIComponent(concepto) +
             '&grafias=' + encodeURIComponent((f.grafias || [f.cliente]).join('|'));
     var r = await fetch(u, { headers: { Accept: 'application/json' }, cache: 'no-store' });
     var j = await r.json();
@@ -864,6 +1025,25 @@ async function abrirCliente(f) {
     $('m-sub').textContent = '\u2014';
     decirModal('No se pudo leer el detalle (' + ((e && e.message) || e) + ').', 'err');
   }
+}
+
+/* Con un solo concepto marcado no se muestra nada: un switch de un botón es
+   ruido. Con varios, se ve cuál se está mirando y cuánto movió en cada uno. */
+function pintarSwitchDetalle(f, sel, actual) {
+  var el = $('m-conc');
+  el.textContent = '';
+  if (sel.length < 2) { el.hidden = true; return; }
+  el.hidden = false;
+  sel.forEach(function (c) {
+    var v = ((f.porConcepto || {})[c] || {}).total || 0;
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = (V.ROTULO[c] || c) + ' · ' + num(v);
+    if (c === actual) b.style.background = 'rgba(255,255,255,.12)';
+    if (!v) b.disabled = true;
+    b.addEventListener('click', function () { if (c !== actual) abrirCliente(f, c); });
+    el.appendChild(b);
+  });
 }
 
 function pintarDetalle(j) {
@@ -947,11 +1127,21 @@ $('m-csv').addEventListener('click', function () {
 });
 
 /* ── bajar ──────────────────────────────────────────────────────────────── */
+/* El Excel lleva el total y, con varios conceptos marcados, una columna por
+   concepto antes de los meses: quien baja el archivo para revisar una cifra
+   necesita el mismo desglose que el tooltip, no sólo la suma. */
 function csv() {
   var cols = columnas();
-  var lineas = [['cliente', 'total'].concat(cols).join(';')];
-  clientesVisibles().forEach(function (f) {
-    lineas.push([f.cliente, f.total].concat(cols.map(function (c) { return valorDe(f, c); }))
+  var comb = combinado();
+  var sel = comb.seleccion;
+  var desg = sel.length > 1 ? sel : [];
+  var cab = ['cliente', 'total'].concat(desg.map(function (c) { return V.ROTULO[c] || c; }))
+                                .concat(cols);
+  var lineas = [cab.join(';')];
+  clientesVisibles(comb).forEach(function (f) {
+    lineas.push([f.cliente, f.total]
+      .concat(desg.map(function (c) { return valorConcepto(f, c, null); }))
+      .concat(cols.map(function (c) { return valorDe(f, c); }))
       .map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[;\r\n]/g, ' '); })
       .join(';'));
   });
@@ -963,7 +1153,8 @@ $('btn-csv').addEventListener('click', function () {
   var b = new Blob(['﻿' + csv()], { type: 'text/csv;charset=utf-8' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(b);
-  a.download = 'movimiento-por-cliente-' + $('concepto').value + '-' +
+  a.download = 'movimiento-por-cliente-' +
+               rotuloSel().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' +
                S.datos.desde + '-a-' + S.datos.hasta + '.csv';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
@@ -971,9 +1162,33 @@ $('btn-csv').addEventListener('click', function () {
 
 /* ── enganches ──────────────────────────────────────────────────────────── */
 $('btn-cargar').addEventListener('click', cargar);
-// Cambiar el concepto o la vista NO vuelve a pedir nada: el api ya trajo los
-// tres conceptos y todos los meses del período.
-$('concepto').addEventListener('change', function () { if (S.datos) pintarTodo(); });
+// Cambiar los conceptos o la vista NO vuelve a pedir nada: el api ya trajo
+// los cuatro conceptos y todos los meses del período.
+$('conceptos').addEventListener('change', function (e) {
+  var cb = e.target;
+  if (cb && cb.type === 'checkbox') cb.parentNode.classList.toggle('on', cb.checked);
+  pintarTodos();
+  if (S.datos) pintarTodo();
+});
+// "Todos" marca los cuatro; si ya estaban todos marcados, los desmarca.
+$('chk-todos').addEventListener('click', function () {
+  var cajas = $('conceptos').querySelectorAll('input[type=checkbox]');
+  var todos = true;
+  Array.prototype.forEach.call(cajas, function (x) { if (!x.checked) todos = false; });
+  Array.prototype.forEach.call(cajas, function (x) {
+    x.checked = !todos;
+    x.parentNode.classList.toggle('on', x.checked);
+  });
+  pintarTodos();
+  if (S.datos) pintarTodo();
+});
+function pintarTodos() {
+  var cajas = $('conceptos').querySelectorAll('input[type=checkbox]');
+  var todos = true;
+  Array.prototype.forEach.call(cajas, function (x) { if (!x.checked) todos = false; });
+  $('chk-todos').textContent = todos ? 'Ninguno' : 'Todos';
+}
+pintarTodos();
 $('vista').addEventListener('change', function () { if (S.datos) pintarTabla(); });
 $('q-cli').addEventListener('input', function () { if (S.datos) pintarTabla(); });
 
@@ -985,7 +1200,9 @@ pintarRango();
 window.__prueba = { S: S, cargar: cargar, pintarTodo: pintarTodo, csv: csv,
                     columnas: columnas, valorDe: valorDe, hoyLocal: hoyLocal,
                     rangoDe: rangoDe, atajoActual: atajoActual, fechaCorta: fechaCorta,
-                    ATAJOS: ATAJOS };
+                    ATAJOS: ATAJOS, seleccion: seleccion, combinado: combinado,
+                    rotuloSel: rotuloSel, valorConcepto: valorConcepto,
+                    conceptoDelDetalle: conceptoDelDetalle };
 })();
 </script>
 </body>

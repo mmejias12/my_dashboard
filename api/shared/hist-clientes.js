@@ -29,12 +29,15 @@
 // ============================================================================
 'use strict';
 
-const CONCEPTOS = ['transferencias', 'retiros', 'emisiones'];
+const CONCEPTOS = ['transferencias', 'retiros', 'emisiones', 'devoluciones'];
 
 const LADO = {
   transferencias: 'clienteOrigen',
   retiros: 'clienteOrigen',
-  emisiones: 'clienteDestino'
+  emisiones: 'clienteDestino',
+  // Una devolucion vuelve DESDE el cliente, igual que un retiro. Es el mismo
+  // lado que ya usaba movimientos.js para repartir por planta.
+  devoluciones: 'clienteOrigen'
 };
 
 // Formas societarias que se sacan de la llave. Se comparan ya normalizadas y
@@ -104,15 +107,24 @@ function porClienteMes(dias, opciones) {
   const out = {};
   const meses = Object.create(null);
 
+  /* PRIMERA PASADA, SOBRE TODOS LOS CONCEPTOS A LA VEZ: juntar los nombres,
+     porque la llave de uno depende de los OTROS nombres del período (ver
+     `llavesDe`). Con una sola pasada, "X SPA" y "X LTDA" se habrían juntado
+     según cuál llegara primero.
+
+     EL MAPA DE LLAVES ES UNO SOLO PARA TODOS LOS CONCEPTOS, y esto importa
+     desde que la pantalla puede sumar varios: si cada concepto armara su
+     propio mapa, el mismo cliente podría quedar bajo la llave "DEMARIA" en
+     transferencias y bajo "DEMARIA SA" en emisiones —porque en emisiones
+     ademas aparece "DEMARIA LTDA"— y al sumarlos saldrian dos filas para el
+     mismo cliente. Juntar los nombres de antemano sólo puede SEPARAR más
+     (una base con dos formas societarias nunca se agrupa), nunca juntar de
+     más: el error que se evita es el grave, atribuirle pallets a otro. */
+  const porConcepto = Object.create(null);
+  const todosLosNombres = [];
   quiero.forEach(function (concepto) {
     const lado = LADO[concepto];
-    const porLlave = Object.create(null);
-
-    // PRIMERA PASADA: juntar los nombres, porque la llave de uno depende de
-    // los OTROS nombres del período (ver `llavesDe`). Con una sola pasada,
-    // "X SPA" y "X LTDA" se habrían juntado según cuál llegara primero.
     const filas = [];
-    const nombres = [];
     (dias || []).forEach(function (d) {
       if (!d || !d.detalle) return;
       const mapa = (d.detalle[concepto] || {})[lado] || {};
@@ -122,10 +134,16 @@ function porClienteMes(dias, opciones) {
         const v = Number(mapa[nombre]) || 0;
         if (!v) return;
         filas.push({ mes: mes, nombre: nombre, v: v });
-        nombres.push(nombre);
+        todosLosNombres.push(nombre);
       });
     });
-    const llaves = llavesDe(nombres);
+    porConcepto[concepto] = filas;
+  });
+  const llaves = llavesDe(todosLosNombres);
+
+  quiero.forEach(function (concepto) {
+    const porLlave = Object.create(null);
+    const filas = porConcepto[concepto];
 
     filas.forEach(function (f) {
       const limpio = norm(f.nombre);

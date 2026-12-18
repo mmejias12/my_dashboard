@@ -16,6 +16,9 @@ const path = require('path');
 const Module = require('module');
 
 const RUTA = path.join(__dirname, '..', 'api', 'hist-clientes', 'index.js');
+// La lista de conceptos se lee del modulo y no se escribe a mano: agregar uno
+// no tiene que obligar a venir a corregir un numero en esta prueba.
+const HIST = require(path.join(__dirname, '..', 'api', 'shared', 'hist-clientes.js'));
 const FUENTE = fs.readFileSync(RUTA, 'utf8');
 const RCACHE = path.join(__dirname, '..', 'api', 'shared', 'cache-dia.js');
 
@@ -124,7 +127,11 @@ function correr(S) {
                                conceptos: 'transferencias' });
     igual(Object.keys(r.body.conceptos), ['transferencias']);
     const b = await pedir(S, { desde: '2024-03-01', hasta: '2024-03-04', conceptos: 'basura' });
-    igual(Object.keys(b.body.conceptos).length, 3, 'un concepto inventado se ignora:');
+    // Sin conceptos válidos van TODOS los que el módulo conoce. Son cuatro
+    // desde que entró devoluciones (18-dic-2026); se lee de la lista y no de
+    // un número a mano, para que agregar uno no obligue a tocar la prueba.
+    igual(Object.keys(b.body.conceptos).length, HIST.CONCEPTOS.length,
+          'un concepto inventado se ignora y van todos:');
   });
 
   pruebaAsync('E05 el rango se valida y se acota', async function () {

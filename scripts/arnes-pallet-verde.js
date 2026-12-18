@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+// ============================================================================
+//  scripts/arnes-pallet-verde.js  ·  arnes de mutaciones del modulo pallet verde
+//
+//  PARA QUE SIRVE. Una suite verde no prueba que las pruebas sirvan: prueba que
+//  no fallaron. Este arnes rompe el codigo a proposito, una rotura a la vez, y
+//  exige que la suite se ponga roja. Una mutacion que SOBREVIVE es una linea de
+//  codigo que nadie esta mirando.
+//
+//  Cubre los tres archivos del modulo:
+//    data/pallet-verde-nucleo.js     el motor de tarifa ponderada
+//    api/shared/blob-json.js         la firma Shared Key y el control de rol
+//    api/pallet-verde-store/index.js el guardado, el respaldo y la restauracion
+//
+//  Uso:  node scripts/arnes-pallet-verde.js
+//
+//  Dos mutaciones quedaron documentadas como EQUIVALENTES y no estan en las
+//  listas; cada una lleva su explicacion donde correspondia.
+// ============================================================================
+'use strict';
+const fs = require('fs'), cp = require('child_process'), path = require('path'), os = require('os');
+
+const RAIZ = path.join(__dirname, '..');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'arnes-pv-'));
+
+const GRUPOS = [
+  {
+    nombre: 'data/pallet-verde-nucleo.js',
+    fuente: path.join(RAIZ, 'data', 'pallet-verde-nucleo.js'),
+    suite:  path.join(__dirname, 'test-pallet-verde-nucleo.js'),
+    // La suite pide ../data/<modulo>: se reproduce esa forma en el temporal.
+    destino: d => path.join(d, 'data', 'pallet-verde-nucleo.js'),
+    copia:   d => [[path.join(__dirname, 'test-pallet-verde-nucleo.js'), path.join(d, 'scripts', 't.js')]],
+    correr:  d => path.join(d, 'scripts', 't.js'),
+    carpetas: ['data', 'scripts'],
+    M: [
+ ["M01 tarifa divide por otra cosa","* p.pD) / 100","* p.pD) / 10"],
+ ["M02 tarifa confunde bueno con por reparar","Number(b || 0) * p.pB","Number(b || 0) * p.pR"],
+ ["M03 parametros no completa los faltantes","? DEF[k] : n","? n : n"],
+ ["M04 parametros descarta el cero","v === '' || isNaN(n)","v === '' || !n"],
+ ["M05 unidades ignora lo guardado","if (u !== null && u !== undefined && !isNaN(Number(u))) return Number(u);",""],
+ ["M06 pendiente cuenta como inspeccionado","m.tipo === 'compra' && !m.pend","m.tipo === 'compra'"],
+ ["M07 inspeccion sin fecha propia no cae al dia de llegada","(m && m.fi) || (m && m.fecha)","(m && m.fi) || ''"],
+ ["M08 orden del dia: la venta antes de la compra","ev.push({ k: 'venta', f: m.fecha, o: 2, m: m })","ev.push({ k: 'venta', f: m.fecha, o: -1, m: m })"],
+ ["M09 orden del dia: inspeccion antes de recepcion","if (esInspeccionado(m)) ev.push({ k: 'insp', f: fechaInspeccion(m), o: 1, m: m })","if (esInspeccionado(m)) ev.push({ k: 'insp', f: fechaInspeccion(m), o: -1, m: m })"],
+ ["M10 desempate por id al reves","a.m.id - b.m.id","b.m.id - a.m.id"],
+ ["M11 la recepcion entra al saldo inspeccionado","if (e.k === 'rec') { sP += m.cant;","if (e.k === 'rec') { sI += m.cant;"],
+ ["M12 la recepcion no cuenta los pallets comprados","{ sP += m.cant; compr += m.cant; nC++; }","{ sP += m.cant; nC++; }"],
+ ["M13 la inspeccion vuelve a contar la compra","else if (e.k === 'insp') { sP -= m.cant;","else if (e.k === 'insp') { compr += m.cant; sP -= m.cant;"],
+ ["M14 la inspeccion no saca del saldo pendiente","{ sP -= m.cant; out.tLote = entraInsp(m); }","{ out.tLote = entraInsp(m); }"],
+ ["M15 la venta sale a la tarifa del ultimo lote y no a la ponderada","const tVig = sI > 0 ? valor / sI : 0;","const tVig = tLast;"],
+ ["M16 no detecta la venta sobregirada","if (m.cant > sI + 1e-9) errores.push(m.id);",""],
+// M17 (quitar el Math.min de la venta) es un MUTANTE EQUIVALENTE y por eso no
+// esta en la lista: si la venta excede el saldo, el saldo queda en cero o en
+// negativo y en ambos casos entra al reinicio, que lo deja igual. La guarda se
+// conserva igual, porque es la que mantiene el invariante "el saldo no baja de
+// cero" legible en el propio codigo.
+ ["M18 el total neto olvida el precio de compra","Math.round(m.cant * (p.pC + tVig))","Math.round(m.cant * tVig)"],
+ ["M57 el neto de venta queda con decimales","out.totalNeto = Math.round(m.cant * (p.pC + tVig));","out.totalNeto = m.cant * (p.pC + tVig);"],
+ ["M19 el saldo agotado no reinicia la ponderacion","if (sI < 1e-9) { sI = 0; valor = 0; uB = uR = uD = 0; }",""],
+ ["M20 el FIFO descuenta del lote mas nuevo","for (const l of fifo)","for (const l of fifo.slice().reverse())"],
+ ["M21 un lote sin inspeccionar reporta tarifa","esInspeccionado(m) ? tarifaLote(m.b, m.r, m.d, p) : null","tarifaLote(m.b, m.r, m.d, p)"],
+ ["M22 los lotes no se ordenan por fecha",").sort((a, b) => a.fecha !== b.fecha ? (a.fecha < b.fecha ? -1 : 1) : a.id - b.id)",")"],
+ ["M23 inspSaldo incluye lotes agotados","l.insp && l.rest > 0","l.insp"],
+ ["M24 sumaDias no suma","d.setUTCDate(d.getUTCDate() + Math.round(Number(n) || 0))","d.setUTCDate(d.getUTCDate())"],
+ ["M25 sumaDias acepta una fecha invalida","if (isNaN(d.getTime())) return '';",""],
+ ["M26 difDias al reves","Math.round((x - y) / 864e5)","Math.round((y - x) / 864e5)"],
+ ["M27 difDias devuelve NaN en vez de null","if (isNaN(x) || isNaN(y)) return null;",""],
+ ["M28 el IVA se aplica dos veces","const iva = 1 + p.pI / 100;","const iva = (1 + p.pI / 100) * (1 + p.pI / 100);"],
+ ["M29 el pago usa el plazo de venta","tipo: 'pago', plazo: p.dPC, vence: sumaDias(m.fecha, p.dPC)","tipo: 'pago', plazo: p.dPV, vence: sumaDias(m.fecha, p.dPV)"],
+ ["M30 el cobro usa el plazo de compra","tipo: 'cobro', plazo: p.dPV, vence: sumaDias(m.fecha, p.dPV)","tipo: 'cobro', plazo: p.dPC, vence: sumaDias(m.fecha, p.dPC)"],
+ ["M31 el pago no lleva IVA","total: Math.round(Math.round(m.cant * p.pC) * iva)","total: Math.round(m.cant * p.pC)"],
+ ["M55 el monto por pagar queda con decimales","neto: Math.round(m.cant * p.pC), total: Math.round(Math.round(m.cant * p.pC) * iva)","neto: m.cant * p.pC, total: m.cant * p.pC * iva"],
+ ["M56 el monto por cobrar queda con decimales","neto: Math.round(m.totalNeto), total: Math.round(Math.round(m.totalNeto) * iva)","neto: m.totalNeto, total: m.totalNeto * iva"],
+ ["M32 la venta tambien genera cuenta por pagar","if (m.k === 'rec' || m.k === 'ci')","if (m.k === 'rec' || m.k === 'ci' || m.k === 'venta')"],
+ ["M33 el flujo no ordena por vencimiento","a.vence !== b.vence ? (a.vence < b.vence ? -1 : 1)","false ? 0"],
+ ["M34 a igual vencimiento el cobro va antes","(a.tipo === 'pago' ? -1 : 1)","(a.tipo === 'pago' ? 1 : -1)"],
+ ["M35 lo pagado sigue sumando al pendiente","if (pg) T.pHecho += e.total; else T.cHecho += e.total;","if (pg) { T.pHecho += e.total; T.pPend += e.total; } else T.cHecho += e.total;"],
+ ["M36 lo pagado entra al acumulado de caja","e.acum = null;","e.acum = acum;"],
+ ["M37 no distingue vencidos","if (e.dias < 0) T.pVenc += e.total;","if (false) T.pVenc += e.total;"],
+ ["M38 el corte ignora si el documento ya existia","e.origen <= c &&","true &&"],
+ ["M39 el corte ignora la fecha de pago","(!e.pag || !e.fPag || e.fPag > c)","!e.pag"],
+ ["M40 el neto resta al reves","neto: T.cPend - T.pPend","neto: T.pPend - T.cPend"],
+ ["M41 el valor de compra usa un solo precio","comprV: a.comprV + d.r.compr * d.p.pC","comprV: a.comprV + d.r.compr * DEF.pC"],
+ ["M42 el resumen no descarta hojas invalidas",").filter(esHoja).map(s => {",").map(s => {"],
+ ["M43 el precio sugerido olvida la tarifa","pv: p.pC + r.tVig","pv: p.pC"],
+ ["M44 ult toma el primer movimiento","r.rows[r.rows.length - 1].fEv","r.rows[0].fEv"],
+ ["M45 nombreLibre distingue mayusculas",".trim().toLowerCase() === x",".trim() === x"],
+ ["M46 nombreLibre acepta el vacio","if (!x) return false;",""],
+ ["M47 nombreLibre ignora la excepcion al renombrar","s.id !== exceptoId &&","true &&"],
+ ["M48 el reparto no completa el total","let resto = t - piso.reduce((a, b) => a + b, 0);","let resto = 0;"],
+ ["M49 el reparto usa techo en vez de piso","const piso = ideal.map(x => Math.floor(x));","const piso = ideal.map(x => Math.ceil(x));"],
+ ["M50 el sobrante va a la fraccion mas chica","(a, b) => b.frac - a.frac || a.i - b.i","(a, b) => a.frac - b.frac || a.i - b.i"],
+ ["M51 el desempate del reparto no es estable","b.frac - a.frac || a.i - b.i","b.frac - a.frac || b.i - a.i"],
+ ["M52 el reparto no escala al total","v.map(x => x * t / suma)","v.map(x => x)"],
+ ["M53 el reparto acepta negativos","Math.max(0, Number(x) || 0)","(Number(x) || 0)"],
+ ["M54 el reparto no se protege del total cero","if (!(suma > 0) || t <= 0) return v.map(() => 0);",""],
+]
+  },
+  {
+    nombre: 'api/shared/blob-json.js',
+    fuente: path.join(RAIZ, 'api', 'shared', 'blob-json.js'),
+    destino: d => path.join(d, 'api', 'shared', 'blob-json.js'),
+    copia:   d => [[path.join(__dirname, 'test-blob-json.js'), path.join(d, 'scripts', 't.js')]],
+    correr:  d => path.join(d, 'scripts', 't.js'),
+    carpetas: ['api/shared', 'scripts'],
+    M: [
+ ["M01 corta la llave en todos los iguales","const i = kv.indexOf('=');","const i = kv.lastIndexOf('=');"],
+ ["M02 no recorta espacios","out[kv.slice(0, i).trim()] = kv.slice(i + 1).trim();","out[kv.slice(0, i)] = kv.slice(i + 1);"],
+ ["M03 sufijo por omision distinto","|| 'core.windows.net'","|| ''"],
+ ["M04 protocolo por omision distinto","|| 'https'","|| 'http'"],
+ ["M05 no falla cerrado sin llave","if (!cfg.account || !cfg.key) {","if (false) {"],
+ ["M06 el mensaje de error filtra la cadena","'La cadena de conexion del storage no trae AccountName o AccountKey.'","'Cadena invalida: ' + conn"],
+ ["M07 PUT no declara el tipo de blob","const ms = metodo === 'PUT' ? 'x-ms-blob-type:BlockBlob\\n' : '';","const ms = '';"],
+ ["M08 GET tambien declara el tipo de blob","metodo === 'PUT' ? 'x-ms-blob-type:BlockBlob\\n' : ''","'x-ms-blob-type:BlockBlob\\n'"],
+ ["M09 el largo va siempre","const cl = largo ? String(largo) : '';","const cl = String(largo || 0);"],
+ ["M10 falta un campo vacio en la cadena del blob","return [metodo, '', '', cl, '', ct, '', '', '', '', '', '', canon + recurso].join('\\n');","return [metodo, '', '', cl, '', ct, '', '', '', '', '', canon + recurso].join('\\n');"],
+ ["M11 el recurso del blob se arma mal","'/' + cuenta + '/' + contenedor + '/' + blob","'/' + contenedor + '/' + blob"],
+ ["M12 version y fecha invertidas en la cadena","'x-ms-date:' + cab['x-ms-date'] + '\\n' +\n    'x-ms-version:' + cab['x-ms-version'] + '\\n';\n  const recurso = '/' + cuenta + '/' + contenedor + '/' + blob;","'x-ms-version:' + cab['x-ms-version'] + '\\n' +\n    'x-ms-date:' + cab['x-ms-date'] + '\\n';\n  const recurso = '/' + cuenta + '/' + contenedor + '/' + blob;"],
+ ["M13 no ordena los parametros del contenedor","const ps = (parametros || []).slice().sort();","const ps = (parametros || []).slice();"],
+ ["M14 agrega salto de linea sin parametros","(ps.length ? '\\n' + ps.join('\\n') : '')","('\\n' + ps.join('\\n'))"],
+ ["M15 la firma no nombra la cuenta","return 'SharedKey ' + cuenta + ':' + sig;","return 'SharedKey ' + sig;"],
+ ["M16 la llave no se decodifica de base64","Buffer.from(llave, 'base64')","Buffer.from(llave, 'utf8')"],
+ ["M17 la firma expone la llave","return 'SharedKey ' + cuenta + ':' + sig;","return 'SharedKey ' + cuenta + ':' + sig + llave;"],
+ ["M18 la url del contenedor deja barra colgando","(blob ? '/' + blob : '')","('/' + blob)"],
+ ["M19 el listado se ordena al reves","(a.id < b.id ? 1 : a.id > b.id ? -1 : 0)","(a.id < b.id ? -1 : a.id > b.id ? 1 : 0)"],
+ ["M20 el listado no se ordena","items.sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));",""],
+ ["M21 el sello conserva los dos puntos",".replace(/[:.]/g, '-')",".replace(/[.]/g, '-')"],
+ ["M22 un principal corrupto revienta en vez de ser anonimo","catch (e) { return null; }","catch (e) { throw e; }"],
+ ["M23 no lee la cabecera en mayusculas","h['x-ms-client-principal'] || h['X-MS-CLIENT-PRINCIPAL']","h['x-ms-client-principal']"],
+ ["M24 los roles no se normalizan",".map(s => s.trim().toLowerCase()).filter(Boolean)",".map(s => s.trim()).filter(Boolean)"],
+ ["M25 los roles vacios cuentan",".filter(Boolean)",""],
+ ["M26 los roles del usuario no se normalizan","((p.userRoles || [])).map(r => String(r).toLowerCase())","((p.userRoles || []))"],
+ ["M27 un anonimo pasa el control de rol","if (!p) return false;",""],
+ ["M28 cualquier rol sirve","return (permitidos || []).some(r => suyos.includes(r));","return suyos.length > 0;"],
+]
+  },
+  {
+    nombre: 'api/pallet-verde-store/index.js',
+    fuente: path.join(RAIZ, 'api', 'pallet-verde-store', 'index.js'),
+    destino: d => path.join(d, 'api', 'pallet-verde-store', 'index.js'),
+    // El store pide ../shared/blob-json.js al cargarse; la suite lo sustituye
+    // por un doble en memoria, pero la ruta tiene que existir igual.
+    copia:   d => [[path.join(__dirname, 'test-pallet-verde-store.js'), path.join(d, 'scripts', 't.js')]],
+    correr:  d => path.join(d, 'scripts', 't.js'),
+    carpetas: ['api/shared', 'api/pallet-verde-store', 'scripts'],
+    semilla: d => fs.writeFileSync(path.join(d, 'api', 'shared', 'blob-json.js'), 'module.exports = {};'),
+    M: [
+ ["M01 el id de hoja puede ser texto","(typeof s.id === 'number' && isFinite(s.id))","(s.id !== undefined)"],
+ ["M02 movs puede no ser arreglo","&& Array.isArray(s.movs);","&& true;"],
+ ["M03 params puede ser arreglo","&& !Array.isArray(s.params)",""],
+// M04 (quitar el Array.isArray del libro) es un MUTANTE EQUIVALENTE y por eso
+// no esta en la lista: un arreglo no tiene propiedad `sheets`, asi que lo frena
+// igual el control siguiente. La comprobacion se conserva porque deja escrito
+// que un arreglo NO es un libro — que es justo como guardaba la version vieja.
+ ["M05 una hoja mala no invalida el libro","return x.sheets.every(hojaValida);","return true;"],
+ ["M06 un JSON roto revienta","try { p = JSON.parse(txt); } catch (e) { return Object.assign({}, LIBRO_VACIO); }","p = JSON.parse(txt);"],
+ ["M07 un libro invalido se devuelve igual","if (!libroValido(p)) return Object.assign({}, LIBRO_VACIO);",""],
+ ["M08 seqH no se corrige contra los ids existentes","Math.max(Number(p.seqH) || 1, 1 + p.sheets.reduce((a, s) => Math.max(a, s.id), 0))","Number(p.seqH) || 1"],
+ ["M09 seqH no deja espacio para el id siguiente","1 + p.sheets.reduce((a, s) => Math.max(a, s.id), 0)","p.sheets.reduce((a, s) => Math.max(a, s.id), 0)"],
+ ["M10 la caida brusca se alarma con una sola hoja","antes >= 2 &&","antes >= 0 &&"],
+ ["M11 la caida brusca nunca se detecta","despues < antes * 0.5","false"],
+ ["M12 el respaldo acepta rutas fuera de su carpeta","s.startsWith(PREFIJO) &&","true &&"],
+ ["M13 el respaldo acepta '..'","s.indexOf('..') === -1 &&","true &&"],
+ ["M14 el respaldo acepta cualquier extension","s.endsWith('.json')","true"],
+ ["M15 el respaldo se hace DESPUES de pisar el blob","const respaldo = await respaldar(cfg, context);\n\n      if (caidaBrusca","const respaldo = null;\n\n      if (caidaBrusca"],
+ ["M16 restaurar no respalda lo que va a pisar","const previo = await respaldar(cfg, context);","const previo = null;"],
+ ["M17 el fallo del respaldo tumba el guardado","catch (e) {\n    context.log.error('pallet-verde-store: fallo el respaldo: ' + (e && e.message));\n    return null;","catch (e) {\n    throw e;"],
+ ["M18 la poda borra los mas nuevos","const sobran = lista.slice(max);","const sobran = lista.slice(0, Math.max(0, lista.length - max));"],
+ ["M19 la poda borra todo","lista.slice(max)","lista.slice(0)"],
+ ["M20 cualquiera puede escribir","if (!puedeEscribir) {\n        context.log.warn","if (false) {\n        context.log.warn"],
+ ["M21 cualquiera ve los respaldos","if (!puedeEscribir) return responder(403, { error: 'no tienes permiso para ver los respaldos' });",""],
+ ["M22 estar autenticado alcanza","const puedeEscribir = B.tieneRol(p, roles);","const puedeEscribir = !!p;"],
+ ["M23 el rol por omision abre a todos","const ROLES_OMISION = 'admin,comercial';","const ROLES_OMISION = 'authenticated';"],
+ ["M24 no valida la forma antes de escribir","if (!libroValido(payload.libro)) return responder(400, { error: 'el libro enviado no tiene la forma esperada' });",""],
+ ["M25 no hay tope de tamaño","if (Buffer.byteLength(texto) > tope) {","if (false) {"],
+ ["M26 un respaldo inexistente se trata como vacio","if (txt == null) return responder(404, { error: 'ese respaldo ya no existe' });",""],
+ ["M27 la respuesta se puede cachear","'Cache-Control': 'no-store'","'Cache-Control': 'max-age=60'"],
+ ["M28 OPTIONS no responde 204","if (req.method === 'OPTIONS') { context.res = { status: 204, headers: headers }; return; }",""],
+ ["M29 un metodo raro responde 200","return responder(405, { error: 'metodo no permitido' });","return responder(200, { error: 'metodo no permitido' });"],
+ ["M30 sin cadena de conexion no falla cerrado","const cfg = B.configuracion(process.env.BLOB_CONNECTION_STRING);","const cfg = { account: 'x', key: 'y' };"],
+ ["M31 el rechazo de escritura no se registra","context.log.warn('pallet-verde-store: escritura rechazada para ' +","context.log.info('pallet-verde-store: escritura rechazada para ' +"],
+ ["M32 la advertencia de caida no nombra al usuario","' hojas (usuario: ' + p.userDetails + '). Respaldo: ' + respaldo","' hojas. Respaldo: ' + respaldo"],
+]
+  }
+];
+
+let total = 0, muertasTotal = 0, vivasTotal = [];
+
+for (const g of GRUPOS) {
+  const base = fs.readFileSync(g.fuente, 'utf8');
+  const dir = fs.mkdtempSync(path.join(TMP, 'g-'));
+  g.carpetas.forEach(c => fs.mkdirSync(path.join(dir, c), { recursive: true }));
+  if (g.semilla) g.semilla(dir);
+  g.copia(dir).forEach(([de, a]) => fs.copyFileSync(de, a));
+
+  let muertas = 0; const vivas = [];
+  for (const [n, a, b] of g.M) {
+    const veces = base.split(a).length - 1;
+    if (veces !== 1) { vivas.push(n + '  [PATRON ' + (veces ? 'AMBIGUO' : 'AUSENTE') + ']'); continue; }
+    fs.writeFileSync(g.destino(dir), base.replace(a, b));
+    const r = cp.spawnSync(process.execPath, [g.correr(dir)], { encoding: 'utf8' });
+    if (r.status !== 0) muertas++; else vivas.push(n);
+  }
+  fs.writeFileSync(g.destino(dir), base);   // dejarlo sano por si alguien mira
+  total += g.M.length; muertasTotal += muertas;
+  vivas.forEach(v => vivasTotal.push(g.nombre + ' :: ' + v));
+  console.log(g.nombre.padEnd(34) + muertas + ' de ' + g.M.length + ' mueren');
+}
+
+fs.rmSync(TMP, { recursive: true, force: true });
+console.log('\nTOTAL: ' + muertasTotal + ' de ' + total + ' mutaciones mueren');
+if (vivasTotal.length) {
+  console.log('\nSOBREVIVEN — hay codigo que ninguna prueba esta mirando:\n  ' + vivasTotal.join('\n  '));
+}
+process.exit(vivasTotal.length ? 1 : 0);

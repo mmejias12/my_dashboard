@@ -39,6 +39,8 @@ function cierto(v, m) { if (!v) throw new Error(m || 'esperaba verdadero'); }
 // Un día de hist/YYYY-MM-DD.json, con sólo lo que este módulo mira.
 const dia = (fecha, detalle) => ({ fecha: fecha, detalle: detalle });
 const tr = (mapa) => ({ transferencias: { clienteOrigen: mapa, clienteDestino: {} } });
+const dv = (mapa) => ({ devoluciones:   { clienteOrigen: mapa, clienteDestino: {} } });
+const em = (mapa) => ({ emisiones:      { clienteDestino: mapa, clienteOrigen: {} } });
 const nombres = (r, c) => (r.conceptos[c] || {}).clientes.map(x => x.cliente);
 const totales = (r, c) => (r.conceptos[c] || {}).clientes.map(x => [x.cliente, x.total]);
 
@@ -152,6 +154,76 @@ function correr(H) {
     igual(totales(r, 'transferencias'), [['BETA', 3]]);
   });
 
+  /* Devoluciones: el area las pidio junto a los otros tres el 18-dic-2026.
+     El dato ya estaba guardado en los blobs; lo que faltaba era mostrarlo. */
+  prueba('H16 devoluciones entran y cuentan por ORIGEN', function () {
+    const r = H.porClienteMes([
+      dia('2024-03-01', { devoluciones: { clienteOrigen: { 'CAROZZI': 40 },
+                                          clienteDestino: { 'REDTEC S A': 40 } } })
+    ]);
+    igual(nombres(r, 'devoluciones'), ['CAROZZI'], 'una devolucion vuelve DESDE el cliente:');
+    igual(r.conceptos.devoluciones.total, 40);
+    cierto(H.CONCEPTOS.indexOf('devoluciones') >= 0, 'devoluciones esta en la lista por omision');
+  });
+
+  prueba('H17 los cuatro conceptos salen en la misma llamada', function () {
+    const r = H.porClienteMes([
+      dia('2024-03-01', tr({ 'CAROZZI': 10 })),
+      dia('2024-03-01', dv({ 'CAROZZI': 20 })),
+      dia('2024-03-01', em({ 'CAROZZI': 30 })),
+      dia('2024-03-01', { retiros: { clienteOrigen: { 'CAROZZI': 40 }, clienteDestino: {} } })
+    ]);
+    igual(Object.keys(r.conceptos).sort(),
+          ['devoluciones', 'emisiones', 'retiros', 'transferencias']);
+    igual([r.conceptos.transferencias.total, r.conceptos.devoluciones.total,
+           r.conceptos.emisiones.total, r.conceptos.retiros.total], [10, 20, 30, 40]);
+  });
+
+  /* LA LLAVE ES UNA SOLA PARA TODOS LOS CONCEPTOS. Desde que la pantalla puede
+     sumar varios, un mapa de llaves por concepto partiria al mismo cliente en
+     dos filas al combinarlos. */
+  prueba('H18 la ambiguedad de UN concepto separa en TODOS', function () {
+    const r = H.porClienteMes([
+      // En transferencias DEMARIA SA viene sola: por si misma se agruparia
+      // bajo la base "DEMARIA".
+      dia('2024-03-01', tr({ 'DEMARIA SA': 10 })),
+      // Pero en emisiones aparece ademas DEMARIA LTDA, que es otra razon
+      // social. Con un mapa por concepto, la de transferencias quedaria bajo
+      // "DEMARIA" y la de emisiones bajo "DEMARIA SA": dos filas, un cliente.
+      dia('2024-03-01', em({ 'DEMARIA SA': 5, 'DEMARIA LTDA': 7 }))
+    ]);
+    const t = r.conceptos.transferencias.clientes;
+    igual(t.length, 1);
+    igual(t[0].llave, 'DEMARIA SA', 'la llave de transferencias mira tambien los otros conceptos:');
+    const e = r.conceptos.emisiones.clientes.map(x => x.llave).sort();
+    igual(e, ['DEMARIA LTDA', 'DEMARIA SA']);
+    // La misma llave en los dos conceptos es lo que permite sumarlos sin
+    // partir al cliente.
+    cierto(t[0].llave === 'DEMARIA SA' && e.indexOf('DEMARIA SA') >= 0,
+           'la llave calza entre conceptos');
+  });
+
+  prueba('H19 sin ambiguedad en ningun concepto, se agrupa igual que antes', function () {
+    const r = H.porClienteMes([
+      dia('2024-03-01', tr({ 'PERNORD RICARD CHILE S A': 10 })),
+      dia('2024-03-01', em({ 'PERNORD RICARD CHILE': 5 }))
+    ]);
+    igual(r.conceptos.transferencias.clientes[0].llave, 'PERNORD RICARD CHILE');
+    igual(r.conceptos.emisiones.clientes[0].llave, 'PERNORD RICARD CHILE');
+  });
+
+  prueba('H20 pedir un solo concepto no arrastra los nombres de los otros', function () {
+    // Con `conceptos` acotado, el mapa de llaves se arma solo con lo pedido:
+    // de lo contrario el informe de un concepto cambiaria segun lo que haya
+    // en otro que nadie pidio.
+    const dias = [
+      dia('2024-03-01', tr({ 'DEMARIA SA': 10 })),
+      dia('2024-03-01', em({ 'DEMARIA SA': 5, 'DEMARIA LTDA': 7 }))
+    ];
+    const r = H.porClienteMes(dias, { conceptos: ['transferencias'] });
+    igual(r.conceptos.transferencias.clientes[0].llave, 'DEMARIA');
+  });
+
   prueba('H12 fusionar suma dos tramos', function () {
     // La pantalla pide por trimestres: los tramos se juntan con esta regla y
     // no con una copia hecha en el navegador.
@@ -202,6 +274,15 @@ const MUTACIONES = [
   ['M03 transferencias cuentan por destino',  /transferencias: 'clienteOrigen',/, "transferencias: 'clienteDestino',"],
   ['M04 no se agrupan las grafias',           /out\[p\.nombre\] = cuantas > 1 \? p\.nombre : p\.base;/, 'out[p.nombre] = p.nombre;'],
   ['M05 se agrupa aunque sea ambiguo',        /out\[p\.nombre\] = cuantas > 1 \? p\.nombre : p\.base;/, 'out[p.nombre] = p.base;'],
+  ['M07 devoluciones cuentan por destino',    /devoluciones: 'clienteOrigen'/, "devoluciones: 'clienteDestino'"],
+  ['M08 devoluciones fuera de la lista',      /'emisiones', 'devoluciones'\]/, "'emisiones']"],
+  // Reproduce el comportamiento ANTERIOR: un mapa de llaves por concepto. Es
+  // la mutacion que importa, porque no revienta — devuelve un informe que se
+  // ve bien y parte al mismo cliente en dos filas al sumar conceptos.
+  ['M09 cada concepto arma su propio mapa de llaves',
+   /const filas = porConcepto\[concepto\];/,
+   'const filas = porConcepto[concepto];\n    const llaves = llavesDe(filas.map(function (f) { return f.nombre; }));'],
+  ['M10 el mapa de llaves ignora los otros conceptos', /todosLosNombres\.push\(nombre\);/, ';'],
   ['M06 el orden va de menor a mayor',        /return b\.total - a\.total \|\| a\.cliente\.localeCompare\(b\.cliente\);/, 'return a.total - b.total || a.cliente.localeCompare(b.cliente);'],
   ['M07 sin desempate alfabetico',            /return b\.total - a\.total \|\| a\.cliente\.localeCompare\(b\.cliente\);/, 'return b.total - a.total;'],
   ['M08 el nombre visible es el alfabetico',  /return g\._grafias\[b\] - g\._grafias\[a\] \|\| a\.localeCompare\(b\);/, 'return a.localeCompare(b);'],

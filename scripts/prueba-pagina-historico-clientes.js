@@ -81,14 +81,17 @@ const cli = (nombre, meses, grafias) => ({
     },
     filas: [
       { folio: 4150412, cita: '42790100', etapa: 'Pendiente de Confirmación',
-        estado: 'pendiente', despachada: 30, confirmada: 0, pendiente: 30,
+        estado: 'pendiente', concepto: 'transferencias', solicitada: 30,
+        despachada: 30, confirmada: 0, pendiente: 30,
         fechaRequerida: '2024-03-05', fechaConfirmacion: '', bodegaDestino: 'ZWM6009' },
       { folio: 4150400, cita: '42790083', etapa: 'Transferencia Confirmada',
-        estado: 'confirmada', despachada: 30, confirmada: 30, pendiente: 0,
+        estado: 'confirmada', concepto: 'transferencias', solicitada: 30,
+        despachada: 30, confirmada: 30, pendiente: 0,
         fechaRequerida: '2024-03-04', fechaConfirmacion: '2024-03-06T10:00:00Z',
         bodegaDestino: 'ZWM6020' },
-      { folio: 4150390, cita: '42790066', etapa: 'Transferencia Confirmada',
-        estado: 'confirmada', despachada: 20, confirmada: 20, pendiente: 0,
+      { folio: 4150390, cita: '42790066', etapa: 'Retiro Confirmado',
+        estado: 'confirmada', concepto: 'retiros', solicitada: 20,
+        despachada: 20, confirmada: 20, pendiente: 0,
         fechaRequerida: '2024-03-01', fechaConfirmacion: '2024-03-02T10:00:00Z',
         bodegaDestino: 'ZWM6011' }
     ]
@@ -97,6 +100,8 @@ const cli = (nombre, meses, grafias) => ({
     const url = new URL(route.request().url());
     pedidosDet.push({ grafias: url.searchParams.get('grafias'),
                       concepto: url.searchParams.get('concepto'),
+                      conceptos: url.searchParams.get('conceptos'),
+                      tope: url.searchParams.get('tope'),
                       desde: url.searchParams.get('desde'),
                       hasta: url.searchParams.get('hasta') });
     await route.fulfill({ status: 200, contentType: 'application/json',
@@ -110,8 +115,14 @@ const cli = (nombre, meses, grafias) => ({
       return route.fulfill({ status: HTTP, contentType: 'application/json',
                              body: JSON.stringify({ error: 'el rango está al revés' }) });
     }
+    // El api ECHA el período que uso, y la pantalla se guía por esa respuesta
+    // y no por los inputs: el doble tiene que comportarse igual o la descarga
+    // trocearía sobre un rango que no es el que se pidió.
     await route.fulfill({ status: 200, contentType: 'application/json',
-                          body: JSON.stringify(CUERPO) });
+      body: JSON.stringify(Object.assign({}, CUERPO, {
+        desde: url.searchParams.get('desde') || CUERPO.desde,
+        hasta: url.searchParams.get('hasta') || CUERPO.hasta
+      })) });
   });
 
   await pg.goto('http://127.0.0.1:' + PUERTO + '/historico-clientes.html',
@@ -428,6 +439,69 @@ const cli = (nombre, meses, grafias) => ({
   ok(pedidosDet[pedidosDet.length - 1].concepto === 'retiros',
      'cambiar de botón vuelve a pedir ese concepto: ' + pedidosDet[pedidosDet.length - 1].concepto);
   ok(pedidosDet.length === antesDet + 2, 'una consulta por concepto mirado, no más');
+  await pg.keyboard.press('Escape');
+  await pg.waitForTimeout(200);
+
+  /* ── BAJAR EL DETALLE COMPLETO (18-dic-2026) ──────────────────────────
+     El archivo se abre en Excel para analizar, así que no puede salir con un
+     solo concepto ni cortado por el tope de la tabla, y el período no puede
+     obligar a bajar tres archivos y pegarlos. */
+  console.log('\n-- bajar el detalle completo --');
+  // Un período largo, para que haya que trocear: 2024-01-01 → 2026-12-18.
+  await pg.locator('#btn-rango').click();
+  await pg.waitForTimeout(200);
+  await pg.locator('#d1').fill('2024-01-01');
+  await pg.locator('#d2').fill('2026-12-18');
+  await pg.locator('#btn-aplicar').click();
+  await pg.waitForTimeout(500);
+  await marcar(['transferencias', 'retiros']);
+  await pg.locator('#tb tbody tr:not(.suma)').filter({ hasText: 'CAMBIASO' }).first().click();
+  await pg.waitForTimeout(400);
+
+  pedidosDet.length = 0;
+  const [bajada] = await Promise.all([
+    pg.waitForEvent('download'),
+    pg.locator('#m-csv').click()
+  ]);
+  await pg.waitForTimeout(300);
+
+  ok(pedidosDet.length === 3, 'un período de 1.083 días se pide en 3 tramos: ' + pedidosDet.length);
+  ok(pedidosDet.every(x => x.conceptos === 'transferencias,retiros'),
+     'y cada tramo pide LOS DOS conceptos en una sola llamada');
+  ok(pedidosDet.every(x => x.tope === '60000'),
+     'con el tope levantado, para no bajar un Excel cortado');
+  // Los tramos tienen que cubrir el período sin huecos ni solapes.
+  const ord = pedidosDet.slice().sort((a, b) => a.desde.localeCompare(b.desde));
+  ok(ord[0].desde === '2024-01-01' && ord[2].hasta === '2026-12-18',
+     'los tramos cubren el período completo: ' + ord[0].desde + ' → ' + ord[2].hasta);
+  ok(ord[0].hasta < ord[1].desde && ord[1].hasta < ord[2].desde,
+     'sin solaparse, o el archivo traería documentos repetidos');
+
+  const chorro = await bajada.createReadStream();
+  let texto3 = '';
+  for await (const t of chorro) texto3 += t.toString('utf8');
+  const l3 = texto3.replace(/^\ufeff/, '').trim().split('\r\n');
+  ok(l3[0] === 'cliente;concepto;requerida;pedido;cita;estado;etapa;solicitado;despachado;' +
+               'confirmado;pendiente;despachado_el;confirmado_el;bodega_origen;bodega_destino;documento',
+     'el encabezado trae cliente y concepto: ' + l3[0]);
+  ok(l3.length === 10, 'nueve documentos: los 3 del fixture por los 3 tramos: ' + (l3.length - 1));
+  ok(l3.some(x => /;retiros;/.test(x)) && l3.some(x => /;transferencias;/.test(x)),
+     'y vienen los dos conceptos en el mismo archivo');
+  ok(l3.slice(1).every(x => /^CAMBIASO HNOS S A C;/.test(x)), 'todas del cliente que se abrió');
+  ok(/\.csv$/.test(bajada.suggestedFilename()) && /CAMBIASO/.test(bajada.suggestedFilename()),
+     'el archivo se llama por el cliente: ' + bajada.suggestedFilename());
+
+  // UN ARCHIVO RECORTADO EN SILENCIO ES PEOR QUE NO BAJARLO.
+  DETALLE = Object.assign({}, DETALLE, { recortado: true });
+  const [b2] = await Promise.all([
+    pg.waitForEvent('download'),
+    pg.locator('#m-csv').click()
+  ]);
+  await pg.waitForTimeout(400);
+  ok(/RECORTADO/.test(await pg.locator('#m-av').innerText()),
+     'si alguna parte vino cortada, el aviso lo dice');
+  ok((await pg.locator('#m-av').getAttribute('class')).indexOf('err') >= 0, 'y en rojo');
+  DETALLE = Object.assign({}, DETALLE, { recortado: false });
   await pg.keyboard.press('Escape');
   await pg.waitForTimeout(200);
   await marcar(['transferencias']);

@@ -1,0 +1,389 @@
+#!/usr/bin/env node
+// Prueba de data/pallet-verde-nucleo.js · motor puro, sin red ni DOM ni reloj.
+// Las cifras esperadas estan calculadas a mano en los comentarios: si una falla,
+// se revisa primero el comentario y despues el codigo.
+'use strict';
+const A = require('../data/pallet-verde-nucleo.js');
+
+let ok = 0, mal = 0;
+const t = (c, n) => { if (c) ok++; else { mal++; console.log('FALLA ' + n); } };
+const ig = (a, b, n) => t(JSON.stringify(a) === JSON.stringify(b), n + ' -> vino ' + JSON.stringify(a));
+const eq = (a, b, n) => t(a === b, n + ' -> vino ' + a);
+const cerca = (a, b, n) => t(Math.abs(a - b) < 1e-6, n + ' -> vino ' + a);
+
+/* ---- parametros: una hoja vieja no debe convertir totales en NaN -------- */
+ig(A.parametros(null), A.DEF, 'P01 sin parametros usa los de omision');
+eq(A.parametros({ pC: 2500 }).pC, 2500, 'P02 respeta el valor dado');
+eq(A.parametros({ pC: 2500 }).pB, A.DEF.pB, 'P03 completa los que faltan');
+eq(A.parametros({ pC: '' }).pC, A.DEF.pC, 'P04 vacio cae al de omision');
+eq(A.parametros({ pC: 'mil' }).pC, A.DEF.pC, 'P05 texto no numerico cae al de omision');
+eq(A.parametros({ pC: null }).pC, A.DEF.pC, 'P06 null cae al de omision');
+eq(A.parametros({ pC: '2500' }).pC, 2500, 'P07 un numero en texto se convierte');
+eq(A.parametros({ dPC: 0 }).dPC, 0, 'P08 el cero es un plazo valido, no un faltante');
+
+/* ---- tarifa de un lote -------------------------------------------------- */
+// 50 buenos + 30 por reparar + 20 desarme sobre 100:
+//   (50*990 + 30*2000 + 20*4400)/100 = (49.500 + 60.000 + 88.000)/100 = 1.975
+eq(A.tarifaLote(50, 30, 20), 1975, 'T01 mezcla 50/30/20');
+eq(A.tarifaLote(100, 0, 0), 990, 'T02 todo bueno es la tarifa de bueno');
+eq(A.tarifaLote(0, 0, 100), 4400, 'T03 todo desarme es la tarifa de desarme');
+eq(A.tarifaLote(100, 0, 0, { pB: 1500 }), 1500, 'T04 usa los parametros de la hoja, no los de omision');
+eq(A.tarifaLote(0, 0, 0), 0, 'T05 sin mezcla no hay tarifa');
+
+/* ---- unidades por calidad ---------------------------------------------- */
+eq(A.unidades({ cant: 100, b: 50, ub: 47 }, 'b'), 47, 'U01 prefiere las unidades guardadas');
+eq(A.unidades({ cant: 100, b: 50 }, 'b'), 50, 'U02 registro viejo: las reconstruye desde el porcentaje');
+eq(A.unidades({ cant: 80, r: 25 }, 'r'), 20, 'U03 reconstruye con la cantidad del lote');
+eq(A.unidades({ cant: 100, ub: 0, b: 50 }, 'b'), 0, 'U04 cero guardado es cero, no un faltante');
+eq(A.unidades(null, 'b'), 0, 'U05 tolera un movimiento vacio');
+
+/* ---- inspeccion --------------------------------------------------------- */
+t(A.esInspeccionado({ tipo: 'compra' }), 'I01 una compra sin marca esta inspeccionada');
+t(!A.esInspeccionado({ tipo: 'compra', pend: true }), 'I02 marcada pendiente no lo esta');
+t(!A.esInspeccionado({ tipo: 'venta' }), 'I03 una venta nunca se inspecciona');
+eq(A.fechaInspeccion({ fecha: '2026-01-10' }), '2026-01-10', 'I04 sin fecha propia, el dia de llegada');
+eq(A.fechaInspeccion({ fecha: '2026-01-10', fi: '2026-01-15' }), '2026-01-15', 'I05 la fecha anotada manda');
+
+/* ---- EL CASO DE REFERENCIA, calculado a mano --------------------------- */
+// 10-ene  compra 100 con mezcla 50/30/20 -> tarifa 1.975 · valor 197.500 · saldo 100
+// 20-ene  compra 100 todo bueno          -> tarifa   990 · valor 296.500 · saldo 200
+//                                           ponderada = 296.500/200 = 1.482,5
+// 25-ene  venta 50 a la ponderada vigente -> sale 50*1.482,5 = 74.125
+//                                           valor 222.375 · saldo 150 · 222.375/150 = 1.482,5
+//                                           total neto = 50*(1.800+1.482,5) = 164.125
+const MOVS = [
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 50, r: 30, d: 20 },
+  { id: 2, tipo: 'compra', fecha: '2026-01-20', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 3, tipo: 'venta', fecha: '2026-01-25', cant: 50 },
+];
+const R = A.calc(MOVS);
+eq(R.rows.length, 3, 'C01 tres movimientos, tres eventos');
+eq(R.saldoI, 150, 'C02 saldo inspeccionado');
+eq(R.saldoP, 0, 'C03 nada por inspeccionar');
+eq(R.saldo, 150, 'C04 saldo total');
+eq(R.tVig, 1482.5, 'C05 tarifa ponderada vigente');
+eq(R.compr, 200, 'C06 pallets comprados');
+eq(R.nC, 2, 'C07 dos compras');
+eq(R.vend, 50, 'C08 pallets vendidos');
+eq(R.nV, 1, 'C09 una venta');
+eq(R.fact, 164125, 'C10 facturado neto');
+ig(R.errores, [], 'C11 sin ventas sobregiradas');
+eq(R.rows[0].tLote, 1975, 'C12 la tarifa del primer lote');
+eq(R.rows[1].tLote, 990, 'C13 la tarifa del segundo lote');
+eq(R.rows[2].tVenta, 1482.5, 'C14 la venta sale a la ponderada, no a la del lote');
+eq(R.rows[2].totalNeto, 164125, 'C15 total neto de la venta');
+eq(R.rows[2].precio, 3282.5, 'C16 precio unitario = compra + ponderada');
+// La venta descuenta FIFO: los 50 salen del lote mas antiguo.
+ig(R.lotes.map(l => [l.id, l.rest]), [[1, 50], [2, 100]], 'C17 descuento FIFO por lote');
+eq(R.inspSaldo.length, 2, 'C18 los dos lotes conservan saldo');
+ig(R.pend, [], 'C19 ningun lote queda por inspeccionar');
+
+/* ---- los netos de venta van al peso y la columna suma el total ---------- */
+// 250 pallets a 3.498,75 dan 874.687,5. Si se guarda con decimales, la suma de
+// la columna y el total de la tarjeta difieren en un peso, y eso basta para que
+// el area deje de creerle a la pantalla.
+const RN = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-10-06', cant: 420, b: 50, r: 30, d: 20 },
+  { id: 2, tipo: 'compra', fecha: '2026-10-21', cant: 300, b: 80, r: 15, d: 5 },
+  { id: 3, tipo: 'venta',  fecha: '2026-11-04', cant: 250 },
+  { id: 4, tipo: 'venta',  fecha: '2026-11-20', cant: 111 },
+]);
+eq(RN.rows[2].totalNeto, 874688, 'C23 el neto de la venta queda al peso');
+t(RN.rows.filter(x => x.k === 'venta').every(x => Number.isInteger(x.totalNeto)),
+  'C24 TODA venta queda en pesos enteros');
+eq(RN.fact, RN.rows.filter(x => x.k === 'venta').reduce((a, x) => a + x.totalNeto, 0),
+   'C25 el total facturado ES la suma de la columna, sin diferencia de redondeo');
+t(Number.isInteger(RN.fact), 'C26 y es un entero');
+
+/* ---- un lote pendiente no mueve la tarifa ------------------------------- */
+const RP = A.calc(MOVS.concat([
+  { id: 4, tipo: 'compra', fecha: '2026-02-01', cant: 40, b: 0, r: 0, d: 100, pend: true }
+]));
+eq(RP.saldoP, 40, 'D01 el lote pendiente entra al saldo por inspeccionar');
+eq(RP.saldoI, 150, 'D02 no entra al saldo inspeccionado');
+eq(RP.tVig, 1482.5, 'D03 LA TARIFA NO SE MUEVE: todavia no se sabe como vienen');
+eq(RP.pend.length, 1, 'D04 aparece en la lista de pendientes');
+eq(RP.pend[0].rest, 40, 'D05 con su cantidad completa');
+eq(RP.pend[0].tLote, null, 'D06 un lote sin inspeccionar no tiene tarifa');
+
+/* ---- inspeccion en fecha posterior -------------------------------------- */
+// Llega el 10 y se inspecciona el 15: son DOS eventos, pero UNA sola compra.
+const RD = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0, fi: '2026-01-15' }
+]);
+eq(RD.rows.length, 2, 'E01 recepcion e inspeccion son dos eventos');
+ig(RD.rows.map(x => x.k), ['rec', 'insp'], 'E02 primero la recepcion');
+eq(RD.compr, 100, 'E03 LOS PALLETS SE CUENTAN UNA VEZ, no dos');
+eq(RD.nC, 1, 'E04 y la compra tambien');
+eq(RD.rows[0].sP, 100, 'E05 tras la recepcion esta por inspeccionar');
+eq(RD.rows[1].sP, 0, 'E06 tras la inspeccion sale de ahi');
+eq(RD.rows[1].sI, 100, 'E07 y entra al saldo inspeccionado');
+eq(RD.tVig, 990, 'E08 recien ahi pondera');
+
+/* ---- orden dentro de un mismo dia --------------------------------------- */
+// La venta tiene id MENOR que la compra: si el orden fuera por id, se vende
+// contra un saldo que todavia no existe.
+const RO = A.calc([
+  { id: 1, tipo: 'venta', fecha: '2026-01-10', cant: 50 },
+  { id: 2, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0 },
+]);
+ig(RO.rows.map(x => x.k), ['ci', 'venta'], 'F01 la compra del dia va antes que la venta');
+ig(RO.errores, [], 'F02 y por eso la venta NO queda sobregirada');
+eq(RO.saldoI, 50, 'F03 queda el saldo correcto');
+
+/* ---- venta sobre un saldo que no alcanza -------------------------------- */
+const RE = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10, b: 100, r: 0, d: 0 },
+  { id: 2, tipo: 'venta', fecha: '2026-01-20', cant: 30 },
+]);
+ig(RE.errores, [2], 'G01 marca la venta que excede el saldo');
+eq(RE.saldoI, 0, 'G02 el saldo no se va a negativo');
+eq(RE.vend, 30, 'G03 pero la venta se registra como la ingresaron');
+
+/* ---- saldo agotado: se reinicia la ponderacion -------------------------- */
+const RZ = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 2, tipo: 'venta', fecha: '2026-01-20', cant: 100 },
+  { id: 3, tipo: 'compra', fecha: '2026-02-01', cant: 100, b: 0, r: 0, d: 100 },
+]);
+eq(RZ.saldoI, 100, 'H01 el saldo es solo el lote nuevo');
+eq(RZ.tVig, 4400, 'H02 LA PONDERACION SE REINICIA: no arrastra los 990 del ciclo anterior');
+const RZ2 = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 2, tipo: 'venta', fecha: '2026-01-20', cant: 100 },
+]);
+eq(RZ2.saldoI, 0, 'H03 sin saldo tras vender todo');
+eq(RZ2.tVig, 990, 'H04 pero conserva la ultima tarifa conocida para mostrarla');
+
+/* ---- orden de recepcion e inspeccion en el MISMO dia -------------------- */
+// Lote 1 llega el 05 y se inspecciona el 10. Lote 2 llega el 10 y queda
+// pendiente. Ese dia hay una recepcion y una inspeccion: primero lo que entra.
+const RM = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-05', cant: 60, b: 100, r: 0, d: 0, fi: '2026-01-10' },
+  { id: 2, tipo: 'compra', fecha: '2026-01-10', cant: 40, b: 0, r: 0, d: 100, pend: true },
+]);
+ig(RM.rows.map(x => x.k), ['rec', 'rec', 'insp'], 'F04 la recepcion del dia va antes que la inspeccion');
+ig(RM.rows.map(x => x.sP), [60, 100, 40], 'F05 y el saldo por inspeccionar lo refleja');
+
+/* ---- dos movimientos iguales el mismo dia: desempata el id -------------- */
+// El de tarifa mas alta tiene id menor: si el desempate fuera al reves, la
+// ponderada de la primera fila seria otra.
+const RT = A.calc([
+  { id: 2, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 0, r: 0, d: 100 },
+]);
+ig(RT.rows.map(x => x.id), [1, 2], 'F06 a igual fecha y tipo, desempata el id ascendente');
+eq(RT.rows[0].tPond, 4400, 'F07 la primera fila pondera solo el primer lote');
+eq(RT.rows[1].tPond, 2695, 'F08 la segunda ya pondera los dos');
+
+/* ---- vender sin saldo: la tarifa vigente es cero, no la ultima ---------- */
+// Tras vaciar el saldo, una venta adicional no puede salir a la tarifa del
+// ciclo anterior: no hay pallets reparados que ponderar.
+const RV = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 2, tipo: 'venta', fecha: '2026-01-15', cant: 100 },
+  { id: 3, tipo: 'venta', fecha: '2026-01-20', cant: 10 },
+]);
+eq(RV.rows[2].tVenta, 0, 'G04 sin saldo la venta no arrastra la tarifa anterior');
+eq(RV.rows[2].totalNeto, 18000, 'G05 y su total es solo el precio de compra');
+ig(RV.errores, [3], 'G06 queda marcada como sobregirada');
+
+/* ---- un lote agotado sale del saldo por lote ---------------------------- */
+const RL = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 50, b: 100, r: 0, d: 0 },
+  { id: 2, tipo: 'compra', fecha: '2026-01-11', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 3, tipo: 'venta', fecha: '2026-01-20', cant: 50 },
+]);
+ig(RL.lotes.map(l => [l.id, l.rest]), [[1, 0], [2, 100]], 'C20 el primer lote queda en cero');
+ig(RL.inspSaldo.map(l => l.id), [2], 'C21 y SALE del detalle de saldo por lote');
+
+/* ---- los lotes se ordenan por fecha, no por como se ingresaron ---------- */
+const RF = A.calc([
+  { id: 2, tipo: 'compra', fecha: '2026-01-20', cant: 10, b: 100, r: 0, d: 0 },
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10, b: 100, r: 0, d: 0 },
+]);
+ig(RF.lotes.map(l => l.fecha), ['2026-01-10', '2026-01-20'], 'C22 los lotes salen en orden de fecha');
+
+/* ---- el reinicio del saldo limpia el residuo de punto flotante ---------- */
+// Dos lotes de mezcla fea se vacian de una sola venta. La resta deja un
+// residuo del orden de 1e-13 en el valor acumulado. SIN el reinicio ese
+// residuo se arrastra al ciclo siguiente y la tarifa del lote nuevo, que
+// deberia ser 2.117,8 exactos ((62*990+7*2000+31*4400)/100), sale 2.117,7999...
+// Caso encontrado barriendo 200.000 escenarios al azar contra la version sin
+// reinicio: difieren 659, todos por esto.
+const RR = A.calc([
+  { id: 1, tipo: 'compra', fecha: '2026-01-04', cant: 17, b: 22, r: 71, d: 7 },
+  { id: 2, tipo: 'compra', fecha: '2026-01-09', cant: 34, b: 9, r: 80, d: 11 },
+  { id: 3, tipo: 'venta', fecha: '2026-01-10', cant: 163 },
+  { id: 4, tipo: 'compra', fecha: '2026-01-13', cant: 96, b: 62, r: 7, d: 31 },
+]);
+eq(RR.tVig, 2117.8, 'H05 el ciclo nuevo arranca limpio, sin residuo arrastrado');
+eq(RR.rows[3].precio, 3917.8, 'H06 y el precio sugerido queda en un numero redondo');
+
+/* ---- entradas degeneradas ----------------------------------------------- */
+eq(A.calc(null).saldo, 0, 'J01 tolera lista vacia');
+eq(A.calc([null, undefined]).rows.length, 0, 'J02 tolera huecos en la lista');
+eq(A.calc([]).tVig, 0, 'J03 sin movimientos no hay tarifa');
+
+/* ---- reparto entero de la mezcla por calidad ---------------------------- */
+// El caso real que lo motivo: saldo 130 con mezcla 69,55 / 36,725 / 23,725.
+// Redondeando cada parte por separado daba 70 + 37 + 24 = 131.
+ig(A.repartirEnteros([69.55, 36.725, 23.725], 130), [69, 37, 24], 'Z01 las partes suman el total');
+eq(A.repartirEnteros([69.55, 36.725, 23.725], 130).reduce((a, b) => a + b, 0), 130,
+   'Z02 y eso es justamente lo que hay que garantizar');
+ig(A.repartirEnteros([1, 1, 1], 100), [34, 33, 33], 'Z03 un total que no divide parejo');
+eq(A.repartirEnteros([1, 1, 1], 100).reduce((a, b) => a + b, 0), 100, 'Z04 tambien suma exacto');
+ig(A.repartirEnteros([50, 30, 20], 100), [50, 30, 20], 'Z05 si ya son enteros no los mueve');
+ig(A.repartirEnteros([0, 0, 130], 130), [0, 0, 130], 'Z06 una sola calidad se lleva todo');
+ig(A.repartirEnteros([1, 2, 3], 0), [0, 0, 0], 'Z07 sin total no reparte nada');
+ig(A.repartirEnteros([0, 0, 0], 50), [0, 0, 0], 'Z08 sin partes tampoco');
+ig(A.repartirEnteros(null, 50), [], 'Z09 tolera entrada vacia');
+ig(A.repartirEnteros([-5, 10], 10), [0, 10], 'Z10 un negativo no resta del reparto');
+// A igual fraccion gana la primera, para que dos corridas iguales repartan igual.
+ig(A.repartirEnteros([1.5, 1.5, 1], 4), [2, 1, 1], 'Z11 desempate estable por posicion');
+ig(A.repartirEnteros([69.55, 36.725, 23.725], 130), A.repartirEnteros([69.55, 36.725, 23.725], 130),
+   'Z12 dos corridas iguales dan lo mismo');
+
+/* ---- fechas ------------------------------------------------------------- */
+eq(A.sumaDias('2026-01-10', 30), '2026-02-09', 'K01 treinta dias cruzan el mes');
+eq(A.sumaDias('2026-12-20', 30), '2027-01-19', 'K02 y el año');
+eq(A.sumaDias('2024-02-20', 10), '2024-03-01', 'K03 respeta el año bisiesto');
+eq(A.sumaDias('2026-01-10', 0), '2026-01-10', 'K04 cero dias es el mismo dia');
+eq(A.sumaDias('ayer', 30), '', 'K05 fecha invalida devuelve vacio, no una fecha inventada');
+eq(A.difDias('2026-02-09', '2026-01-10'), 30, 'K06 diferencia en dias');
+eq(A.difDias('2026-01-10', '2026-02-09'), -30, 'K07 al reves da negativo');
+eq(A.difDias('2026-01-10', '2026-01-10'), 0, 'K08 el mismo dia da cero');
+eq(A.difDias('ayer', '2026-01-10'), null, 'K09 fecha invalida devuelve null, no NaN');
+
+/* ---- cuentas por pagar y por cobrar ------------------------------------- */
+// compra de 100 a $1.800 -> neto 180.000 · con IVA 19% -> 214.200
+// venta neta 164.125     -> con IVA 19% -> 195.308,75
+const HOJA = { id: 1, nombre: 'TRENDY', params: Object.assign({}, A.DEF), movs: MOVS };
+const EV = A.eventosPago(HOJA);
+eq(EV.length, 3, 'L01 un evento de caja por movimiento');
+ig(EV.map(e => e.tipo), ['pago', 'pago', 'cobro'], 'L02 las compras se pagan y las ventas se cobran');
+eq(EV[0].vence, '2026-02-09', 'L03 vencimiento del pago a 30 dias');
+eq(EV[2].vence, '2026-02-24', 'L04 vencimiento del cobro a 30 dias');
+eq(EV[0].neto, 180000, 'L05 neto del pago al precio de compra');
+eq(EV[0].total, 214200, 'L06 total del pago con IVA');
+eq(EV[2].neto, 164125, 'L07 neto del cobro a la tarifa de esa venta');
+eq(EV[2].total, 195309, 'L08 total del cobro con IVA, redondeado al peso');
+t(Number.isInteger(EV[0].total) && Number.isInteger(EV[2].total),
+  'L08b TODO monto es un entero de pesos: asi las sumas cuadran en pantalla');
+eq(EV[2].unit, 3282.5, 'L09 unitario del cobro');
+eq(EV[0].cli, 'TRENDY', 'L10 cada evento sabe de quien es');
+eq(A.eventosPago(null).length, 0, 'L11 tolera una hoja invalida');
+// Un plazo propio de la hoja manda sobre el de omision.
+eq(A.eventosPago({ id: 1, nombre: 'X', params: { dPV: 60 }, movs: MOVS })[2].vence,
+   '2026-03-26', 'L12 usa el plazo de venta de la hoja');
+
+/* ---- plazos distintos para comprar y para vender ------------------------ */
+// Con los dos plazos en 30 no se nota si se confunden. Aca son 15 y 45.
+const EV2 = A.eventosPago({ id: 9, nombre: 'PLAZOS', params: { dPC: 15, dPV: 45 }, movs: MOVS });
+eq(EV2[0].vence, '2026-01-25', 'L13 la compra vence al plazo de COMPRA');
+eq(EV2[0].plazo, 15, 'L14 y lo reporta');
+eq(EV2[2].vence, '2026-03-11', 'L15 la venta vence al plazo de VENTA');
+eq(EV2[2].plazo, 45, 'L16 y lo reporta');
+
+/* ---- flujo de caja ------------------------------------------------------ */
+// Al 20-feb-2026: los dos pagos ya vencieron, el cobro vence en 4 dias.
+const F = A.flujo([HOJA], '2026-02-20', '2026-02-20');
+eq(F.nP, 2, 'M01 dos pagos pendientes');
+eq(F.nC, 1, 'M02 un cobro pendiente');
+eq(F.pPend, 428400, 'M03 total por pagar');
+eq(F.cPend, 195309, 'M04 total por cobrar');
+eq(F.pVenc, 428400, 'M05 los dos pagos estan vencidos');
+eq(F.cVenc, 0, 'M06 el cobro todavia no vence');
+eq(F.neto, -233091, 'M07 saldo neto');
+ig(F.ev.map(e => e.tipo), ['pago', 'pago', 'cobro'], 'M08 ordenado por vencimiento');
+ig(F.ev.map(e => e.dias), [-11, -1, 4], 'M09 dias contra la fecha de referencia');
+// El acumulado muestra el peor momento de caja, no el mejor.
+ig(F.ev.map(e => e.acum), [-214200, -428400, -233091], 'M10 acumulado de caja');
+// Mismo dia de vencimiento: el pago va antes que el cobro.
+const FO = A.flujo([{ id: 1, nombre: 'X', params: A.DEF, movs: [
+  { id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 100, b: 100, r: 0, d: 0 },
+  { id: 2, tipo: 'venta', fecha: '2026-01-10', cant: 50 },
+] }], '2026-02-09', '2026-02-09');
+ig(FO.ev.map(e => e.tipo), ['pago', 'cobro'], 'M11 a igual vencimiento, primero lo que sale');
+
+/* ---- el flujo mezcla las hojas y ordena por vencimiento ----------------- */
+// La segunda hoja se agrega despues pero su compra vence ANTES que todo lo de
+// la primera: si no se ordenara, quedaria al final.
+const H3 = { id: 3, nombre: 'ANTES', params: A.DEF, movs: [
+  { id: 1, tipo: 'compra', fecha: '2025-12-01', cant: 10, b: 100, r: 0, d: 0 }
+] };
+const FM = A.flujo([HOJA, H3], '2026-02-20', '2026-02-20');
+ig(FM.ev.map(e => e.vence),
+   ['2025-12-31', '2026-02-09', '2026-02-19', '2026-02-24'],
+   'M12 los eventos de las dos hojas salen ordenados por vencimiento');
+ig(FM.ev.map(e => e.cli), ['ANTES', 'TRENDY', 'TRENDY', 'TRENDY'], 'M13 cada uno conserva su hoja');
+
+/* ---- la suma por cliente cuadra con el total ---------------------------- */
+// Es la propiedad que decide si alguien le cree a la pantalla: la fila de cada
+// cliente y la tarjeta del total tienen que dar lo mismo, al peso.
+const HOJAS3 = [HOJA, H3, { id: 4, nombre: 'TERCERO', params: { pC: 1750, pI: 19, dPV: 60 }, movs: [
+  { id: 1, tipo: 'compra', fecha: '2026-11-07', cant: 333, b: 37, r: 41, d: 22 },
+  { id: 2, tipo: 'venta',  fecha: '2026-11-29', cant: 177 }
+] }];
+const FT = A.flujo(HOJAS3, '2026-12-20', '2026-12-20');
+const porCli = HOJAS3.map(s => A.flujo([s], '2026-12-20', '2026-12-20'));
+eq(porCli.reduce((a, g) => a + g.pPend, 0), FT.pPend, 'M14 por pagar: la suma por cliente da el total');
+eq(porCli.reduce((a, g) => a + g.cPend, 0), FT.cPend, 'M15 por cobrar: idem');
+eq(porCli.reduce((a, g) => a + g.neto, 0), FT.neto, 'M16 y el saldo neto tambien, al peso');
+t(porCli.every(g => g.ev.every(e => Number.isInteger(e.total) && Number.isInteger(e.neto))),
+  'M17 ningun documento queda con decimales');
+
+/* ---- lo ya pagado sale del pendiente ------------------------------------ */
+const MOVS_PAG = MOVS.map(m => m.id === 1 ? Object.assign({}, m, { pag: true, fPag: '2026-02-05' }) : m);
+const FP = A.flujo([{ id: 1, nombre: 'TRENDY', params: A.DEF, movs: MOVS_PAG }], '2026-02-20', '2026-02-20');
+eq(FP.pHecho, 214200, 'N01 lo pagado se contabiliza aparte');
+eq(FP.pPend, 214200, 'N02 y sale del pendiente');
+eq(FP.nP, 1, 'N03 queda un solo pago pendiente');
+eq(FP.ev[0].acum, null, 'N04 lo pagado no entra al acumulado de caja');
+eq(FP.pagos, 428400, 'N05 el total comprometido no cambia');
+
+/* ---- saldo a una fecha de corte ----------------------------------------- */
+// Al 15-ene solo existia la primera compra.
+const FC = A.flujo([HOJA], '2026-01-15', '2026-02-20');
+eq(FC.pCorte, 214200, 'O01 al corte solo pesa lo que ya existia');
+eq(FC.cCorte, 0, 'O02 la venta del 25-ene no existia al 15-ene');
+eq(FC.netoCorte, -214200, 'O03 neto al corte');
+eq(FC.pCorteV, 0, 'O04 al 15-ene ese pago todavia no vencia');
+eq(FC.corte, '2026-01-15', 'O05 devuelve el corte que se uso');
+// Pagado el 5-feb: al 1-feb seguia abierto; al 28-feb ya no.
+const HP = { id: 1, nombre: 'TRENDY', params: A.DEF, movs: MOVS_PAG };
+eq(A.flujo([HP], '2026-02-01', '2026-02-20').ev.find(e => e.id === 1).pendCorte, true,
+   'O06 al 1-feb ese pago seguia abierto');
+eq(A.flujo([HP], '2026-02-28', '2026-02-20').ev.find(e => e.id === 1).pendCorte, false,
+   'O07 al 28-feb ya estaba pagado');
+
+/* ---- resumen de varias hojas -------------------------------------------- */
+const H2 = { id: 2, nombre: 'OTRO', params: Object.assign({}, A.DEF, { pC: 2000 }), movs: [
+  { id: 1, tipo: 'compra', fecha: '2026-01-05', cant: 50, b: 100, r: 0, d: 0 }
+] };
+const D = A.datosResumen([HOJA, H2]);
+eq(D.length, 2, 'Q01 una fila por hoja');
+eq(D[0].pv, 3282.5, 'Q02 precio de venta sugerido de la primera hoja');
+eq(D[1].pv, 2990, 'Q03 y de la segunda, con SU precio de compra');
+eq(D[0].ult, '2026-01-25', 'Q04 fecha del ultimo movimiento');
+const TT = A.totalesResumen(D);
+eq(TT.saldoI, 200, 'Q05 saldo inspeccionado consolidado');
+eq(TT.compr, 250, 'Q06 pallets comprados consolidados');
+// 200 pallets a 1.800 (hoja 1) + 50 a 2.000 (hoja 2) = 360.000 + 100.000
+eq(TT.comprV, 460000, 'Q07 EL VALOR DE COMPRA USA EL PRECIO DE CADA HOJA, no uno solo');
+eq(TT.fact, 164125, 'Q08 facturado consolidado');
+eq(A.datosResumen([HOJA, null, { mal: 1 }]).length, 1, 'Q09 descarta hojas invalidas');
+ig(A.totalesResumen(null), { saldoI: 0, saldoP: 0, compr: 0, comprV: 0, vend: 0, fact: 0 },
+   'Q10 tolera resumen vacio');
+
+/* ---- nombres de hoja ---------------------------------------------------- */
+const HS = [{ id: 1, nombre: 'Trendy' }, { id: 2, nombre: 'Punto Azul' }];
+t(!A.nombreLibre(HS, 'Trendy'), 'S01 no acepta un nombre repetido');
+t(!A.nombreLibre(HS, '  trendy '), 'S02 ni con otra caja ni con espacios alrededor');
+t(A.nombreLibre(HS, 'Trendy', 1), 'S03 la propia hoja no choca consigo misma al renombrar');
+t(A.nombreLibre(HS, 'Nuevo'), 'S04 acepta uno distinto');
+t(!A.nombreLibre(HS, '   '), 'S05 no acepta un nombre en blanco');
+t(!A.nombreLibre(HS, ''), 'S06 ni vacio');
+
+console.log('\n' + ok + ' ok · ' + mal + ' fallas');
+process.exit(mal ? 1 : 0);

@@ -966,7 +966,7 @@ function tabla(el, cols, filas, fila, vacio, alClic, orden) {
    fila del agregado ya resolvió qué grafías son el mismo cliente; mandar el
    nombre suelto haría que el detalle y el total no cuadren, y entonces no se
    le cree a ninguno de los dos. */
-var MFILAS = [], MCLI = '';
+var MFILAS = [], MCLI = '', MGRAFIAS = [];
 var CUBOS = [['pendiente', 'pendiente'], ['confirmada', 'confirmado'],
               ['anulada', 'anulado'], ['reversada', 'reversado'],
               ['otro', 'otro estado'], ['sin-etapa', 'sin etapa']];
@@ -1000,6 +1000,9 @@ async function abrirCliente(f, conceptoPedido) {
   if (!sel.length) return;
   var concepto = conceptoPedido || conceptoDelDetalle(f, sel);
   MFILAS = []; MCLI = f.cliente;
+  // Las grafías exactas de la fila: con ellas se pide el detalle y con ellas
+  // se baja el archivo, para que los dos cuadren con el agregado.
+  MGRAFIAS = (f.grafias || [f.cliente]).slice();
   $('m-t').textContent = f.cliente;
   pintarSwitchDetalle(f, sel, concepto);
   $('m-sub').textContent = 'leyendo\u2026';
@@ -1013,7 +1016,7 @@ async function abrirCliente(f, conceptoPedido) {
     var u = '/api/detalle-cliente?desde=' + encodeURIComponent(S.datos.desde) +
             '&hasta=' + encodeURIComponent(S.datos.hasta) +
             '&concepto=' + encodeURIComponent(concepto) +
-            '&grafias=' + encodeURIComponent((f.grafias || [f.cliente]).join('|'));
+            '&grafias=' + encodeURIComponent(MGRAFIAS.join('|'));
     var r = await fetch(u, { headers: { Accept: 'application/json' }, cache: 'no-store' });
     var j = await r.json();
     if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
@@ -1105,25 +1108,112 @@ function chip(x) {
   return s;
 }
 
-$('m-csv').addEventListener('click', function () {
-  if (!MFILAS.length) { decirModal('No hay filas que bajar.', 'ojo'); return; }
-  var cab = ['requerida', 'pedido', 'cita', 'estado', 'etapa', 'despachado',
-             'confirmado', 'pendiente', 'confirmado_el', 'destino'];
-  var lineas = [cab.join(';')];
-  MFILAS.forEach(function (x) {
-    lineas.push([x.fechaRequerida, x.folio, x.cita, x.estado, x.etapa, x.despachada,
-                 x.confirmada, x.pendiente, String(x.fechaConfirmacion || '').slice(0, 10),
-                 x.bodegaDestino]
-      .map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[;\r\n]/g, ' '); })
-      .join(';'));
+/* ── bajar el detalle completo de un cliente ─────────────────────────────
+   Lo que se ve en el diálogo es UN concepto y hasta 4.000 filas, porque una
+   tabla más larga no se puede mirar. Lo que se BAJA es otra cosa: el archivo
+   se abre en Excel para analizar, así que lleva TODOS los conceptos marcados
+   y todas las filas del período.
+
+   DOS COSAS QUE HAY QUE RESOLVER Y NO SE VEN:
+   · El endpoint no acepta más de 400 días por consulta, y el período por
+     omisión son más de mil. Se trocea acá y se arma UN solo archivo: pedirle
+     al área que baje tres y los pegue es trabajo que la pantalla puede hacer.
+   · El recorte por tope es silencioso. Se pide con `tope` alto y, si aun así
+     alguna llamada vuelve recortada, el archivo NO sale callado: se avisa. */
+var TRAMO_DIAS = 390;          // bajo los 400 del endpoint, con holgura
+var TOPE_DESCARGA = 60000;     // el techo que acepta el endpoint
+
+function tramos(desde, hasta, dias) {
+  var out = [];
+  if (!desde || !hasta || desde > hasta) return out;
+  var ini = desde;
+  while (ini <= hasta) {
+    var fin = sumarDias(ini, dias - 1);
+    if (fin > hasta) fin = hasta;
+    out.push({ desde: ini, hasta: fin });
+    ini = sumarDias(fin, 1);
+  }
+  return out;
+}
+function sumarDias(iso, n) {
+  var p = String(iso).split('-');
+  var d = new Date(Date.UTC(+p[0], (+p[1]) - 1, +p[2]));
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+var CAB_DET = ['cliente', 'concepto', 'requerida', 'pedido', 'cita', 'estado', 'etapa',
+               'solicitado', 'despachado', 'confirmado', 'pendiente',
+               'despachado_el', 'confirmado_el', 'bodega_origen', 'bodega_destino', 'documento'];
+
+function lineaDet(x, cliente) {
+  return [cliente, x.concepto || '', x.fechaRequerida, x.folio, x.cita, x.estado, x.etapa,
+          x.solicitada, x.despachada, x.confirmada, x.pendiente,
+          String(x.fechaDespacho || '').slice(0, 10),
+          String(x.fechaConfirmacion || '').slice(0, 10),
+          x.bodegaOrigen, x.bodegaDestino, x.documento]
+    .map(function (v) { return String(v === null || v === undefined ? '' : v).replace(/[;\r\n]/g, ' '); })
+    .join(';');
+}
+
+var MBAJANDO = false;
+$('m-csv').addEventListener('click', async function () {
+  if (MBAJANDO) return;
+  if (!MGRAFIAS.length) { decirModal('No hay cliente que bajar.', 'ojo'); return; }
+  var sel = combinado().seleccion;
+  if (!sel.length) { decirModal('No hay ningún concepto marcado.', 'ojo'); return; }
+
+  var ts = tramos(S.datos.desde, S.datos.hasta, TRAMO_DIAS);
+  var b = $('m-csv'), rotulo = b.textContent;
+  MBAJANDO = true; b.disabled = true;
+  var filas = [], cortadas = false, fallo = null;
+  try {
+    for (var i = 0; i < ts.length; i++) {
+      b.textContent = ts.length > 1 ? 'Bajando… ' + (i + 1) + '/' + ts.length : 'Bajando…';
+      var u = '/api/detalle-cliente?desde=' + encodeURIComponent(ts[i].desde) +
+              '&hasta=' + encodeURIComponent(ts[i].hasta) +
+              '&conceptos=' + encodeURIComponent(sel.join(',')) +
+              '&tope=' + TOPE_DESCARGA +
+              '&grafias=' + encodeURIComponent(MGRAFIAS.join('|'));
+      var r = await fetch(u, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      var j = await r.json();
+      if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+      if (j.recortado) cortadas = true;
+      (j.filas || []).forEach(function (x) { filas.push(x); });
+    }
+  } catch (e) { fallo = (e && e.message) || String(e); }
+  MBAJANDO = false; b.disabled = false; b.textContent = rotulo;
+
+  if (fallo) { decirModal('No se pudo bajar el detalle (' + fallo + ').', 'err'); return; }
+  if (!filas.length) { decirModal('No hay filas que bajar en este período.', 'ojo'); return; }
+
+  // De la más nueva a la más vieja, como la tabla: los tramos vienen por
+  // separado y pegarlos sin ordenar dejaría el archivo en bloques.
+  filas.sort(function (a, b2) {
+    return String(b2.fechaRequerida).localeCompare(String(a.fechaRequerida)) ||
+           String(b2.folio).localeCompare(String(a.folio));
   });
-  var b = new Blob(['\ufeff' + lineas.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+
+  var lineas = [CAB_DET.join(';')];
+  filas.forEach(function (x) { lineas.push(lineaDet(x, MCLI)); });
+  var blob = new Blob(['\ufeff' + lineas.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
   var a = document.createElement('a');
-  a.href = URL.createObjectURL(b);
+  a.href = URL.createObjectURL(blob);
   a.download = 'detalle-' + MCLI.replace(/[^A-Za-z0-9]+/g, '-') + '-' +
                S.datos.desde + '-a-' + S.datos.hasta + '.csv';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+
+  // UN ARCHIVO RECORTADO EN SILENCIO ES PEOR QUE NO BAJARLO: alguien analiza
+  // sobre una parte creyendo que la tiene entera.
+  if (cortadas) {
+    decirModal('El archivo quedó RECORTADO: alguna parte del período superó las ' +
+      num(TOPE_DESCARGA) + ' filas por consulta. Baja por tramos más cortos ' +
+      'para tenerlo completo.', 'err');
+  } else {
+    decirModal('Bajaron ' + num(filas.length) + ' documento(s) de ' +
+      V.rotulo(sel, disponibles()) + (ts.length > 1 ? ' en ' + ts.length + ' tramos' : '') + '.', 'ok');
+  }
 });
 
 /* ── bajar ──────────────────────────────────────────────────────────────── */

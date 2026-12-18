@@ -58,12 +58,36 @@ function nombreDe(fila, concepto) {
 
 /* ── armar el detalle ───────────────────────────────────────────────────────
    `filas` son operaciones en contrato RDT tal como las sirve el cold store.
-   `opciones`: { concepto, grafias: [...], q: '...' }
+   `opciones`: { concepto | conceptos: [...], grafias: [...], q: '...' }
    Devuelve las filas del cliente, ordenadas de la más nueva a la más vieja,
-   con su cubo de estado, más un resumen por cubo. */
+   con su cubo de estado, más un resumen por cubo.
+
+   VARIOS CONCEPTOS EN UNA PASADA (18-dic-2026). La pantalla baja el detalle
+   completo de un cliente para analizarlo, y pedirlo concepto por concepto
+   significaba releer los mismos blobs del cold store una vez por concepto.
+   Con cuatro conceptos y un histórico troceado en tres tramos eran doce
+   lecturas de 400 días donde bastan tres.
+
+   EL LADO SE RESUELVE POR LA FILA, no por lo pedido: en emisiones el cliente
+   es el destino y en los demás el origen, así que con varios conceptos hay
+   que mirar el concepto DE CADA FILA o se filtra por el lado equivocado. */
+function listaConceptos(o) {
+  const pedidos = Array.isArray(o.conceptos) && o.conceptos.length
+    ? o.conceptos
+    : [o.concepto];
+  const out = [];
+  pedidos.forEach(function (c) {
+    if (hist.CONCEPTOS.indexOf(c) >= 0 && out.indexOf(c) < 0) out.push(c);
+  });
+  return out.length ? out : ['transferencias'];
+}
+
 function detalle(filas, opciones) {
   const o = opciones || {};
-  const concepto = hist.CONCEPTOS.indexOf(o.concepto) >= 0 ? o.concepto : 'transferencias';
+  const conceptos = listaConceptos(o);
+  const quiero = Object.create(null);
+  conceptos.forEach(function (c) { quiero[c] = 1; });
+  const concepto = conceptos[0];
   const exactas = Object.create(null);
   (o.grafias || []).forEach(function (g) {
     const n = hist.norm(g);
@@ -80,8 +104,9 @@ function detalle(filas, opciones) {
   const out = [];
   (sinCliente ? [] : (filas || [])).forEach(function (f) {
     if (!f) return;
-    if (mov.conceptoDe(f.operacion) !== concepto) return;
-    const nombre = nombreDe(f, concepto);
+    const c = mov.conceptoDe(f.operacion);
+    if (!quiero[c]) return;
+    const nombre = nombreDe(f, c);
     const n = hist.norm(nombre);
     if (!n) return;
     // Por grafías exactas cuando vienen; si no, por parecido.
@@ -90,6 +115,7 @@ function detalle(filas, opciones) {
       folio: f.nroPedido,
       formHeaderiD: f.formHeaderiD,
       cliente: nombre,
+      concepto: c,
       operacion: f.operacion,
       etapa: f.etapaOperacion,
       estado: cuboDe(f.etapaOperacion),
@@ -129,7 +155,10 @@ function detalle(filas, opciones) {
   });
 
   return {
+    // `concepto` se conserva para quien pide uno solo, que es como vino
+    // funcionando la pantalla; `conceptos` dice lo que realmente se filtró.
     concepto: concepto,
+    conceptos: conceptos,
     modo: hayExactas ? 'grafias' : 'parecido',
     total: out.length,
     filas: out,
@@ -137,4 +166,4 @@ function detalle(filas, opciones) {
   };
 }
 
-module.exports = { detalle, cuboDe, nombreDe, CUBOS };
+module.exports = { detalle, cuboDe, nombreDe, listaConceptos, CUBOS };

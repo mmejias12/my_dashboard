@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pallet verde · tarifa ponderada · REDTEC</title>
+<style>
+/* =========================================================================
+   Pallet verde · tarifa ponderada  (área comercial)
+
+   DE DÓNDE VIENE. El área comercial hizo `calculadora_pallets_clientes_v6.5`
+   y funcionaba bien. Lo que no servía para el m3link era el entorno: los datos
+   vivían en el localStorage de UN navegador, los avisos eran alert() del
+   navegador y la pantalla traía cabecera propia, que el workspace de pestañas
+   esconde. El motor de cálculo se conservó intacto en data/pallet-verde-nucleo.js.
+
+   Tokens y molde iguales a historico-clientes.html: una pantalla con paleta
+   propia se ve como injerto dentro del panel.
+
+   Color, con criterio y no por gusto:
+   · Las calidades del pallet (bueno / por reparar / desarme) son IDENTIDAD, no
+     magnitud ni estado, así que llevan tres tonos categóricos. NO usan el
+     verde/ámbar/rojo de estado aunque la tentación sea evidente: "por reparar"
+     no es una advertencia y "desarme" no es un error, son dos categorías de
+     inventario. Aqua / naranja / violeta son los mismos tres categóricos que
+     ya usa el desglose de historial, y pasan los seis chequeos en oscuro.
+   · Verde, ámbar y rojo quedan reservados para lo que SÍ es estado: pagado,
+     por vencer y vencido. Así un rojo en pantalla significa siempre "ojo con
+     esto" y nunca "esta es la categoría tres".
+   · El color nunca va solo: cada calidad tiene su columna numérica y su
+     leyenda, y cada estado de pago lleva etiqueta de texto.
+   ========================================================================= */
+:root{
+  color-scheme: dark;
+  --plane:#0A0C11; --surface:#12151C; --surface-2:#171B24; --surface-3:#1E2431;
+  --line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.05);
+  --text:#FFFFFF; --text-2:#AEB6C4; --muted:#79818F;
+  --brand:#E02B20;
+  --good:#0ca30c; --warning:#fab219; --critical:#d03b3b;
+
+  /* categóricos (identidad) · las tres calidades del pallet */
+  --cal-b:#199e70;   /* bueno        */
+  --cal-r:#d95926;   /* por reparar  */
+  --cal-d:#9085e9;   /* desarme      */
+
+  --r:12px;
+  --sans: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono: ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--plane);color:var(--text);font-family:var(--sans);font-size:13px;line-height:1.5}
+h1,h2,h3{margin:0;font-weight:600}
+a{color:inherit}
+
+/* Encabezado. La clase es `.top` y no `.topbar` a propósito: el workspace de
+   pestañas del panel inyecta `.topbar{display:none}` en la vista embebida, así
+   que una cabecera llamada `.topbar` desaparecería junto con sus controles. */
+.top{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:20}
+.logo{width:30px;height:30px;display:flex;align-items:center;justify-content:center;text-decoration:none;flex-shrink:0;border-radius:8px}
+.logo img{width:26px;height:26px;object-fit:contain;display:block}
+.top h1{font-size:15px}
+.sub{font-size:11px;color:var(--muted)}
+.crece{flex:1}
+.sello{font-size:10.5px;color:var(--muted);text-align:right;line-height:1.35;min-width:140px}
+.sello b{color:var(--text-2);font-weight:600}
+.sello.ok b{color:var(--good)}
+.sello.pend b{color:var(--warning)}
+.sello.err b{color:var(--critical)}
+
+/* Barra de contenido. TODO lo que sirve va aquí: es la regla de oro del repo
+   para las vistas que se abren dentro del workspace. */
+.barra{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--surface-2);position:sticky;top:55px;z-index:19}
+.seg{display:flex;background:var(--surface-3);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{appearance:none;background:transparent;border:0;color:var(--text-2);font:inherit;font-size:12px;padding:6px 13px;cursor:pointer;white-space:nowrap}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--brand);color:#fff;font-weight:600}
+.seg button:hover:not(.on){background:rgba(255,255,255,.05);color:var(--text)}
+
+.btn{appearance:none;background:var(--surface-3);border:1px solid var(--line);color:var(--text-2);font:inherit;font-size:12px;padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.07);color:var(--text)}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.btn.pri:hover{filter:brightness(1.1)}
+.btn.peligro{color:var(--critical);border-color:rgba(208,59,59,.4)}
+.btn.peligro:hover{background:rgba(208,59,59,.12)}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+.btn.mini{padding:3px 8px;font-size:11px}
+
+/* Fila de hojas. Scroll horizontal: con veinte clientes no cabe de otra forma. */
+.hojas{display:flex;gap:6px;overflow-x:auto;padding:8px 20px;border-bottom:1px solid var(--line);background:var(--surface-2);scrollbar-width:thin}
+.hoja{appearance:none;background:var(--surface-3);border:1px solid var(--line);color:var(--text-2);font:inherit;font-size:12px;padding:5px 11px;border-radius:999px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.hoja:hover{background:rgba(255,255,255,.07);color:var(--text)}
+.hoja.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.hoja .n{font-size:10px;background:rgba(0,0,0,.28);border-radius:999px;padding:1px 6px;font-weight:600}
+
+main{padding:0 20px 40px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px;margin-top:16px}
+.card h2{font-size:14px;margin-bottom:4px}
+.card .ayuda{font-size:11.5px;color:var(--muted);margin:0 0 14px}
+.fila{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
+.gr{display:grid;gap:14px}
+@media(min-width:900px){ .gr2{grid-template-columns:1fr 1fr} }
+
+/* Tarjetas de cifra. El número manda; la etiqueta es secundaria. */
+.cifras{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-top:16px}
+.cifra{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+.cifra .et{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.cifra .vl{font-size:21px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px;line-height:1.15}
+.cifra .pie{font-size:11px;color:var(--text-2);margin-top:3px}
+.cifra.acento{border-color:rgba(224,43,32,.45)}
+.cifra.bueno .vl{color:var(--good)}
+.cifra.malo .vl{color:var(--critical)}
+
+label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
+input,select{background:var(--surface-3);border:1px solid var(--line);color:var(--text);font:inherit;font-size:12.5px;padding:6px 9px;border-radius:8px;width:100%}
+input:focus,select:focus{outline:2px solid rgba(224,43,32,.5);outline-offset:-1px}
+input[type=checkbox]{width:auto}
+.campo{min-width:110px;flex:1}
+.campo.chico{max-width:120px}
+
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:7px 9px;border-bottom:1px solid var(--line-2);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:600;position:sticky;top:0;background:var(--surface-2);z-index:1}
+th.l,td.l{text-align:left}
+tbody tr:hover{background:rgba(255,255,255,.03)}
+tfoot td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;background:var(--surface-2)}
+.tabla-caja{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:12px}
+.mini{font-size:10.5px;color:var(--muted)}
+.vacio{padding:22px;text-align:center;color:var(--muted);font-size:12.5px}
+
+.pt{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.pt.b{background:var(--cal-b)} .pt.r{background:var(--cal-r)} .pt.d{background:var(--cal-d)}
+.leyenda{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--text-2);margin-top:10px}
+
+.tag{display:inline-block;font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--text-2)}
+.tag.ok{color:var(--good);border-color:rgba(12,163,12,.45)}
+.tag.pen{color:var(--warning);border-color:rgba(250,178,25,.45)}
+.tag.venc{color:var(--critical);border-color:rgba(208,59,59,.45)}
+.tag.cat{color:var(--cal-d);border-color:rgba(144,133,233,.45)}
+
+.aviso{display:flex;gap:10px;align-items:flex-start;background:rgba(250,178,25,.08);border:1px solid rgba(250,178,25,.35);border-radius:10px;padding:10px 13px;font-size:12px;color:var(--text-2);margin-top:14px}
+.aviso.malo{background:rgba(208,59,59,.08);border-color:rgba(208,59,59,.4)}
+.aviso b{color:var(--text)}
+
+/* Modal: reemplaza los 8 alert, 4 confirm y 1 prompt del original. Un alert()
+   dentro del iframe del workspace congela el panel entero. */
+.velo{position:fixed;inset:0;background:rgba(5,7,11,.72);display:none;align-items:center;justify-content:center;z-index:200;padding:20px}
+.velo.on{display:flex}
+.modal{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:440px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.modal h3{font-size:14px;margin-bottom:6px}
+.modal p{font-size:12.5px;color:var(--text-2);margin:0 0 14px;white-space:pre-wrap}
+.modal .acc{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+
+#reporte{display:none}
+@media print{
+  body{background:#fff;color:#000}
+  .top,.barra,.hojas,main,.velo{display:none!important}
+  #reporte{display:block}
+}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <a href="m3link_dashboard_dark.html" class="logo" title="Volver al panel M3LINK"><img src="data:image/png;base64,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" alt="REDTEC"></a>
+  <div>
+    <h1>Pallet verde · tarifa ponderada</h1>
+    <div class="sub">Una hoja por cliente / proveedor · cada compra se pondera con el saldo anterior; cada venta sale a la tarifa vigente</div>
+  </div>
+  <div class="crece"></div>
+  <div class="sello" id="estado">Cargando…</div>
+</div>
+
+<div class="barra">
+  <div class="seg" id="segVista">
+    <button type="button" data-v="hoja" class="on">Hoja</button>
+    <button type="button" data-v="resumen">Resumen</button>
+    <button type="button" data-v="pagos">Pagos y saldos</button>
+  </div>
+  <div class="crece"></div>
+  <div id="accEscritura" style="display:flex;gap:8px;flex-wrap:wrap">
+    <button type="button" class="btn pri" id="bAgregar">+ Cliente / proveedor</button>
+    <button type="button" class="btn" id="bRenombrar">Renombrar</button>
+    <button type="button" class="btn" id="bDuplicar">Nueva con estos parámetros</button>
+    <button type="button" class="btn peligro" id="bEliminar">Eliminar hoja</button>
+  </div>
+  <button type="button" class="btn" id="bImprimir">Imprimir</button>
+  <button type="button" class="btn" id="bCsv">CSV</button>
+  <button type="button" class="btn" id="bRespaldos">Respaldos</button>
+</div>
+
+<div class="hojas" id="hojas"></div>
+
+<main>
+
+  <!-- ====================== HOJA DE UN CLIENTE ====================== -->
+  <section id="vHoja">
+
+    <div id="sinHojas" class="card" style="display:none">
+      <h2>Todavía no hay ninguna hoja</h2>
+      <p class="ayuda">Cada cliente o proveedor lleva su propia hoja, con sus tarifas, su precio de compra y sus movimientos. Los cálculos no se mezclan entre hojas.</p>
+      <button type="button" class="btn pri" id="bPrimera">Crear la primera hoja</button>
+    </div>
+
+    <div id="cuerpoHoja">
+      <div class="gr gr2">
+        <div class="card">
+          <h2>Parámetros de esta hoja</h2>
+          <p class="ayuda">Las tarifas se aplican según la calidad con que llega cada pallet. El precio de compra y los plazos arman las cuentas por pagar y por cobrar.</p>
+          <div class="fila">
+            <div class="campo chico"><label for="pB"><span class="pt b"></span>Tarifa bueno</label><input id="pB" type="number" min="0" step="1"></div>
+            <div class="campo chico"><label for="pR"><span class="pt r"></span>Tarifa por reparar</label><input id="pR" type="number" min="0" step="1"></div>
+            <div class="campo chico"><label for="pD"><span class="pt d"></span>Tarifa desarme</label><input id="pD" type="number" min="0" step="1"></div>
+          </div>
+          <div class="fila" style="margin-top:12px">
+            <div class="campo chico"><label for="pC">Precio de compra</label><input id="pC" type="number" min="0" step="1"></div>
+            <div class="campo chico"><label for="pI">IVA %</label><input id="pI" type="number" min="0" step="1"></div>
+            <div class="campo chico"><label for="dPC">Pago compra (días)</label><input id="dPC" type="number" min="0" step="1"></div>
+            <div class="campo chico"><label for="dPV">Pago venta (días)</label><input id="dPV" type="number" min="0" step="1"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 id="tMov">Nuevo movimiento</h2>
+          <p class="ayuda">Una recepción entra al saldo por inspeccionar y no mueve la tarifa. La inspección es la que pondera. La venta sale a la tarifa vigente.</p>
+          <div class="seg" id="segModo" style="width:fit-content">
+            <button type="button" data-m="compra" class="on">Compra</button>
+            <button type="button" data-m="venta">Venta</button>
+          </div>
+          <div class="fila" style="margin-top:12px">
+            <div class="campo chico"><label for="fFecha">Fecha</label><input id="fFecha" type="date"></div>
+            <div class="campo chico"><label for="fCant">Pallets</label><input id="fCant" type="number" min="1" step="1"></div>
+            <div class="campo"><label for="fRef">Referencia (guía, factura)</label><input id="fRef" type="text" maxlength="40"></div>
+          </div>
+          <div id="camposCompra">
+            <div class="fila" style="margin-top:12px">
+              <div class="campo chico"><label for="fB"><span class="pt b"></span>Buenos</label><input id="fB" type="number" min="0" step="1"></div>
+              <div class="campo chico"><label for="fR"><span class="pt r"></span>Por reparar</label><input id="fR" type="number" min="0" step="1"></div>
+              <div class="campo chico"><label for="fD"><span class="pt d"></span>Desarme</label><input id="fD" type="number" min="0" step="1"></div>
+            </div>
+            <div class="fila" style="margin-top:12px;align-items:center">
+              <label style="margin:0;display:flex;align-items:center;gap:7px;color:var(--text-2);font-size:12px">
+                <input id="fPend" type="checkbox"> Todavía sin inspeccionar
+              </label>
+              <div class="campo chico" id="cajaFi"><label for="fFi">Fecha de inspección</label><input id="fFi" type="date"></div>
+            </div>
+          </div>
+          <div id="msg" class="mini" style="margin-top:12px;min-height:18px"></div>
+          <div class="acc" style="display:flex;gap:8px;margin-top:4px">
+            <button type="button" class="btn pri" id="bAgregarMov">Agregar</button>
+            <button type="button" class="btn" id="bCancelar" style="display:none">Cancelar edición</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cifras" id="cifrasHoja"></div>
+
+      <div class="card">
+        <h2>Movimientos</h2>
+        <p class="ayuda">En orden de evento: dentro de un mismo día primero entra lo que llega, después lo que se inspecciona y al final lo que sale vendido.</p>
+        <div class="tabla-caja"><table id="tbMovs"></table></div>
+        <div class="leyenda">
+          <span><span class="pt b"></span>Bueno</span>
+          <span><span class="pt r"></span>Por reparar</span>
+          <span><span class="pt d"></span>Desarme</span>
+        </div>
+        <div id="avisoErrores"></div>
+      </div>
+
+      <div class="card">
+        <h2>Saldo por lote</h2>
+        <p class="ayuda">Las ventas descuentan del lote más antiguo primero. Un lote sin inspeccionar todavía no tiene tarifa.</p>
+        <div class="tabla-caja"><table id="tbLotes"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== RESUMEN ====================== -->
+  <section id="vResumen" style="display:none">
+    <div class="cifras" id="cifrasResumen"></div>
+    <div class="card">
+      <h2>Resumen por cliente / proveedor</h2>
+      <p class="ayuda">El precio de venta sugerido de cada hoja usa SU precio de compra y SU tarifa vigente: no hay un precio único para todos.</p>
+      <div class="tabla-caja"><table id="tbResumen"></table></div>
+    </div>
+  </section>
+
+  <!-- ====================== PAGOS Y SALDOS ====================== -->
+  <section id="vPagos" style="display:none">
+    <div class="card">
+      <h2>Pagos y saldos</h2>
+      <p class="ayuda">Cada recepción genera una cuenta por pagar al proveedor y cada venta una cuenta por cobrar al cliente, con el plazo de su hoja. Los montos van con IVA.</p>
+      <div class="fila">
+        <div class="campo chico"><label for="fCorte">Saldo a la fecha</label><input id="fCorte" type="date"></div>
+        <div>
+          <label>Mostrar</label>
+          <div class="seg" id="segFiltro">
+            <button type="button" data-f="todas" class="on">Todas</button>
+            <button type="button" data-f="pend">Pendientes</button>
+            <button type="button" data-f="list">Pagadas / cobradas</button>
+          </div>
+        </div>
+        <div class="campo"><label for="selPag">Cliente / proveedor</label><select id="selPag"></select></div>
+      </div>
+    </div>
+    <div class="cifras" id="cifrasPagos"></div>
+    <div class="card">
+      <h2>Vencimientos</h2>
+      <p class="ayuda">Ordenados por vencimiento. El acumulado muestra cómo queda la caja si todo se paga y se cobra en su fecha; lo ya saldado no entra.</p>
+      <div class="tabla-caja"><table id="tbPagos"></table></div>
+    </div>
+    <div class="card">
+      <h2>Por cliente / proveedor</h2>
+      <div class="tabla-caja"><table id="tbPorCli"></table></div>
+    </div>
+  </section>
+
+</main>
+
+<div class="velo" id="velo">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3 id="mTitulo"></h3>
+    <p id="mTexto"></p>
+    <div id="mCampo" style="display:none"><label id="mEtiqueta" for="mValor"></label><input id="mValor" type="text" maxlength="60"></div>
+    <div id="mLista"></div>
+    <div class="acc">
+      <button type="button" class="btn" id="mNo">Cancelar</button>
+      <button type="button" class="btn pri" id="mSi">Aceptar</button>
+    </div>
+  </div>
+</div>
+
+<div id="reporte"></div>
+
+<script src="data/pallet-verde-nucleo.js"></script>
+<script>
+'use strict';
+/* =========================================================================
+   Cableado de la pantalla. TODO el cálculo vive en data/pallet-verde-nucleo.js;
+   acá no se vuelve a calcular nada, solo se pinta y se guarda.
+   ========================================================================= */
+const PV  = window.PalletVerde;
+const API = '/api/pallet-verde-store';
+
+let libro = { sheets: [], active: null, seqH: 1 };
+let puedeEscribir = false;
+let vista   = 'hoja';
+let modo    = 'compra';
+let editId  = null;
+let filtro  = 'todas';
+let selCli  = 'all';
+
+/* ── formato ──────────────────────────────────────────────────────────── */
+const $    = id => document.getElementById(id);
+const clp  = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CL');
+const num  = n => Math.round(Number(n) || 0).toLocaleString('es-CL');
+const pct  = n => (Math.round((Number(n) || 0) * 10) / 10).toLocaleString('es-CL') + '%';
+const dec  = n => (Math.round((Number(n) || 0) * 10) / 10).toLocaleString('es-CL');
+const fmtF = f => f ? String(f).split('-').reverse().join('-') : '';
+const sgn  = v => v < 0 ? '−' + clp(-v) : clp(v);
+const esc  = s => String(s === null || s === undefined ? '' : s)
+  .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function hoy() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+const slug = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'hoja';
+
+/* ── modales ──────────────────────────────────────────────────────────── */
+/* Reemplazan los 8 alert, 4 confirm y 1 prompt del original. Un diálogo nativo
+   dentro del iframe del workspace congela el panel completo. */
+let cerrarModal = null;
+function modal(o) {
+  return new Promise(res => {
+    $('mTitulo').textContent = o.titulo || '';
+    $('mTexto').textContent  = o.texto || '';
+    $('mTexto').style.display = o.texto ? '' : 'none';
+    $('mLista').innerHTML = o.html || '';
+    $('mCampo').style.display = o.etiqueta ? '' : 'none';
+    if (o.etiqueta) { $('mEtiqueta').textContent = o.etiqueta; $('mValor').value = o.valor || ''; }
+    $('mNo').style.display = o.soloAceptar ? 'none' : '';
+    $('mSi').textContent = o.aceptar || 'Aceptar';
+    $('mSi').className = 'btn ' + (o.peligro ? 'peligro' : 'pri');
+    $('velo').classList.add('on');
+    if (o.etiqueta) setTimeout(() => { $('mValor').focus(); $('mValor').select(); }, 30);
+    cerrarModal = v => {
+      $('velo').classList.remove('on'); cerrarModal = null;
+      res(v === true && o.etiqueta ? $('mValor').value : v);
+    };
+  });
+}
+const aviso     = (t, x) => modal({ titulo: t, texto: x, soloAceptar: true, aceptar: 'Entendido' });
+const confirmar = (t, x, a) => modal({ titulo: t, texto: x, aceptar: a || 'Confirmar', peligro: true });
+const pedir     = (t, e, v) => modal({ titulo: t, etiqueta: e, valor: v, aceptar: 'Guardar' });
+$('mSi').onclick = () => cerrarModal && cerrarModal(true);
+$('mNo').onclick = () => cerrarModal && cerrarModal(null);
+$('velo').onclick = e => { if (e.target === $('velo') && cerrarModal) cerrarModal(null); };
+document.addEventListener('keydown', e => {
+  if (!cerrarModal) return;
+  if (e.key === 'Escape') cerrarModal(null);
+  if (e.key === 'Enter' && $('mCampo').style.display !== 'none') cerrarModal(true);
+});
+
+/* ── estado de guardado ───────────────────────────────────────────────── */
+function sello(clase, txt, pie) {
+  const e = $('estado');
+  e.className = 'sello' + (clase ? ' ' + clase : '');
+  e.innerHTML = '<b>' + esc(txt) + '</b>' + (pie ? '<br>' + esc(pie) : '');
+}
+
+/* ── carga y guardado ─────────────────────────────────────────────────── */
+async function cargar() {
+  sello('', 'Cargando…');
+  try {
+    const r = await fetch(API, { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    libro = d.libro && Array.isArray(d.libro.sheets) ? d.libro : { sheets: [], active: null, seqH: 1 };
+    puedeEscribir = !!d.puedeEscribir;
+    if (!libro.sheets.some(s => s.id === libro.active)) libro.active = libro.sheets.length ? libro.sheets[0].id : null;
+    sello('ok', puedeEscribir ? 'Al día' : 'Solo lectura',
+      puedeEscribir ? libro.sheets.length + ' hoja(s)' : 'pide el rol comercial');
+  } catch (e) {
+    libro = { sheets: [], active: null, seqH: 1 };
+    puedeEscribir = false;
+    sello('err', 'Sin conexión', String(e.message || e).slice(0, 40));
+  }
+  $('accEscritura').style.display = puedeEscribir ? 'flex' : 'none';
+  render();
+}
+
+let tiempoGuardar = null, guardando = false, otraVez = false;
+/* El guardado se agrupa: escribir un parámetro dispara un cambio por tecla y
+   no tiene sentido mandar siete peticiones mientras alguien escribe "1800". */
+function guardarPronto() {
+  if (!puedeEscribir) return;
+  sello('pend', 'Sin guardar', 'guardando en un momento');
+  clearTimeout(tiempoGuardar);
+  tiempoGuardar = setTimeout(guardar, 700);
+}
+async function guardar() {
+  if (!puedeEscribir) return;
+  if (guardando) { otraVez = true; return; }
+  guardando = true;
+  sello('pend', 'Guardando…');
+  try {
+    const r = await fetch(API, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ libro: libro })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    const h = new Date();
+    sello('ok', 'Guardado', h.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }) +
+      ' · ' + d.hojas + ' hoja(s)');
+  } catch (e) {
+    sello('err', 'No se guardó', String(e.message || e).slice(0, 44));
+  }
+  guardando = false;
+  if (otraVez) { otraVez = false; guardar(); }
+}
+
+/* ── hoja activa ──────────────────────────────────────────────────────── */
+const hojaDe = id => libro.sheets.find(s => s.id === id) || null;
+const activa = () => hojaDe(libro.active);
+function calcActiva() {
+  const s = activa();
+  return s ? PV.calc(s.movs, s.params) : PV.calc([], PV.DEF);
+}
+
+/* ── render ───────────────────────────────────────────────────────────── */
+function render() {
+  renderHojas();
+  $('vHoja').style.display    = vista === 'hoja' ? '' : 'none';
+  $('vResumen').style.display = vista === 'resumen' ? '' : 'none';
+  $('vPagos').style.display   = vista === 'pagos' ? '' : 'none';
+  Array.from($('segVista').children).forEach(b => b.classList.toggle('on', b.dataset.v === vista));
+  if (vista === 'hoja') renderHoja();
+  else if (vista === 'resumen') renderResumen();
+  else renderPagos();
+}
+
+function renderHojas() {
+  const hay = libro.sheets.length > 0;
+  $('hojas').style.display = hay ? '' : 'none';
+  $('hojas').innerHTML = libro.sheets.map(s =>
+    '<button type="button" class="hoja' + (vista === 'hoja' && s.id === libro.active ? ' on' : '') +
+    '" data-id="' + s.id + '" title="' + esc(s.nombre) + '">' + esc(s.nombre) +
+    '<span class="n">' + s.movs.length + '</span></button>').join('');
+  ['bRenombrar', 'bDuplicar', 'bEliminar'].forEach(b => { $(b).disabled = !hay; });
+}
+
+function renderHoja() {
+  const s = activa();
+  $('sinHojas').style.display   = s ? 'none' : '';
+  $('cuerpoHoja').style.display = s ? '' : 'none';
+  if (!s) { $('hojas').style.display = 'none'; return; }
+
+  const p = PV.parametros(s.params);
+  ['pB', 'pR', 'pD', 'pC', 'pI', 'dPC', 'dPV'].forEach(k => {
+    if (document.activeElement !== $(k)) $(k).value = p[k];
+    $(k).disabled = !puedeEscribir;
+  });
+  ['fFecha', 'fCant', 'fRef', 'fB', 'fR', 'fD', 'fPend', 'fFi'].forEach(k => { $(k).disabled = !puedeEscribir; });
+  $('bAgregarMov').disabled = !puedeEscribir;
+
+  const r = PV.calc(s.movs, p);
+  // Las tres calidades se reparten para que sumen EXACTO el saldo: redondeando
+  // cada una por su cuenta, 69,55 + 36,73 + 23,73 se muestra como 70+37+24=131
+  // al lado de un saldo de 130, y quien lo mira desconfía con razón.
+  const mz = PV.repartirEnteros([r.uB, r.uR, r.uD], r.saldoI);
+  const mezcla = r.saldoI > 0
+    ? '<span class="pt b"></span>' + num(mz[0]) + ' · <span class="pt r"></span>' + num(mz[1]) +
+      ' · <span class="pt d"></span>' + num(mz[2])
+    : '—';
+  $('cifrasHoja').innerHTML = [
+    tarjeta('Saldo inspeccionado', num(r.saldoI) + ' <span class="mini">pallets</span>', mezcla, 'acento'),
+    tarjeta('Por inspeccionar', num(r.saldoP) + ' <span class="mini">pallets</span>',
+      r.pend.length + ' lote(s) sin inspeccionar'),
+    tarjeta('Tarifa ponderada vigente', clp(r.tVig), 'de reparación, por pallet'),
+    tarjeta('Precio de venta sugerido', clp(p.pC + r.tVig),
+      'compra ' + clp(p.pC) + ' + tarifa ' + clp(r.tVig)),
+    tarjeta('Comprados', num(r.compr) + ' <span class="mini">pallets</span>', r.nC + ' compra(s)'),
+    tarjeta('Vendidos', num(r.vend) + ' <span class="mini">pallets</span>', r.nV + ' venta(s)'),
+    tarjeta('Facturado neto', clp(r.fact), 'sin IVA')
+  ].join('');
+
+  $('tbMovs').innerHTML = tablaMovs(r);
+  $('tbLotes').innerHTML = tablaLotes(r);
+  $('avisoErrores').innerHTML = r.errores.length
+    ? '<div class="aviso malo"><div>⚠</div><div><b>' + r.errores.length +
+      ' venta(s) salen de un saldo que no alcanzaba</b> en su fecha. Revisa si falta registrar una recepción o una inspección antes de esa fecha.</div></div>'
+    : '';
+  preview();
+}
+
+const tarjeta = (et, vl, pie, clase) =>
+  '<div class="cifra ' + (clase || '') + '"><div class="et">' + esc(et) + '</div>' +
+  '<div class="vl">' + vl + '</div>' + (pie ? '<div class="pie">' + pie + '</div>' : '') + '</div>';
+
+const ETAPA = { rec: 'Recepción', insp: 'Inspección', ci: 'Recepción + inspección', venta: 'Venta' };
+
+function tablaMovs(r) {
+  if (!r.rows.length) return '<tbody><tr><td class="vacio">Sin movimientos. Ingresa la primera compra arriba.</td></tr></tbody>';
+  const cuerpo = r.rows.map(m => {
+    const esV = m.k === 'venta';
+    // Una venta no tiene mezcla, y un lote todavia sin inspeccionar TAMPOCO:
+    // mostrar 0 0% ahi diria que llegaron cero buenos, que es otra cosa.
+    const cal = (esV || m.pend)
+      ? '<td class="mini">—</td><td class="mini">—</td><td class="mini">—</td>'
+      : '<td>' + num(PV.unidades(m, 'b')) + ' <span class="mini">' + pct(m.b) + '</span></td>' +
+        '<td>' + num(PV.unidades(m, 'r')) + ' <span class="mini">' + pct(m.r) + '</span></td>' +
+        '<td>' + num(PV.unidades(m, 'd')) + ' <span class="mini">' + pct(m.d) + '</span></td>';
+    // Un lote con inspeccion diferida ocupa DOS filas y es UN solo documento:
+    // los botones van solo en la primera, para no ofrecer dos veces lo mismo.
+    const acc = (puedeEscribir && m.k !== 'insp')
+      ? '<td class="l"><button type="button" class="btn mini" data-ed="' + m.id + '">Editar</button> ' +
+        '<button type="button" class="btn mini peligro" data-del="' + m.id + '">Borrar</button></td>'
+      : '<td></td>';
+    return '<tr>' +
+      '<td class="l">' + fmtF(m.fEv) + '</td>' +
+      '<td class="l"><span class="tag' + (esV ? '' : ' cat') + '">' + ETAPA[m.k] + '</span></td>' +
+      '<td class="l">' + esc(m.ref) + '</td>' +
+      '<td>' + num(m.cant) + '</td>' + cal +
+      '<td>' + (m.tLote != null ? clp(m.tLote) : '<span class="mini">—</span>') + '</td>' +
+      '<td>' + clp(m.tPond) + '</td>' +
+      '<td>' + clp(m.precio) + '</td>' +
+      '<td>' + (esV ? clp(m.totalNeto) : '<span class="mini">—</span>') + '</td>' +
+      '<td>' + num(m.sI) + '</td>' +
+      '<td>' + num(m.sP) + '</td>' + acc + '</tr>';
+  }).join('');
+  return '<thead><tr><th class="l">Fecha</th><th class="l">Etapa</th><th class="l">Referencia</th>' +
+    '<th>Pallets</th><th>Buenos</th><th>Por reparar</th><th>Desarme</th>' +
+    '<th>Tarifa del lote</th><th>Ponderada</th><th>Precio unit.</th><th>Venta neta</th>' +
+    '<th>Saldo insp.</th><th>Por insp.</th><th class="l"></th></tr></thead><tbody>' + cuerpo + '</tbody>';
+}
+
+function tablaLotes(r) {
+  if (!r.lotes.length) return '<tbody><tr><td class="vacio">Sin lotes.</td></tr></tbody>';
+  const cuerpo = r.lotes.map(l => '<tr>' +
+    '<td class="l">' + fmtF(l.fecha) + '</td>' +
+    '<td class="l">' + esc(l.ref) + '</td>' +
+    '<td class="l">' + (l.insp ? '<span class="tag ok">Inspeccionado</span>' : '<span class="tag pen">Por inspeccionar</span>') + '</td>' +
+    '<td>' + num(l.cant) + '</td>' +
+    (l.insp
+      ? '<td>' + num(PV.unidades(l, 'b')) + '</td><td>' + num(PV.unidades(l, 'r')) +
+        '</td><td>' + num(PV.unidades(l, 'd')) + '</td>'
+      : '<td class="mini">—</td><td class="mini">—</td><td class="mini">—</td>') +
+    '<td>' + (l.tLote != null ? clp(l.tLote) : '<span class="mini">—</span>') + '</td>' +
+    '<td>' + num(l.rest) + '</td></tr>').join('');
+  return '<thead><tr><th class="l">Fecha</th><th class="l">Referencia</th><th class="l">Estado</th>' +
+    '<th>Pallets</th><th>Buenos</th><th>Por reparar</th><th>Desarme</th>' +
+    '<th>Tarifa del lote</th><th>Saldo del lote</th></tr></thead><tbody>' + cuerpo + '</tbody>';
+}
+
+function renderResumen() {
+  const D = PV.datosResumen(libro.sheets);
+  if (!D.length) {
+    $('cifrasResumen').innerHTML = '';
+    $('tbResumen').innerHTML = '<tbody><tr><td class="vacio">Todavía no hay hojas que resumir.</td></tr></tbody>';
+    return;
+  }
+  const T = PV.totalesResumen(D);
+  $('cifrasResumen').innerHTML = [
+    tarjeta('Hojas', num(D.length), 'clientes / proveedores', 'acento'),
+    tarjeta('Saldo inspeccionado', num(T.saldoI) + ' <span class="mini">pallets</span>', 'listos para vender'),
+    tarjeta('Por inspeccionar', num(T.saldoP) + ' <span class="mini">pallets</span>', 'sin ponderar'),
+    tarjeta('Comprados', num(T.compr) + ' <span class="mini">pallets</span>', clp(T.comprV) + ' en compras'),
+    tarjeta('Vendidos', num(T.vend) + ' <span class="mini">pallets</span>', clp(T.fact) + ' facturado neto')
+  ].join('');
+  const cuerpo = D.map(d => '<tr>' +
+    '<td class="l"><b>' + esc(d.s.nombre) + '</b></td>' +
+    '<td>' + num(d.r.saldoI) + '</td><td>' + num(d.r.saldoP) + '</td>' +
+    '<td>' + clp(d.r.tVig) + '</td><td>' + clp(d.p.pC) + '</td><td><b>' + clp(d.pv) + '</b></td>' +
+    '<td>' + num(d.r.compr) + '</td><td>' + num(d.r.vend) + '</td>' +
+    '<td>' + clp(d.r.fact) + '</td>' +
+    '<td class="l">' + (d.ult ? fmtF(d.ult) : '<span class="mini">—</span>') + '</td></tr>').join('');
+  $('tbResumen').innerHTML =
+    '<thead><tr><th class="l">Cliente / proveedor</th><th>Saldo insp.</th><th>Por insp.</th>' +
+    '<th>Tarifa vigente</th><th>Precio compra</th><th>Venta sugerida</th>' +
+    '<th>Comprados</th><th>Vendidos</th><th>Facturado neto</th><th class="l">Último mov.</th></tr></thead>' +
+    '<tbody>' + cuerpo + '</tbody>' +
+    '<tfoot><tr><td class="l">Total</td><td>' + num(T.saldoI) + '</td><td>' + num(T.saldoP) + '</td>' +
+    '<td colspan="3" class="mini l">cada hoja tiene su propio precio</td>' +
+    '<td>' + num(T.compr) + '</td><td>' + num(T.vend) + '</td><td>' + clp(T.fact) + '</td><td></td></tr></tfoot>';
+}
+
+function renderPagos() {
+  if (!$('fCorte').value) $('fCorte').value = hoy();
+  const corte = $('fCorte').value || hoy();
+  const hojas = selCli === 'all' ? libro.sheets : libro.sheets.filter(s => String(s.id) === String(selCli));
+  const f = PV.flujo(hojas, corte, hoy());
+
+  const opts = ['<option value="all">Todos</option>'].concat(
+    libro.sheets.map(s => '<option value="' + s.id + '">' + esc(s.nombre) + '</option>'));
+  if ($('selPag').innerHTML !== opts.join('')) $('selPag').innerHTML = opts.join('');
+  $('selPag').value = selCli;
+  Array.from($('segFiltro').children).forEach(b => b.classList.toggle('on', b.dataset.f === filtro));
+
+  $('cifrasPagos').innerHTML = [
+    tarjeta('Por pagar', clp(f.pPend), f.nP + ' documento(s)'),
+    tarjeta('Por cobrar', clp(f.cPend), f.nC + ' documento(s)'),
+    tarjeta('Vencido por pagar', clp(f.pVenc), 'vencimiento ya pasado', f.pVenc > 0 ? 'malo' : ''),
+    tarjeta('Vencido por cobrar', clp(f.cVenc), 'vencimiento ya pasado', f.cVenc > 0 ? 'malo' : ''),
+    tarjeta('Saldo neto', sgn(f.neto), 'por cobrar menos por pagar', f.neto >= 0 ? 'bueno' : 'malo'),
+    tarjeta('Saldo al ' + fmtF(corte), sgn(f.netoCorte),
+      'por cobrar ' + clp(f.cCorte) + ' · por pagar ' + clp(f.pCorte), 'acento')
+  ].join('');
+
+  const lista = f.ev.filter(e => filtro === 'todas' || (filtro === 'pend' ? !e.pag : e.pag));
+  if (!f.ev.length) {
+    $('tbPagos').innerHTML = '<tbody><tr><td class="vacio">Sin pagos ni cobros. Ingresa compras o ventas en la hoja del cliente.</td></tr></tbody>';
+  } else if (!lista.length) {
+    $('tbPagos').innerHTML = '<tbody><tr><td class="vacio">No hay documentos con ese filtro.</td></tr></tbody>';
+  } else {
+    const cuerpo = lista.map(e => {
+      const est = e.pag
+        ? '<span class="tag ok">' + (e.tipo === 'pago' ? 'Pagado' : 'Cobrado') + '</span>' +
+          (e.fPag ? ' <span class="mini">' + fmtF(e.fPag) + '</span>' : '')
+        : (e.dias < 0 ? '<span class="tag venc">vencido ' + (-e.dias) + ' d</span>'
+          : e.dias === 0 ? '<span class="tag pen">vence hoy</span>'
+          : '<span class="tag pen">en ' + e.dias + ' d</span>');
+      const acc = puedeEscribir
+        ? '<td class="l"><button type="button" class="btn mini" data-pg="' + e.sid + ':' + e.id + '" data-on="' + (e.pag ? '0' : '1') + '">' +
+          (e.pag ? 'Marcar pendiente' : (e.tipo === 'pago' ? 'Marcar pagado' : 'Marcar cobrado')) + '</button></td>'
+        : '<td></td>';
+      return '<tr>' +
+        '<td class="l">' + fmtF(e.vence) + '</td>' +
+        '<td class="l">' + esc(e.cli) + '</td>' +
+        '<td class="l"><span class="tag' + (e.tipo === 'pago' ? '' : ' cat') + '">' +
+          (e.tipo === 'pago' ? 'Por pagar' : 'Por cobrar') + '</span></td>' +
+        '<td class="l">' + esc(e.ref) + '</td>' +
+        '<td class="l">' + fmtF(e.origen) + '</td>' +
+        '<td>' + num(e.cant) + '</td>' +
+        '<td>' + clp(e.unit) + '</td>' +
+        '<td>' + clp(e.neto) + '</td>' +
+        '<td><b>' + clp(e.total) + '</b></td>' +
+        '<td class="l">' + est + '</td>' +
+        '<td>' + (e.acum === null ? '<span class="mini">—</span>' : sgn(e.acum)) + '</td>' + acc + '</tr>';
+    }).join('');
+    $('tbPagos').innerHTML =
+      '<thead><tr><th class="l">Vence</th><th class="l">Cliente / proveedor</th><th class="l">Tipo</th>' +
+      '<th class="l">Referencia</th><th class="l">Recepción / entrega</th><th>Pallets</th>' +
+      '<th>Unitario</th><th>Neto</th><th>Total con IVA</th><th class="l">Estado</th>' +
+      '<th>Acumulado</th><th class="l"></th></tr></thead><tbody>' + cuerpo + '</tbody>';
+  }
+
+  const porCli = libro.sheets.map(s => {
+    const g = PV.flujo([s], corte, hoy());
+    return { nombre: s.nombre, g: g };
+  }).filter(x => x.g.ev.length);
+  $('tbPorCli').innerHTML = porCli.length
+    ? '<thead><tr><th class="l">Cliente / proveedor</th><th>Por pagar</th><th>Vencido</th>' +
+      '<th>Por cobrar</th><th>Vencido</th><th>Saldo neto</th></tr></thead><tbody>' +
+      porCli.map(x => '<tr><td class="l"><b>' + esc(x.nombre) + '</b></td>' +
+        '<td>' + clp(x.g.pPend) + '</td><td>' + (x.g.pVenc ? '<span class="tag venc">' + clp(x.g.pVenc) + '</span>' : '<span class="mini">—</span>') + '</td>' +
+        '<td>' + clp(x.g.cPend) + '</td><td>' + (x.g.cVenc ? '<span class="tag venc">' + clp(x.g.cVenc) + '</span>' : '<span class="mini">—</span>') + '</td>' +
+        '<td><b>' + sgn(x.g.neto) + '</b></td></tr>').join('') + '</tbody>'
+    : '<tbody><tr><td class="vacio">Sin documentos.</td></tr></tbody>';
+}
+
+/* ── formulario de movimientos ────────────────────────────────────────── */
+function setModo(m) {
+  modo = m;
+  Array.from($('segModo').children).forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('camposCompra').style.display = m === 'compra' ? '' : 'none';
+  preview();
+}
+
+function leerForm() {
+  const cant = Math.round(Number($('fCant').value) || 0);
+  const m = {
+    id: editId !== null ? editId : 0,
+    tipo: modo,
+    fecha: $('fFecha').value,
+    cant: cant,
+    ref: $('fRef').value.trim()
+  };
+  if (modo === 'compra') {
+    const ub = Math.round(Number($('fB').value) || 0);
+    const ur = Math.round(Number($('fR').value) || 0);
+    const ud = Math.round(Number($('fD').value) || 0);
+    const f = cant > 0 ? 100 / cant : 0;
+    Object.assign(m, { ub: ub, ur: ur, ud: ud, b: ub * f, r: ur * f, d: ud * f });
+    m.pend = $('fPend').checked;
+    if (!m.pend && $('fFi').value && $('fFi').value !== m.fecha) m.fi = $('fFi').value;
+  }
+  return m;
+}
+
+/* Devuelve el primer problema que impide guardar, o null si está todo bien.
+   El aviso de "vendiste más de lo que había" NO bloquea: el área a veces carga
+   la venta antes que la recepción y después la ordena. */
+function problema(m) {
+  if (!m.fecha) return 'Falta la fecha.';
+  if (!(m.cant > 0)) return 'Los pallets deben ser un número mayor que cero.';
+  if (m.tipo === 'compra') {
+    const s = m.ub + m.ur + m.ud;
+    if (s !== m.cant) {
+      return 'Las unidades suman ' + num(s) + ' y deben sumar la cantidad del lote (' + num(m.cant) + ')' +
+        (s < m.cant ? ' · faltan ' + num(m.cant - s) + '.' : ' · sobran ' + num(s - m.cant) + '.');
+    }
+    if (m.fi && m.fi < m.fecha) return 'La inspección no puede ser anterior a la recepción.';
+  }
+  return null;
+}
+
+/* Muestra qué va a pasar ANTES de agregar: con tres calidades y una ponderada
+   de por medio, nadie puede anticipar el resultado de cabeza. */
+function preview() {
+  const s = activa();
+  if (!s) { $('msg').textContent = ''; return; }
+  const m = leerForm();
+  // Formulario recien abierto: no se reclama nada todavia. Un aviso al entrar
+  // se lee como un error del sistema, no como una instruccion.
+  const vacio = !$('fCant').value && !$('fB').value && !$('fR').value && !$('fD').value && !$('fRef').value;
+  if (vacio && editId === null) { $('msg').textContent = ''; return; }
+  const mal = problema(m);
+  if (mal) { $('msg').innerHTML = '<span style="color:var(--warning)">' + esc(mal) + '</span>'; return; }
+  const lista = editId !== null
+    ? s.movs.map(x => x.id === m.id ? m : x)
+    : s.movs.concat([Object.assign({}, m, { id: (s.seq || 1) })]);
+  const r = PV.calc(lista, s.params);
+  const p = PV.parametros(s.params);
+  if (m.tipo === 'compra') {
+    const tl = PV.tarifaLote(m.b, m.r, m.d, p);
+    $('msg').innerHTML = 'Tarifa de este lote <b>' + clp(tl) + '</b> · ' +
+      (m.pend ? 'queda por inspeccionar, no mueve la ponderada'
+              : 'ponderada resultante <b>' + clp(r.tVig) + '</b> · precio sugerido <b>' + clp(p.pC + r.tVig) + '</b>');
+  } else {
+    const v = r.rows.filter(x => x.k === 'venta' && x.id === m.id)[0];
+    $('msg').innerHTML = v
+      ? 'Sale a <b>' + clp(v.tVenta) + '</b> de tarifa · precio unitario <b>' + clp(p.pC + v.tVenta) +
+        '</b> · total neto <b>' + clp(v.totalNeto) + '</b>' +
+        (r.errores.indexOf(m.id) >= 0 ? ' <span style="color:var(--critical)">· excede el saldo de esa fecha</span>' : '')
+      : '';
+  }
+}
+
+async function agregarMov() {
+  const s = activa(); if (!s) return;
+  const m = leerForm();
+  const mal = problema(m);
+  if (mal) { await aviso('Revisa el movimiento', mal); return; }
+  if (editId !== null) {
+    s.movs = s.movs.map(x => x.id === editId ? m : x);
+    editId = null;
+    $('tMov').textContent = 'Nuevo movimiento';
+    $('bCancelar').style.display = 'none';
+  } else {
+    m.id = s.seq || 1;
+    s.seq = m.id + 1;
+    s.movs.push(m);
+  }
+  limpiarForm(m.fecha);
+  guardarPronto();
+  render();
+}
+
+function limpiarForm(fecha) {
+  $('fCant').value = ''; $('fRef').value = '';
+  $('fB').value = ''; $('fR').value = ''; $('fD').value = '';
+  $('fPend').checked = false; $('fFi').value = '';
+  if (fecha) $('fFecha').value = fecha;
+}
+
+function editar(id) {
+  const s = activa(); if (!s) return;
+  const m = s.movs.find(x => x.id === id); if (!m) return;
+  editId = id;
+  setModo(m.tipo);
+  $('fFecha').value = m.fecha || '';
+  $('fCant').value = m.cant;
+  $('fRef').value = m.ref || '';
+  if (m.tipo === 'compra') {
+    $('fB').value = PV.unidades(m, 'b');
+    $('fR').value = PV.unidades(m, 'r');
+    $('fD').value = PV.unidades(m, 'd');
+    $('fPend').checked = !!m.pend;
+    $('fFi').value = m.fi || '';
+  }
+  $('tMov').textContent = 'Editando movimiento del ' + fmtF(m.fecha);
+  $('bCancelar').style.display = '';
+  $('cuerpoHoja').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  preview();
+}
+
+function cancelarEdicion() {
+  editId = null;
+  $('tMov').textContent = 'Nuevo movimiento';
+  $('bCancelar').style.display = 'none';
+  limpiarForm(hoy());
+  preview();
+}
+
+async function borrarMov(id) {
+  const s = activa(); if (!s) return;
+  const m = s.movs.find(x => x.id === id); if (!m) return;
+  const si = await confirmar('Borrar movimiento',
+    (m.tipo === 'compra' ? 'Compra' : 'Venta') + ' del ' + fmtF(m.fecha) + ' por ' + num(m.cant) +
+    ' pallets.\n\nSe recalculan las tarifas de todo lo que vino después.', 'Borrar');
+  if (!si) return;
+  s.movs = s.movs.filter(x => x.id !== id);
+  if (editId === id) cancelarEdicion();
+  guardarPronto();
+  render();
+}
+
+/* ── hojas ────────────────────────────────────────────────────────────── */
+async function nombrePara(titulo, valor, exceptoId) {
+  for (;;) {
+    const n = await pedir(titulo, 'Nombre del cliente / proveedor', valor);
+    if (n === null) return null;
+    const x = String(n).trim();
+    if (!x) { await aviso('Falta el nombre', 'Escribe un nombre para la hoja.'); valor = ''; continue; }
+    if (!PV.nombreLibre(libro.sheets, x, exceptoId)) {
+      await aviso('Nombre repetido', 'Ya existe una hoja llamada "' + x + '". Dos hojas con el mismo nombre serían dos verdades para el mismo cliente.');
+      valor = x; continue;
+    }
+    return x;
+  }
+}
+
+async function agregarHoja(params) {
+  const n = await nombrePara(params ? 'Nueva hoja con estos parámetros' : 'Nueva hoja');
+  if (!n) return;
+  const s = PV.hojaNueva(libro.seqH++, n, params);
+  libro.sheets.push(s);
+  libro.active = s.id;
+  vista = 'hoja';
+  cancelarEdicion();
+  guardarPronto();
+  render();
+}
+
+async function renombrarHoja() {
+  const s = activa(); if (!s) return;
+  const n = await nombrePara('Renombrar hoja', s.nombre, s.id);
+  if (!n) return;
+  s.nombre = n;
+  guardarPronto();
+  render();
+}
+
+async function eliminarHoja() {
+  const s = activa(); if (!s) return;
+  const si = await confirmar('Eliminar hoja',
+    'Se elimina la hoja "' + s.nombre + '" con sus ' + s.movs.length +
+    ' movimiento(s).\n\nQueda un respaldo automático en el servidor, así que se puede recuperar desde Respaldos.', 'Eliminar');
+  if (!si) return;
+  libro.sheets = libro.sheets.filter(x => x.id !== s.id);
+  libro.active = libro.sheets.length ? libro.sheets[0].id : null;
+  cancelarEdicion();
+  guardarPronto();
+  render();
+}
+
+/* ── pagos ────────────────────────────────────────────────────────────── */
+function marcarPago(sid, id, on) {
+  const s = hojaDe(Number(sid)); if (!s) return;
+  const m = s.movs.find(x => x.id === Number(id)); if (!m) return;
+  m.pag = !!on;
+  m.fPag = on ? hoy() : '';
+  guardarPronto();
+  renderPagos();
+}
+
+/* ── respaldos ────────────────────────────────────────────────────────── */
+async function verRespaldos() {
+  const r = await fetch(API + '?respaldos=1').catch(() => null);
+  if (!r || !r.ok) {
+    await aviso('Respaldos', 'No se pudo leer la lista de respaldos' +
+      (r ? ' (HTTP ' + r.status + ')' : '') + '.');
+    return;
+  }
+  const d = await r.json();
+  const lista = (d.respaldos || []);
+  if (!lista.length) { await aviso('Respaldos', 'Todavía no hay respaldos: se crea uno cada vez que se guarda sobre algo ya existente.'); return; }
+  const html = '<div class="tabla-caja" style="max-height:40vh"><table><thead><tr>' +
+    '<th class="l">Respaldo</th><th>Tamaño</th><th class="l"></th></tr></thead><tbody>' +
+    lista.slice(0, 30).map(x => {
+      const sello = x.id.split('/').pop().replace('.json', '')
+        .replace(/T(\d\d)-(\d\d)-(\d\d).*/, ' $1:$2');
+      return '<tr><td class="l">' + esc(sello) + '</td><td>' + num(x.bytes / 1024) + ' KB</td>' +
+        '<td class="l"><button type="button" class="btn mini" data-rest="' + esc(x.id) + '">Restaurar</button></td></tr>';
+    }).join('') + '</tbody></table></div>';
+  await modal({
+    titulo: 'Respaldos del libro',
+    texto: 'Se guarda uno antes de cada sobrescritura. El más reciente va primero.',
+    html: html, soloAceptar: true, aceptar: 'Cerrar'
+  });
+}
+
+async function restaurar(id) {
+  if (cerrarModal) cerrarModal(null);
+  const si = await confirmar('Restaurar respaldo',
+    'Se reemplaza el libro actual por el contenido de este respaldo.\n\nLo que hay ahora también queda respaldado antes, así que se puede volver atrás.', 'Restaurar');
+  if (!si) return;
+  sello('pend', 'Restaurando…');
+  try {
+    const r = await fetch(API, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ restaurar: id })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    await cargar();
+    await aviso('Respaldo restaurado', 'El libro quedó con ' + d.hojas + ' hoja(s).');
+  } catch (e) {
+    sello('err', 'No se restauró', String(e.message || e).slice(0, 44));
+    await aviso('No se pudo restaurar', String(e.message || e));
+  }
+}
+
+/* ── CSV ──────────────────────────────────────────────────────────────── */
+function bajar(txt, nombre, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: tipo }));
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+/* Punto y coma y coma decimal: es lo que espera Excel en es-CL. Con coma como
+   separador, un monto como 1.482,5 parte la fila en dos columnas. */
+const fila = xs => xs.map(v => {
+  const s = String(v === null || v === undefined ? '' : v);
+  return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}).join(';');
+
+function csv() {
+  const d = new Date().toISOString().slice(0, 10);
+  if (vista === 'resumen') {
+    const D = PV.datosResumen(libro.sheets);
+    const txt = [fila(['Cliente / proveedor', 'Saldo inspeccionado', 'Por inspeccionar', 'Tarifa vigente',
+      'Precio compra', 'Venta sugerida', 'Comprados', 'Vendidos', 'Facturado neto', 'Ultimo movimiento'])]
+      .concat(D.map(x => fila([x.s.nombre, x.r.saldoI, x.r.saldoP, Math.round(x.r.tVig), x.p.pC,
+        Math.round(x.pv), x.r.compr, x.r.vend, Math.round(x.r.fact), x.ult]))).join('\r\n');
+    return bajar(txt, 'pallet_verde_resumen_' + d + '.csv', 'text/csv;charset=utf-8');
+  }
+  if (vista === 'pagos') {
+    const corte = $('fCorte').value || hoy();
+    const hojas = selCli === 'all' ? libro.sheets : libro.sheets.filter(s => String(s.id) === String(selCli));
+    const f = PV.flujo(hojas, corte, hoy());
+    const txt = [fila(['Vence', 'Cliente / proveedor', 'Tipo', 'Referencia', 'Recepcion / entrega',
+      'Pallets', 'Unitario', 'Neto', 'Total con IVA', 'Estado', 'Fecha pago', 'Dias'])]
+      .concat(f.ev.map(e => fila([e.vence, e.cli, e.tipo === 'pago' ? 'Por pagar' : 'Por cobrar', e.ref,
+        e.origen, e.cant, Math.round(e.unit), Math.round(e.neto), Math.round(e.total),
+        e.pag ? 'Saldado' : 'Pendiente', e.fPag, e.dias]))).join('\r\n');
+    return bajar(txt, 'pallet_verde_pagos_' + d + '.csv', 'text/csv;charset=utf-8');
+  }
+  const s = activa(); if (!s) return;
+  const r = PV.calc(s.movs, s.params);
+  const txt = [fila(['Fecha', 'Etapa', 'Referencia', 'Pallets', 'Buenos', 'Por reparar', 'Desarme',
+    'Tarifa del lote', 'Ponderada', 'Precio unitario', 'Venta neta', 'Saldo inspeccionado', 'Por inspeccionar'])]
+    .concat(r.rows.map(m => fila([m.fEv, ETAPA[m.k], m.ref, m.cant,
+      m.k === 'venta' ? '' : PV.unidades(m, 'b'),
+      m.k === 'venta' ? '' : PV.unidades(m, 'r'),
+      m.k === 'venta' ? '' : PV.unidades(m, 'd'),
+      m.tLote != null ? Math.round(m.tLote) : '', Math.round(m.tPond), Math.round(m.precio),
+      m.k === 'venta' ? Math.round(m.totalNeto) : '', m.sI, m.sP]))).join('\r\n');
+  bajar(txt, 'pallet_verde_' + slug(s.nombre) + '_' + d + '.csv', 'text/csv;charset=utf-8');
+}
+
+/* ── impresión ────────────────────────────────────────────────────────── */
+/* El reporte se arma aparte y no se imprime la pantalla: la pantalla tiene
+   botones de acción que en papel no significan nada. */
+function armarReporte() {
+  const emision = new Date().toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const cab = (titulo, sub) =>
+    '<div style="display:flex;align-items:center;gap:14px;border-bottom:2px solid #E02B20;padding-bottom:10px;margin-bottom:14px">' +
+    '<img src="' + document.querySelector('.logo img').src + '" style="width:40px;height:40px;object-fit:contain">' +
+    '<div><div style="font:600 17px system-ui">' + esc(titulo) + '</div>' +
+    '<div style="font:12px system-ui;color:#555">' + esc(sub) + '</div></div>' +
+    '<div style="margin-left:auto;font:11px system-ui;color:#555;text-align:right">REDTEC<br>Emitido ' + emision + '</div></div>';
+  const estilo = '<style>#reporte table{width:100%;border-collapse:collapse;font:11px system-ui;color:#000}' +
+    '#reporte th,#reporte td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:right}' +
+    '#reporte th{background:#f4f4f5;text-align:right;font-weight:600}' +
+    '#reporte th.l,#reporte td.l{text-align:left}' +
+    '#reporte h3{font:600 13px system-ui;margin:16px 0 6px}</style>';
+
+  if (vista === 'resumen') {
+    const D = PV.datosResumen(libro.sheets), T = PV.totalesResumen(D);
+    $('reporte').innerHTML = estilo + cab('Pallet verde · resumen consolidado', D.length + ' cliente(s) / proveedor(es)') +
+      '<table><thead><tr><th class="l">Cliente / proveedor</th><th>Saldo insp.</th><th>Por insp.</th>' +
+      '<th>Tarifa vigente</th><th>Venta sugerida</th><th>Comprados</th><th>Vendidos</th><th>Facturado neto</th></tr></thead><tbody>' +
+      D.map(x => '<tr><td class="l">' + esc(x.s.nombre) + '</td><td>' + num(x.r.saldoI) + '</td><td>' + num(x.r.saldoP) +
+        '</td><td>' + clp(x.r.tVig) + '</td><td>' + clp(x.pv) + '</td><td>' + num(x.r.compr) + '</td><td>' +
+        num(x.r.vend) + '</td><td>' + clp(x.r.fact) + '</td></tr>').join('') +
+      '</tbody><tfoot><tr><td class="l"><b>Total</b></td><td><b>' + num(T.saldoI) + '</b></td><td><b>' + num(T.saldoP) +
+      '</b></td><td></td><td></td><td><b>' + num(T.compr) + '</b></td><td><b>' + num(T.vend) + '</b></td><td><b>' +
+      clp(T.fact) + '</b></td></tr></tfoot></table>';
+    return;
+  }
+  if (vista === 'pagos') {
+    const corte = $('fCorte').value || hoy();
+    const hojas = selCli === 'all' ? libro.sheets : libro.sheets.filter(s => String(s.id) === String(selCli));
+    const f = PV.flujo(hojas, corte, hoy());
+    const quien = selCli === 'all' ? 'todos los clientes y proveedores' : (hojas[0] ? hojas[0].nombre : '');
+    $('reporte').innerHTML = estilo + cab('Pallet verde · estado de pagos y cobros', quien + ' · saldo al ' + fmtF(corte)) +
+      '<table><thead><tr><th class="l">Vence</th><th class="l">Cliente / proveedor</th><th class="l">Tipo</th>' +
+      '<th class="l">Referencia</th><th>Pallets</th><th>Total con IVA</th><th class="l">Estado</th></tr></thead><tbody>' +
+      f.ev.map(e => '<tr><td class="l">' + fmtF(e.vence) + '</td><td class="l">' + esc(e.cli) + '</td><td class="l">' +
+        (e.tipo === 'pago' ? 'Por pagar' : 'Por cobrar') + '</td><td class="l">' + esc(e.ref) + '</td><td>' +
+        num(e.cant) + '</td><td>' + clp(e.total) + '</td><td class="l">' +
+        (e.pag ? 'Saldado' : (e.dias < 0 ? 'Vencido ' + (-e.dias) + ' d' : 'Pendiente')) + '</td></tr>').join('') +
+      '</tbody></table>' +
+      '<h3>Totales</h3><table><tbody>' +
+      '<tr><td class="l">Por pagar pendiente</td><td>' + clp(f.pPend) + '</td><td class="l">vencido</td><td>' + clp(f.pVenc) + '</td></tr>' +
+      '<tr><td class="l">Por cobrar pendiente</td><td>' + clp(f.cPend) + '</td><td class="l">vencido</td><td>' + clp(f.cVenc) + '</td></tr>' +
+      '<tr><td class="l"><b>Saldo neto</b></td><td><b>' + sgn(f.neto) + '</b></td><td class="l">al ' + fmtF(corte) + '</td><td><b>' +
+      sgn(f.netoCorte) + '</b></td></tr></tbody></table>';
+    return;
+  }
+  const s = activa(); if (!s) { $('reporte').innerHTML = ''; return; }
+  const p = PV.parametros(s.params), r = PV.calc(s.movs, p);
+  $('reporte').innerHTML = estilo + cab('Pallet verde · ' + s.nombre, 'Tarifa ponderada de reparación') +
+    '<table><tbody>' +
+    '<tr><td class="l">Tarifa bueno</td><td>' + clp(p.pB) + '</td><td class="l">Tarifa por reparar</td><td>' + clp(p.pR) +
+    '</td><td class="l">Tarifa desarme</td><td>' + clp(p.pD) + '</td></tr>' +
+    '<tr><td class="l">Precio de compra</td><td>' + clp(p.pC) + '</td><td class="l">Saldo inspeccionado</td><td>' + num(r.saldoI) +
+    '</td><td class="l">Por inspeccionar</td><td>' + num(r.saldoP) + '</td></tr>' +
+    '<tr><td class="l"><b>Tarifa ponderada vigente</b></td><td><b>' + clp(r.tVig) + '</b></td>' +
+    '<td class="l"><b>Precio de venta sugerido</b></td><td><b>' + clp(p.pC + r.tVig) + '</b></td>' +
+    '<td class="l">Facturado neto</td><td>' + clp(r.fact) + '</td></tr></tbody></table>' +
+    '<h3>Movimientos</h3>' +
+    '<table><thead><tr><th class="l">Fecha</th><th class="l">Etapa</th><th class="l">Referencia</th><th>Pallets</th>' +
+    '<th>Buenos</th><th>Por reparar</th><th>Desarme</th><th>Tarifa lote</th><th>Ponderada</th><th>Venta neta</th></tr></thead><tbody>' +
+    r.rows.map(m => '<tr><td class="l">' + fmtF(m.fEv) + '</td><td class="l">' + ETAPA[m.k] + '</td><td class="l">' +
+      esc(m.ref) + '</td><td>' + num(m.cant) + '</td>' +
+      (m.k === 'venta' ? '<td></td><td></td><td></td>'
+        : '<td>' + num(PV.unidades(m, 'b')) + '</td><td>' + num(PV.unidades(m, 'r')) + '</td><td>' + num(PV.unidades(m, 'd')) + '</td>') +
+      '<td>' + (m.tLote != null ? clp(m.tLote) : '') + '</td><td>' + clp(m.tPond) + '</td><td>' +
+      (m.k === 'venta' ? clp(m.totalNeto) : '') + '</td></tr>').join('') + '</tbody></table>';
+}
+
+/* ── cableado ─────────────────────────────────────────────────────────── */
+$('segVista').onclick = e => {
+  const b = e.target.closest('button[data-v]'); if (!b) return;
+  vista = b.dataset.v;
+  if (editId !== null) cancelarEdicion();
+  render();
+  window.scrollTo({ top: 0 });
+};
+$('segModo').onclick = e => { const b = e.target.closest('button[data-m]'); if (b) setModo(b.dataset.m); };
+$('segFiltro').onclick = e => { const b = e.target.closest('button[data-f]'); if (b) { filtro = b.dataset.f; renderPagos(); } };
+$('hojas').onclick = e => {
+  const b = e.target.closest('button[data-id]'); if (!b) return;
+  libro.active = Number(b.dataset.id);
+  vista = 'hoja';
+  if (editId !== null) cancelarEdicion();
+  guardarPronto();
+  render();
+};
+$('tbMovs').onclick = e => {
+  const ed = e.target.closest('button[data-ed]'); if (ed) return editar(Number(ed.dataset.ed));
+  const dl = e.target.closest('button[data-del]'); if (dl) return borrarMov(Number(dl.dataset.del));
+};
+$('tbPagos').onclick = e => {
+  const b = e.target.closest('button[data-pg]'); if (!b) return;
+  const [sid, id] = b.dataset.pg.split(':');
+  marcarPago(sid, id, b.dataset.on === '1');
+};
+$('mLista').onclick = e => {
+  const b = e.target.closest('button[data-rest]'); if (b) restaurar(b.dataset.rest);
+};
+$('selPag').onchange = () => { selCli = $('selPag').value; renderPagos(); };
+$('fCorte').onchange = () => renderPagos();
+$('bAgregar').onclick   = () => agregarHoja(null);
+$('bPrimera').onclick   = () => agregarHoja(null);
+$('bDuplicar').onclick  = () => { const s = activa(); if (s) agregarHoja(s.params); };
+$('bRenombrar').onclick = renombrarHoja;
+$('bEliminar').onclick  = eliminarHoja;
+$('bAgregarMov').onclick = agregarMov;
+$('bCancelar').onclick  = cancelarEdicion;
+$('bCsv').onclick       = csv;
+$('bRespaldos').onclick = verRespaldos;
+$('bImprimir').onclick  = () => { armarReporte(); window.print(); };
+
+['pB', 'pR', 'pD', 'pC', 'pI', 'dPC', 'dPV'].forEach(k => {
+  $(k).oninput = () => {
+    const s = activa(); if (!s) return;
+    const v = Number($(k).value);
+    s.params[k] = isNaN(v) ? PV.DEF[k] : v;
+    guardarPronto();
+    // Se repinta solo lo que depende del parámetro, no el formulario, para no
+    // sacarle el foco a quien está escribiendo.
+    const r = PV.calc(s.movs, s.params);
+    $('tbMovs').innerHTML = tablaMovs(r);
+    $('tbLotes').innerHTML = tablaLotes(r);
+    renderHoja();
+  };
+});
+['fFecha', 'fCant', 'fRef', 'fB', 'fR', 'fD', 'fFi'].forEach(k => { $(k).oninput = preview; });
+$('fPend').onchange = () => { $('cajaFi').style.display = $('fPend').checked ? 'none' : ''; preview(); };
+
+$('fFecha').value = hoy();
+$('fCorte').value = hoy();
+cargar();
+</script>
+</body>
+</html>

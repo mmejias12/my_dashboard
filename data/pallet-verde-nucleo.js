@@ -78,6 +78,28 @@ function unidades(m, k) {
   return Math.round(Number(m.cant || 0) * Number(m[k] || 0) / 100);
 }
 
+/* Los porcentajes de la mezcla de un movimiento. Puede traer el porcentaje
+   (`b`,`r`,`d`), las unidades (`ub`,`ur`,`ud`) o las dos cosas: la pantalla
+   guarda ambas, los movimientos viejos solo el porcentaje, y un respaldo de
+   otra procedencia podria traer solo las unidades.
+   IMPORTA PORQUE ES PLATA: `tarifaLote` trabaja con porcentajes, asi que un
+   movimiento con solo unidades daba tarifa CERO, sin error y sin aviso, y de
+   esa tarifa sale el precio de venta. */
+function mezcla(m) {
+  if (!m) return { b: 0, r: 0, d: 0 };
+  const val = k => { const v = m[k]; return (v === null || v === undefined || v === '' || isNaN(Number(v))) ? 0 : Number(v); };
+  const b = val('b'), r = val('r'), d = val('d');
+  /*  Basta con que UNO sea distinto de cero. Una mezcla declarada entera en
+   *  cero no describe ningun lote -todo lote es de alguna calidad- y tomarla
+   *  por buena deja la tarifa en cero teniendo las unidades al lado. */
+  if (b || r || d) return { b: b, r: r, d: d };
+  const c = Number(m.cant) || 0;
+  if (!c) return { b: 0, r: 0, d: 0 };
+  return { b: (Number(m.ub) || 0) * 100 / c,
+           r: (Number(m.ur) || 0) * 100 / c,
+           d: (Number(m.ud) || 0) * 100 / c };
+}
+
 /* Una compra queda inspeccionada salvo que este marcada como pendiente. */
 const esInspeccionado = m => !!m && m.tipo === 'compra' && !m.pend;
 
@@ -116,9 +138,10 @@ function calc(movs, params) {
   const lotRest = {};
 
   const entraInsp = m => {
-    const tl = tarifaLote(m.b, m.r, m.d, p);
+    const z = mezcla(m);
+    const tl = tarifaLote(z.b, z.r, z.d, p);
     valor += m.cant * tl; sI += m.cant;
-    uB += m.cant * m.b / 100; uR += m.cant * m.r / 100; uD += m.cant * m.d / 100;
+    uB += m.cant * z.b / 100; uR += m.cant * z.r / 100; uD += m.cant * z.d / 100;
     const q = { id: m.id, rest: m.cant };
     fifo.push(q); lotRest[m.id] = q;
     return tl;
@@ -156,7 +179,7 @@ function calc(movs, params) {
 
   const lotes = L.filter(m => m.tipo === 'compra').map(m => Object.assign({}, m, {
     insp: esInspeccionado(m),
-    tLote: esInspeccionado(m) ? tarifaLote(m.b, m.r, m.d, p) : null,
+    tLote: esInspeccionado(m) ? (z => tarifaLote(z.b, z.r, z.d, p))(mezcla(m)) : null,
     rest: esInspeccionado(m) ? (lotRest[m.id] ? lotRest[m.id].rest : 0) : m.cant
   })).sort((a, b) => a.fecha !== b.fecha ? (a.fecha < b.fecha ? -1 : 1) : a.id - b.id);
 
@@ -335,6 +358,121 @@ function nombreLibre(hojas, n, exceptoId) {
     s => s && s.id !== exceptoId && String(s.nombre || '').trim().toLowerCase() === x);
 }
 
+/* ── el reporte de una hoja ────────────────────────────────────────────── */
+
+/*  PARA QUE EXISTE
+ *  El formato de reporteria lo fijo la calculadora original y hay que
+ *  mantenerlo: tres tarjetas arriba (precio de la siguiente venta, saldo en
+ *  stock, acumulado del periodo), la linea de parametros, el saldo de lotes
+ *  recibidos y el detalle de transacciones. Esta funcion arma TODAS las cifras
+ *  de ese reporte; la pagina solo las pinta. Asi se pueden comprobar contra el
+ *  reporte original sin abrir un navegador.
+ *
+ *  POR QUE LAS CIFRAS NO SE CALCULAN EN LA PAGINA
+ *  Son del orden de cuarenta numeros derivados unos de otros, y en papel no hay
+ *  forma de notar que uno esta mal: el reporte se ve igual de prolijo con la
+ *  cifra equivocada. Aca quedan en una funcion pura, comparada numero por
+ *  numero contra el reporte que emitio la calculadora anterior.
+ *
+ *  DOS REGLAS DE PRESENTACION QUE NO SON OBVIAS
+ *    - La mezcla por calidad se reparte con `repartirEnteros` sobre el saldo:
+ *      el saldo es entero y su mezcla sale fraccionaria, y redondear cada parte
+ *      por separado da una suma que no cuadra con el saldo de al lado.
+ *    - Los porcentajes de cada lote salen de las UNIDADES que se muestran, no
+ *      del porcentaje guardado. Asi lo que se lee en la fila siempre concuerda
+ *      consigo mismo, incluso en un movimiento viejo que solo guardo el
+ *      porcentaje y cuyas unidades se reconstruyen redondeando.             */
+
+function porcentajes(partes, total) {
+  const t = Number(total) || 0;
+  return (partes || []).map(x => t ? (Number(x) || 0) * 100 / t : 0);
+}
+
+function reporteHoja(hoja) {
+  if (!esHoja(hoja)) return null;
+  const p = parametros(hoja.params);
+  const r = calc(hoja.movs, p);
+  const iva = 1 + p.pI / 100;
+
+  /*  La mezcla del saldo, en enteros que suman el saldo. */
+  const [uB, uR, uD] = repartirEnteros([r.uB, r.uR, r.uD], r.saldoI);
+  const [pB, pR, pD] = porcentajes([uB, uR, uD], r.saldoI);
+
+  const lote = m => {
+    const ub = unidades(m, 'b'), ur = unidades(m, 'r'), ud = unidades(m, 'd');
+    const [qb, qr, qd] = porcentajes([ub, ur, ud], m.cant);
+    return { ref: m.ref || '', fecha: m.fecha, cant: Number(m.cant) || 0,
+             insp: !!m.insp, fi: m.insp ? fechaInspeccion(m) : '',
+             ub: ub, ur: ur, ud: ud, pb: qb, pr: qr, pd: qd,
+             tLote: m.tLote, rest: Number(m.rest) || 0 };
+  };
+
+  const movs = r.rows.map((m, i) => {
+    const esVenta = m.k === 'venta';
+    /*  La mezcla por calidad solo se muestra donde SE CONOCE: al inspeccionar.
+     *  En la fila de recepcion el lote todavia no se revisa, y ponerle la
+     *  mezcla ahi diria que se supo al llegar. En la venta no corresponde:
+     *  sale del saldo mezclado, no de un lote. */
+    const sabeMezcla = m.k === 'insp' || m.k === 'ci';
+    const ub = sabeMezcla ? unidades(m, 'b') : null;
+    const ur = sabeMezcla ? unidades(m, 'r') : null;
+    const ud = sabeMezcla ? unidades(m, 'd') : null;
+    const q = sabeMezcla ? porcentajes([ub, ur, ud], m.cant) : [0, 0, 0];
+    /*  El signo dice que le pasa al stock: entra con la recepcion, sale con la
+     *  venta, y la inspeccion no mueve el total, solo lo cambia de lado. */
+    const signo = (m.k === 'rec' || m.k === 'ci') ? 1 : (esVenta ? -1 : 0);
+    return {
+      n: i + 1, fecha: m.fEv, k: m.k, ref: m.ref || '',
+      cant: Number(m.cant) || 0, signo: signo,
+      ub: ub, ur: ur, ud: ud, pb: q[0], pr: q[1], pd: q[2],
+      /*  La tarifa del lote solo existe cuando se inspecciona: antes de eso el
+       *  lote no tiene mezcla conocida. */
+      tLote: m.tLote == null ? null : m.tLote,
+      sI: m.sI, sP: m.sP, tPond: m.tPond,
+      precio: m.precio, precioIva: Math.round(m.precio * iva),
+      totalNeto: esVenta ? m.totalNeto : null
+    };
+  });
+
+  /*  La tarifa media de lo vendido se pondera por pallets, no es el promedio
+   *  de las tarifas: dos ventas de 10 y de 1.000 no pesan igual. */
+  let palletsVendidos = 0, tarifaVendida = 0;
+  r.rows.forEach(m => { if (m.k === 'venta') { palletsVendidos += m.cant; tarifaVendida += m.cant * (m.tVenta || 0); } });
+
+  return {
+    nombre: hoja.nombre, params: p, iva: p.pI,
+    desde: movs.length ? movs[0].fecha : '',
+    hasta: movs.length ? movs[movs.length - 1].fecha : '',
+    precio: { tarifa: r.tVig, compra: p.pC, neto: p.pC + r.tVig,
+              conIva: Math.round((p.pC + r.tVig) * iva) },
+    stock: { total: r.saldo, insp: r.saldoI, pend: r.saldoP,
+             uB: uB, uR: uR, uD: uD, pB: pB, pR: pR, pD: pD,
+             /*  Lo que vale el saldo si se vendiera hoy a la tarifa vigente.
+              *  Sale del saldo y no de sumar los lotes: una venta descuenta
+              *  FIFO y deja lotes a medio salir. */
+             valor: Math.round(r.saldoI * (p.pC + r.tVig)) },
+    periodo: { compr: r.compr, nC: r.nC,
+               totalCompra: Math.round(r.compr * p.pC),
+               totalCompraIva: Math.round(Math.round(r.compr * p.pC) * iva),
+               vend: r.vend, nV: r.nV, fact: r.fact,
+               factIva: Math.round(r.fact * iva),
+               tarifaMedia: palletsVendidos ? tarifaVendida / palletsVendidos : 0 },
+    lotes: r.lotes.map(lote),
+    totLotes: {
+      nInsp: r.lotes.filter(l => l.insp).length,
+      saldoInsp: r.saldoI,
+      nPend: r.pend.length,
+      saldoPend: r.saldoP,
+      total: r.saldo
+    },
+    movs: movs,
+    totMovs: { entra: r.compr, sale: r.vend, sI: r.saldoI, sP: r.saldoP,
+               tPond: r.tVig, precio: p.pC + r.tVig,
+               precioIva: Math.round((p.pC + r.tVig) * iva), fact: r.fact },
+    errores: r.errores
+  };
+}
+
 /* ── importar un respaldo ──────────────────────────────────────────────── */
 
 /*  PARA QUE EXISTE
@@ -416,7 +554,14 @@ function revisarLibro(texto) {
         if (!esFecha(m.fi)) { r.problemas.push(q + ': la fecha de inspeccion "' + String(m.fi) + '" no es aaaa-mm-dd.'); return; }
         if (String(m.fi) < String(m.fecha)) { r.problemas.push(q + ': se inspecciona el ' + m.fi + ', antes de llegar el ' + m.fecha + '.'); return; }
       }
-      movs.push(Object.assign({}, m, { id: mid, cant: cant }));
+      /*  Se guarda la mezcla en las DOS formas. El respaldo puede traer solo
+       *  una, y dejarlo a medias arrastra el problema a todo lo que se calcule
+       *  despues con ese movimiento. */
+      const z = mezcla(Object.assign({}, m, { cant: cant }));
+      const ent = k => { const v = m['u' + k]; return (v === null || v === undefined || isNaN(Number(v)))
+                         ? Math.round(cant * z[k] / 100) : Number(v); };
+      movs.push(Object.assign({}, m, { id: mid, cant: cant,
+        b: z.b, r: z.r, d: z.d, ub: ent('b'), ur: ent('r'), ud: ent('d') }));
     });
 
     hojas.push({ id: id, nombre: nombre,
@@ -443,11 +588,12 @@ function revisarLibro(texto) {
 const NUCLEO = {
   DEF: DEF, parametros: parametros, esHoja: esHoja, hojaNueva: hojaNueva,
   tarifaLote: tarifaLote, unidades: unidades, esInspeccionado: esInspeccionado,
-  fechaInspeccion: fechaInspeccion, calc: calc, repartirEnteros: repartirEnteros,
+  fechaInspeccion: fechaInspeccion, mezcla: mezcla, calc: calc, repartirEnteros: repartirEnteros,
   sumaDias: sumaDias, difDias: difDias,
   eventosPago: eventosPago, flujo: flujo, datosResumen: datosResumen,
   totalesResumen: totalesResumen, nombreLibre: nombreLibre,
-  revisarLibro: revisarLibro, esFecha: esFecha
+  revisarLibro: revisarLibro, esFecha: esFecha,
+  reporteHoja: reporteHoja, porcentajes: porcentajes
 };
 
 // Sirve al navegador y a node con el mismo archivo: la pagina lo carga con

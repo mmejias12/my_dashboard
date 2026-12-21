@@ -1067,6 +1067,22 @@ function csv() {
 
 const EST_REP =
   '<style>' +
+  /*  EL PAPEL. Tres cosas que no se ven hasta que se imprime de verdad:
+   *
+   *  1. LOS FONDOS NO SE IMPRIMEN. El navegador descarta los colores de fondo
+   *     salvo que marquen "Gráficos de fondo", que nadie marca. Sin esto, la
+   *     cabecera oscura de las tablas queda en blanco con el texto blanco
+   *     encima, los distintivos pierden su color y la tarjeta del precio
+   *     pierde el suyo. `print-color-adjust: exact` le dice al navegador que
+   *     esos colores son parte del documento y no decoración.
+   *  2. APAISADO. El detalle de transacciones tiene quince columnas. En
+   *     vertical el navegador encoge todo para que quepa y la letra queda
+   *     ilegible; es lo que pasaba. El reporte original también es apaisado.
+   *  3. LAS CABECERAS DE TABLA SON `sticky` en la pantalla. En papel no hay
+   *     dónde pegarse y quedan fuera de su lugar: se vuelven estáticas.      */
+  '@media print{@page{size:A4 landscape;margin:9mm}}' +
+  '#reporte,#reporte *{-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '#reporte th{position:static}' +
   '#reporte{color:#111;font:12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}' +
   '#reporte .regla{height:4px;display:flex;margin-bottom:14px}' +
   '#reporte .regla i{display:block;height:4px}' +

@@ -1057,32 +1057,181 @@ function csv() {
 
 /* ── impresión ────────────────────────────────────────────────────────── */
 /* El reporte se arma aparte y no se imprime la pantalla: la pantalla tiene
-   botones de acción que en papel no significan nada. */
-function armarReporte() {
-  const emision = new Date().toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  const cab = (titulo, sub) =>
-    '<div style="display:flex;align-items:center;gap:14px;border-bottom:2px solid #E02B20;padding-bottom:10px;margin-bottom:14px">' +
-    '<img src="' + document.querySelector('.logo img').src + '" style="width:40px;height:40px;object-fit:contain">' +
-    '<div><div style="font:600 17px system-ui">' + esc(titulo) + '</div>' +
-    '<div style="font:12px system-ui;color:#555">' + esc(sub) + '</div></div>' +
-    '<div style="margin-left:auto;font:11px system-ui;color:#555;text-align:right">REDTEC<br>Emitido ' + emision + '</div></div>';
-  const estilo = '<style>#reporte table{width:100%;border-collapse:collapse;font:11px system-ui;color:#000}' +
-    '#reporte th,#reporte td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:right}' +
-    '#reporte th{background:#f4f4f5;text-align:right;font-weight:600}' +
-    '#reporte th.l,#reporte td.l{text-align:left}' +
-    '#reporte h3{font:600 13px system-ui;margin:16px 0 6px}</style>';
+   botones de acción que en papel no significan nada.
 
+   EL FORMATO LO FIJÓ LA CALCULADORA ANTERIOR y hay que mantenerlo: tres
+   tarjetas arriba, la línea de parámetros, el saldo de lotes recibidos y el
+   detalle de transacciones. Acá solo se pinta; TODAS las cifras salen de
+   PV.reporteHoja, que está comparada número por número contra el reporte que
+   emitió esa calculadora. */
+
+const EST_REP =
+  '<style>' +
+  '#reporte{color:#111;font:12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}' +
+  '#reporte .regla{height:4px;display:flex;margin-bottom:14px}' +
+  '#reporte .regla i{display:block;height:4px}' +
+  '#reporte .cab{display:flex;align-items:flex-end;gap:16px;border-bottom:2px solid #E02B20;padding-bottom:12px;margin-bottom:16px}' +
+  '#reporte .cab .marca{display:flex;align-items:center}' +
+  '#reporte .cab img{height:40px;object-fit:contain}' +
+  '#reporte .cab .marca span{font:800 27px system-ui;color:#2b3440;letter-spacing:-.01em;margin-left:-3px}' +
+  '#reporte .cab .der{margin-left:auto;text-align:right}' +
+  '#reporte .cab h2{margin:0;font:700 17px system-ui;color:#1f2733}' +
+  '#reporte .cab .sub2{font:11px system-ui;color:#6b7280;margin-top:3px}' +
+  '#reporte .tarjetas{display:flex;gap:12px;align-items:stretch;margin-bottom:12px}' +
+  '#reporte .tj{flex:1;border:1px solid #d9dde3;border-radius:7px;padding:11px 13px}' +
+  '#reporte .tj.destaca{border:1.5px solid #E02B20;background:#FDF2F1;flex:1.25}' +
+  '#reporte .tj .rot{font:600 9.5px system-ui;letter-spacing:.09em;text-transform:uppercase;color:#6b7280;margin-bottom:7px}' +
+  '#reporte .tj .gran{font:700 27px system-ui;line-height:1.05;color:#1f2733}' +
+  '#reporte .tj.destaca .gran{color:#E02B20}' +
+  '#reporte .tj .gran span{font:600 12px system-ui;color:#6b7280}' +
+  '#reporte .tj.destaca .gran span{color:#b5342c}' +
+  '#reporte .tj p{margin:4px 0 0;font:11.5px system-ui;line-height:1.5;color:#374151}' +
+  '#reporte .tj p.nota{font-style:italic;color:#6b7280;margin-top:6px}' +
+  '#reporte .params{font:11.5px system-ui;color:#374151;margin:0 0 16px}' +
+  '#reporte h3{display:flex;align-items:center;gap:7px;font:700 13px system-ui;color:#1f2733;margin:18px 0 8px}' +
+  '#reporte h3::before{content:"";width:4px;height:15px;background:#2E9460;border-radius:2px}' +
+  '#reporte table{width:100%;border-collapse:collapse;font:10.5px system-ui}' +
+  '#reporte th{background:#3E4A59;color:#fff;font-weight:600;padding:7px 7px;text-align:right;white-space:nowrap;' +
+  'text-transform:none;letter-spacing:normal}' +
+  '#reporte td{letter-spacing:normal}' +
+  '#reporte th.l,#reporte td.l{font-variant-numeric:normal}' +
+  '#reporte td{padding:6px 7px;text-align:right;border-bottom:1px solid #e8eaee;white-space:nowrap}' +
+  '#reporte th.l,#reporte td.l{text-align:left}' +
+  '#reporte tfoot td{background:#eef0f3;font-weight:700;border-bottom:1px solid #d9dde3}' +
+  '#reporte .pill{display:inline-block;padding:2px 9px;border-radius:11px;color:#fff;font:600 10px system-ui}' +
+  '#reporte .pill.compra{background:#4B5563}' +
+  '#reporte .pill.insp{background:#2E9460}' +
+  '#reporte .pill.venta{background:#B45309}' +
+  '#reporte .pill.estado{background:#4B5563}' +
+  '#reporte .pill.pendiente{background:#9AA1AC}' +
+  '#reporte .gris{color:#8b93a1}' +
+  '#reporte .pie{display:flex;gap:16px;margin-top:14px;padding-top:9px;border-top:1px solid #e8eaee;' +
+  'font:9.5px system-ui;color:#6b7280}' +
+  '#reporte .pie .der{margin-left:auto;white-space:nowrap}' +
+  '#reporte tr{break-inside:avoid;page-break-inside:avoid}' +
+  '#reporte h3{break-after:avoid;page-break-after:avoid}' +
+  '</style>';
+
+/* La cabecera es la misma en los tres reportes: la franja, el logo, el título
+   a la derecha y el período. */
+function cabRep(titulo, sub) {
+  return '<div class="regla"><i style="background:#2E9460;width:26%"></i>' +
+         '<i style="background:#1f6b45;flex:1"></i></div>' +
+         '<div class="cab"><div class="marca"><img src="' + document.querySelector('.logo img').src +
+         '" alt="REDTEC"><span>EDTEC</span></div>' +
+         '<div class="der"><h2>' + esc(titulo) + '</h2>' +
+         '<div class="sub2">' + esc(sub) + '</div></div></div>';
+}
+function pieRep(txt) {
+  return '<div class="pie"><div>' + esc(txt) + '</div>' +
+         '<div class="der">Redtec · Nuevos Negocios</div></div>';
+}
+const emitido = () => new Date().toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
+  ' ' + new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+
+/* El reporte de una hoja, que es el formato de referencia. */
+function repHoja(s) {
+  const R = PV.reporteHoja(s);
+  if (!R) return '';
+  const p = R.params;
+  const periodo = R.desde ? 'Período: ' + fmtF(R.desde) + ' al ' + fmtF(R.hasta) + ' · ' : '';
+
+  const tarjetas =
+    '<div class="tarjetas">' +
+      '<div class="tj destaca"><div class="rot">Precio para la siguiente venta</div>' +
+        '<div class="gran">' + clp(R.precio.neto) + ' <span>neto / pallet</span></div>' +
+        '<p>' + clp(R.precio.conIva) + ' con IVA (' + dec(R.iva) + '%)<br>' +
+        'Compra ' + clp(R.precio.compra) + ' + tarifa ponderada ' + clp(R.precio.tarifa) + '</p>' +
+        '<p class="nota">Tarifa calculada solo con lotes inspeccionados.</p></div>' +
+      '<div class="tj"><div class="rot">Saldo en stock</div>' +
+        '<div class="gran">' + num(R.stock.total) + ' <span>pallets</span></div>' +
+        '<p>Inspeccionados: <b>' + num(R.stock.insp) + '</b> · Por inspeccionar: <b>' + num(R.stock.pend) + '</b><br>' +
+        'Saldo inspeccionado: ' + num(R.stock.uB) + ' buenos · ' + num(R.stock.uR) + ' por reparar · ' +
+        num(R.stock.uD) + ' desarme (' + pct(R.stock.pB) + ' / ' + pct(R.stock.pR) + ' / ' + pct(R.stock.pD) + ')<br>' +
+        'Valor del saldo inspeccionado a precio de venta: ' + clp(R.stock.valor) + ' neto</p></div>' +
+      '<div class="tj"><div class="rot">Acumulado del período</div>' +
+        '<p style="margin-top:0">Comprados: <b>' + num(R.periodo.compr) + '</b> pallets en ' + num(R.periodo.nC) + ' lotes<br>' +
+        'Total compra pallets: <b>' + clp(R.periodo.totalCompra) + '</b> (' + clp(R.periodo.totalCompraIva) + ' c/IVA)<br>' +
+        'Vendidos: <b>' + num(R.periodo.vend) + '</b> pallets en ' + num(R.periodo.nV) + ' entregas<br>' +
+        'Facturación neta: <b>' + clp(R.periodo.fact) + '</b> (' + clp(R.periodo.factIva) + ' c/IVA)<br>' +
+        'Tarifa media vendida: <b>' + clp(R.periodo.tarifaMedia) + '</b></p></div>' +
+    '</div>';
+
+  const params = '<p class="params"><b>Parámetros netos:</b> tarifa bueno ' + clp(p.pB) +
+    ' · por reparar ' + clp(p.pR) + ' · desarme ' + clp(p.pD) +
+    ' · precio de compra pallet ' + clp(p.pC) + ' · IVA ' + dec(p.pI) + '%</p>';
+
+  const brd = (b, r, d, qb, qr, qd) => b == null ? '' :
+    num(b) + ' / ' + num(r) + ' / ' + num(d) +
+    ' <span class="gris">(' + pct(qb) + ' / ' + pct(qr) + ' / ' + pct(qd) + ')</span>';
+
+  const tLotes =
+    '<h3>Saldo de lotes recibidos</h3><table><thead><tr>' +
+    '<th class="l">Lote / referencia</th><th class="l">Recepción</th><th>Recibidos</th>' +
+    '<th class="l">Estado</th><th>Unid. B / R / D</th><th>Tarifa lote</th><th>Saldo</th></tr></thead><tbody>' +
+    R.lotes.map(l => '<tr><td class="l">' + esc(l.ref) + '</td><td class="l">' + fmtF(l.fecha) + '</td>' +
+      '<td>' + num(l.cant) + '</td><td class="l">' +
+      (l.insp ? '<span class="pill estado">Inspeccionado</span> <span class="gris">' + fmtF(l.fi) + '</span>'
+              : '<span class="pill pendiente">Por inspeccionar</span>') + '</td>' +
+      '<td>' + (l.insp ? brd(l.ub, l.ur, l.ud, l.pb, l.pr, l.pd) : '') + '</td>' +
+      '<td>' + (l.tLote == null ? '' : clp(l.tLote)) + '</td>' +
+      '<td><b>' + num(l.rest) + '</b></td></tr>').join('') +
+    '</tbody><tfoot>' +
+    '<tr><td class="l" colspan="6">Saldo inspeccionado (' + num(R.totLotes.nInsp) + ' lotes) · tarifa ponderada ' +
+      clp(R.precio.tarifa) + '</td><td>' + num(R.totLotes.saldoInsp) + '</td></tr>' +
+    '<tr><td class="l" colspan="6">Saldo por inspeccionar (' + num(R.totLotes.nPend) + ' lotes) · no entra en la tarifa</td>' +
+      '<td>' + num(R.totLotes.saldoPend) + '</td></tr>' +
+    '<tr><td class="l" colspan="6">Saldo total en stock</td><td>' + num(R.totLotes.total) + '</td></tr>' +
+    '</tfoot></table>';
+
+  const PILL = { rec: ['compra', 'Compra'], ci: ['insp', 'Compra + insp.'],
+                 insp: ['insp', 'Inspección'], venta: ['venta', 'Venta'] };
+  /* En "Por insp." el cero se escribe con raya: en una columna corriente, un 0
+     se confunde con el saldo de la fila de al lado; la raya dice "ya no queda
+     nada esperando". */
+  const raya = n => n ? num(n) : '–';
+  const uno = (v, q) => v == null ? '' : num(v) + ' <span class="gris">' + pct(q) + '</span>';
+
+  const tMovs =
+    '<h3>Detalle de transacciones</h3><table><thead><tr>' +
+    '<th>#</th><th class="l">Fecha</th><th class="l">Tipo</th><th class="l">Referencia</th><th>Cantidad</th>' +
+    '<th>Buenos</th><th>Reparar</th><th>Desarme</th><th>Tarifa lote</th><th>Saldo insp.</th><th>Por insp.</th>' +
+    '<th>Tarifa pond.</th><th>Precio neto</th><th>Precio c/IVA</th><th>Total venta neto</th></tr></thead><tbody>' +
+    R.movs.map(m => '<tr><td>' + m.n + '</td><td class="l">' + fmtF(m.fecha) + '</td>' +
+      '<td class="l"><span class="pill ' + PILL[m.k][0] + '">' + PILL[m.k][1] + '</span></td>' +
+      '<td class="l">' + esc(m.ref) + '</td>' +
+      '<td>' + (m.signo > 0 ? '+' : m.signo < 0 ? '−' : '') + num(m.cant) + '</td>' +
+      '<td>' + uno(m.ub, m.pb) + '</td><td>' + uno(m.ur, m.pr) + '</td><td>' + uno(m.ud, m.pd) + '</td>' +
+      '<td>' + (m.tLote == null ? '' : clp(m.tLote)) + '</td>' +
+      '<td>' + num(m.sI) + '</td><td>' + raya(m.sP) + '</td>' +
+      '<td><b>' + clp(m.tPond) + '</b></td><td>' + clp(m.precio) + '</td><td>' + clp(m.precioIva) + '</td>' +
+      '<td>' + (m.totalNeto == null ? '' : clp(m.totalNeto)) + '</td></tr>').join('') +
+    '</tbody><tfoot><tr><td class="l" colspan="4">Totales</td>' +
+    '<td>+' + num(R.totMovs.entra) + ' / −' + num(R.totMovs.sale) + '</td>' +
+    '<td colspan="4"></td><td>' + num(R.totMovs.sI) + '</td><td>' + num(R.totMovs.sP) + '</td>' +
+    '<td>' + clp(R.totMovs.tPond) + '</td><td>' + clp(R.totMovs.precio) + '</td><td>' + clp(R.totMovs.precioIva) + '</td>' +
+    '<td>' + clp(R.totMovs.fact) + '</td></tr></tfoot></table>';
+
+  return cabRep('Reporte de tarifa ponderada · Pallets ' + R.nombre, periodo + 'Emitido: ' + emitido()) +
+         tarjetas + params + tLotes + tMovs +
+         pieRep('Valores en pesos chilenos. Los lotes por inspeccionar no entran en la tarifa; cada lote se ' +
+                'pondera desde su fecha de inspección. Las ventas salen a la tarifa vigente.');
+}
+
+function armarReporte() {
   if (vista === 'resumen') {
     const D = PV.datosResumen(libro.sheets), T = PV.totalesResumen(D);
-    $('reporte').innerHTML = estilo + cab('Pallet verde · resumen consolidado', D.length + ' cliente(s) / proveedor(es)') +
+    $('reporte').innerHTML = EST_REP +
+      cabRep('Resumen consolidado · Pallet verde', D.length + ' cliente(s) / proveedor(es) · Emitido: ' + emitido()) +
       '<table><thead><tr><th class="l">Cliente / proveedor</th><th>Saldo insp.</th><th>Por insp.</th>' +
       '<th>Tarifa vigente</th><th>Venta sugerida</th><th>Comprados</th><th>Vendidos</th><th>Facturado neto</th></tr></thead><tbody>' +
       D.map(x => '<tr><td class="l">' + esc(x.s.nombre) + '</td><td>' + num(x.r.saldoI) + '</td><td>' + num(x.r.saldoP) +
         '</td><td>' + clp(x.r.tVig) + '</td><td>' + clp(x.pv) + '</td><td>' + num(x.r.compr) + '</td><td>' +
         num(x.r.vend) + '</td><td>' + clp(x.r.fact) + '</td></tr>').join('') +
-      '</tbody><tfoot><tr><td class="l"><b>Total</b></td><td><b>' + num(T.saldoI) + '</b></td><td><b>' + num(T.saldoP) +
-      '</b></td><td></td><td></td><td><b>' + num(T.compr) + '</b></td><td><b>' + num(T.vend) + '</b></td><td><b>' +
-      clp(T.fact) + '</b></td></tr></tfoot></table>';
+      '</tbody><tfoot><tr><td class="l">Total</td><td>' + num(T.saldoI) + '</td><td>' + num(T.saldoP) +
+      '</td><td></td><td></td><td>' + num(T.compr) + '</td><td>' + num(T.vend) + '</td><td>' +
+      clp(T.fact) + '</td></tr></tfoot></table>' +
+      pieRep('Valores en pesos chilenos. La tarifa vigente de cada hoja se calcula solo con sus lotes inspeccionados.');
     return;
   }
   if (vista === 'pagos') {
@@ -1090,11 +1239,14 @@ function armarReporte() {
     const hojas = selCli === 'all' ? libro.sheets : libro.sheets.filter(s => String(s.id) === String(selCli));
     const f = PV.flujo(hojas, corte, hoy());
     const quien = selCli === 'all' ? 'todos los clientes y proveedores' : (hojas[0] ? hojas[0].nombre : '');
-    $('reporte').innerHTML = estilo + cab('Pallet verde · estado de pagos y cobros', quien + ' · saldo al ' + fmtF(corte)) +
+    $('reporte').innerHTML = EST_REP +
+      cabRep('Estado de pagos y cobros · Pallet verde',
+             quien + ' · saldo al ' + fmtF(corte) + ' · Emitido: ' + emitido()) +
       '<table><thead><tr><th class="l">Vence</th><th class="l">Cliente / proveedor</th><th class="l">Tipo</th>' +
       '<th class="l">Referencia</th><th>Pallets</th><th>Total con IVA</th><th class="l">Estado</th></tr></thead><tbody>' +
       f.ev.map(e => '<tr><td class="l">' + fmtF(e.vence) + '</td><td class="l">' + esc(e.cli) + '</td><td class="l">' +
-        (e.tipo === 'pago' ? 'Por pagar' : 'Por cobrar') + '</td><td class="l">' + esc(e.ref) + '</td><td>' +
+        '<span class="pill ' + (e.tipo === 'pago' ? 'compra' : 'insp') + '">' +
+        (e.tipo === 'pago' ? 'Por pagar' : 'Por cobrar') + '</span></td><td class="l">' + esc(e.ref) + '</td><td>' +
         num(e.cant) + '</td><td>' + clp(e.total) + '</td><td class="l">' +
         (e.pag ? 'Saldado' : (e.dias < 0 ? 'Vencido ' + (-e.dias) + ' d' : 'Pendiente')) + '</td></tr>').join('') +
       '</tbody></table>' +
@@ -1102,29 +1254,12 @@ function armarReporte() {
       '<tr><td class="l">Por pagar pendiente</td><td>' + clp(f.pPend) + '</td><td class="l">vencido</td><td>' + clp(f.pVenc) + '</td></tr>' +
       '<tr><td class="l">Por cobrar pendiente</td><td>' + clp(f.cPend) + '</td><td class="l">vencido</td><td>' + clp(f.cVenc) + '</td></tr>' +
       '<tr><td class="l"><b>Saldo neto</b></td><td><b>' + sgn(f.neto) + '</b></td><td class="l">al ' + fmtF(corte) + '</td><td><b>' +
-      sgn(f.netoCorte) + '</b></td></tr></tbody></table>';
+      sgn(f.netoCorte) + '</b></td></tr></tbody></table>' +
+      pieRep('Valores en pesos chilenos, con IVA incluido. Cada recepción genera una cuenta por pagar y cada venta una por cobrar.');
     return;
   }
-  const s = activa(); if (!s) { $('reporte').innerHTML = ''; return; }
-  const p = PV.parametros(s.params), r = PV.calc(s.movs, p);
-  $('reporte').innerHTML = estilo + cab('Pallet verde · ' + s.nombre, 'Tarifa ponderada de reparación') +
-    '<table><tbody>' +
-    '<tr><td class="l">Tarifa bueno</td><td>' + clp(p.pB) + '</td><td class="l">Tarifa por reparar</td><td>' + clp(p.pR) +
-    '</td><td class="l">Tarifa desarme</td><td>' + clp(p.pD) + '</td></tr>' +
-    '<tr><td class="l">Precio de compra</td><td>' + clp(p.pC) + '</td><td class="l">Saldo inspeccionado</td><td>' + num(r.saldoI) +
-    '</td><td class="l">Por inspeccionar</td><td>' + num(r.saldoP) + '</td></tr>' +
-    '<tr><td class="l"><b>Tarifa ponderada vigente</b></td><td><b>' + clp(r.tVig) + '</b></td>' +
-    '<td class="l"><b>Precio de venta sugerido</b></td><td><b>' + clp(p.pC + r.tVig) + '</b></td>' +
-    '<td class="l">Facturado neto</td><td>' + clp(r.fact) + '</td></tr></tbody></table>' +
-    '<h3>Movimientos</h3>' +
-    '<table><thead><tr><th class="l">Fecha</th><th class="l">Etapa</th><th class="l">Referencia</th><th>Pallets</th>' +
-    '<th>Buenos</th><th>Por reparar</th><th>Desarme</th><th>Tarifa lote</th><th>Ponderada</th><th>Venta neta</th></tr></thead><tbody>' +
-    r.rows.map(m => '<tr><td class="l">' + fmtF(m.fEv) + '</td><td class="l">' + ETAPA[m.k] + '</td><td class="l">' +
-      esc(m.ref) + '</td><td>' + num(m.cant) + '</td>' +
-      (m.k === 'venta' ? '<td></td><td></td><td></td>'
-        : '<td>' + num(PV.unidades(m, 'b')) + '</td><td>' + num(PV.unidades(m, 'r')) + '</td><td>' + num(PV.unidades(m, 'd')) + '</td>') +
-      '<td>' + (m.tLote != null ? clp(m.tLote) : '') + '</td><td>' + clp(m.tPond) + '</td><td>' +
-      (m.k === 'venta' ? clp(m.totalNeto) : '') + '</td></tr>').join('') + '</tbody></table>';
+  const s = activa();
+  $('reporte').innerHTML = s ? EST_REP + repHoja(s) : '';
 }
 
 /* ── cableado ─────────────────────────────────────────────────────────── */

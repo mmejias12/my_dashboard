@@ -182,6 +182,10 @@ tfoot td{border-top:1px solid var(--line);border-bottom:0;font-weight:600;backgr
     <button type="button" class="btn" id="bRenombrar">Renombrar</button>
     <button type="button" class="btn" id="bDuplicar">Nueva con estos parámetros</button>
     <button type="button" class="btn peligro" id="bEliminar">Eliminar hoja</button>
+    <button type="button" class="btn" id="bImportar">Importar respaldo</button>
+    <!-- El selector de archivo va oculto: el boton de arriba lo dispara, para
+         que se vea igual que los demas y no como un control de formulario. -->
+    <input type="file" id="fImportar" accept=".json,application/json" style="display:none">
   </div>
   <button type="button" class="btn" id="bImprimir">Imprimir</button>
   <button type="button" class="btn" id="bCsv">CSV</button>
@@ -906,6 +910,55 @@ function marcarPago(sid, id, on) {
   renderPagos();
 }
 
+/* ── importar un respaldo de la calculadora anterior ──────────────────── */
+/* El area venia trabajando en la calculadora que guardaba en el localStorage
+   del navegador. El respaldo JSON que esa calculadora exporta es el unico
+   puente, y "Respaldos" no servia: lista solo los que genero este servidor.
+   Importar PISA el libro completo, asi que se revisa primero, se muestra que
+   trae y recien ahi se pregunta. La revision vive en el motor y esta probada
+   aparte. */
+async function importar(archivo) {
+  if (!archivo) return;
+  if (!puedeEscribir) { await aviso('Solo lectura', 'Necesitas el rol comercial para importar.'); return; }
+
+  let texto = '';
+  try { texto = await archivo.text(); }
+  catch (e) { await aviso('No se pudo leer', 'No se pudo abrir el archivo: ' + String(e.message || e)); return; }
+
+  const r = PV.revisarLibro(texto);
+  if (!r.ok) {
+    /*  Un archivo que no se entiende NO se importa. Traducirlo a un libro
+        vacio, que es lo correcto cuando el servidor lee un blob roto, aca
+        borraria lo que hay. */
+    await modal({
+      titulo: 'Ese archivo no se puede importar',
+      texto: 'No se cambio nada. Lo que encontre:',
+      html: '<ul style="margin:0;padding-left:18px">' +
+            r.problemas.slice(0, 12).map(x => '<li>' + esc(x) + '</li>').join('') +
+            (r.problemas.length > 12 ? '<li>y ' + (r.problemas.length - 12) + ' mas</li>' : '') +
+            '</ul>',
+      soloAceptar: true, aceptar: 'Entendido'
+    });
+    return;
+  }
+
+  const hay = libro.sheets.length;
+  const nombres = r.libro.sheets.map(h => h.nombre + ' (' + h.movs.length + ')').join(', ');
+  const si = await confirmar('Importar respaldo',
+    'El archivo trae ' + r.hojas + ' hoja(s) y ' + r.movs + ' movimiento(s): ' + nombres + '.\n\n' +
+    (hay ? 'Se REEMPLAZA el libro actual, que tiene ' + hay + ' hoja(s). Antes de pisarlo queda un ' +
+           'respaldo automatico en el servidor, asi que se puede volver atras desde Respaldos.'
+         : 'El libro esta vacio, asi que no se pierde nada.'),
+    'Importar');
+  if (!si) return;
+
+  libro = r.libro;
+  render();
+  await guardar();
+  await aviso('Respaldo importado',
+    'Quedaron ' + r.hojas + ' hoja(s) y ' + r.movs + ' movimiento(s).');
+}
+
 /* ── respaldos ────────────────────────────────────────────────────────── */
 async function verRespaldos() {
   const r = await fetch(API + '?respaldos=1').catch(() => null);
@@ -1115,6 +1168,8 @@ $('bAgregarMov').onclick = agregarMov;
 $('bCancelar').onclick  = cancelarEdicion;
 $('bCsv').onclick       = csv;
 $('bRespaldos').onclick = verRespaldos;
+$('bImportar').onclick = () => { $('fImportar').value = ''; $('fImportar').click(); };
+$('fImportar').onchange = e => importar(e.target.files && e.target.files[0]);
 $('bImprimir').onclick  = () => { armarReporte(); window.print(); };
 
 ['pB', 'pR', 'pD', 'pC', 'pI', 'dPC', 'dPV'].forEach(k => {

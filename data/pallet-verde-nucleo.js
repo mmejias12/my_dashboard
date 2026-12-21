@@ -335,13 +335,119 @@ function nombreLibre(hojas, n, exceptoId) {
     s => s && s.id !== exceptoId && String(s.nombre || '').trim().toLowerCase() === x);
 }
 
+/* ── importar un respaldo ──────────────────────────────────────────────── */
+
+/*  PARA QUE EXISTE
+ *  El modulo arranco en blanco y la calculadora anterior guardaba todo en el
+ *  localStorage del navegador del area. El unico puente entre las dos es el
+ *  respaldo JSON que esa calculadora exporta, y hasta ahora no habia como
+ *  meterlo: "Respaldos" solo lista los que el propio servidor fue guardando.
+ *
+ *  POR QUE VALIDA MAS QUE EL SERVIDOR
+ *  `api/pallet-verde-store` acepta cualquier hoja con id numerico, nombre de
+ *  texto, params objeto y movs arreglo, y cuando el blob viene roto lo traduce
+ *  a un libro vacio. Eso esta bien ahi: mas vale una pantalla vacia que una
+ *  caida. Aca seria lo peor posible, porque importar PISA el libro: un archivo
+ *  equivocado traducido a "libro vacio" borraria lo que habia. Entonces aca un
+ *  archivo que no se entiende NO se importa, y se dice por que.
+ *
+ *  QUE SE REVISA Y POR QUE CADA COSA
+ *    - `tipo` solo puede ser compra o venta. El motor trata como VENTA todo lo
+ *      que no sea 'compra', asi que un tipo mal escrito no falla: resta del
+ *      saldo en silencio.
+ *    - la fecha tiene que ser aaaa-mm-dd. El motor ordena los eventos
+ *      comparando las fechas como texto; con otro formato el orden se mezcla y
+ *      una venta puede quedar antes de la compra que la abastece.
+ *    - `cant` tiene que ser un numero mayor que cero. Un texto se propaga como
+ *      NaN y deja la tarifa ponderada en blanco.
+ *    - ids repetidos, de hoja o de movimiento. `eventosPago` busca el
+ *      movimiento por id (`movs.find`) y con un id repetido toma el primero:
+ *      los montos por pagar saldrian del movimiento equivocado.
+ *    - `fi` anterior a la fecha de llegada. Se inspeccionaria un lote que
+ *      todavia no llega y el saldo pasa por negativo.
+ *  Devuelve el libro ya normalizado y el detalle, para poder mostrar que entra
+ *  ANTES de pisar nada. */
+const FECHA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+const esFecha = v => FECHA_ISO.test(String(v == null ? '' : v));
+
+function revisarLibro(texto) {
+  const r = { ok: false, libro: null, hojas: 0, movs: 0, problemas: [] };
+  const falla = m => { r.problemas.push(m); return r; };
+
+  let p = null;
+  try { p = JSON.parse(String(texto == null ? '' : texto)); }
+  catch (e) { return falla('El archivo no es un JSON valido.'); }
+
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return falla('El archivo no contiene un libro.');
+  if (!Array.isArray(p.sheets)) return falla('El archivo no trae la lista de hojas ("sheets").');
+  if (!p.sheets.length) return falla('El archivo no trae ninguna hoja.');
+
+  const idsHoja = Object.create(null);
+  const hojas = [];
+  p.sheets.forEach((s, i) => {
+    const donde = 'hoja ' + (i + 1);
+    if (!s || typeof s !== 'object' || Array.isArray(s)) { r.problemas.push(donde + ': no es una hoja.'); return; }
+    const id = Number(s.id);
+    if (!isFinite(id)) { r.problemas.push(donde + ': el id no es un numero.'); return; }
+    if (idsHoja[id]) { r.problemas.push(donde + ': el id ' + id + ' esta repetido.'); return; }
+    idsHoja[id] = 1;
+    const nombre = String(s.nombre == null ? '' : s.nombre).trim();
+    if (!nombre) r.problemas.push(donde + ': no tiene nombre.');
+    if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params))
+      r.problemas.push(donde + ' (' + (nombre || id) + '): no trae parametros.');
+    if (!Array.isArray(s.movs)) { r.problemas.push(donde + ' (' + (nombre || id) + '): no trae movimientos.'); return; }
+
+    const idsMov = Object.create(null);
+    const movs = [];
+    s.movs.forEach((m, j) => {
+      const q = (nombre || id) + ', movimiento ' + (j + 1);
+      if (!m || typeof m !== 'object' || Array.isArray(m)) { r.problemas.push(q + ': no es un movimiento.'); return; }
+      const mid = Number(m.id);
+      if (!isFinite(mid)) { r.problemas.push(q + ': el id no es un numero.'); return; }
+      if (idsMov[mid]) { r.problemas.push(q + ': el id ' + mid + ' esta repetido en la hoja.'); return; }
+      idsMov[mid] = 1;
+      if (m.tipo !== 'compra' && m.tipo !== 'venta') {
+        r.problemas.push(q + ': el tipo "' + String(m.tipo) + '" no es compra ni venta.'); return;
+      }
+      if (!esFecha(m.fecha)) { r.problemas.push(q + ': la fecha "' + String(m.fecha) + '" no es aaaa-mm-dd.'); return; }
+      const cant = Number(m.cant);
+      if (!isFinite(cant) || cant <= 0) { r.problemas.push(q + ': la cantidad "' + String(m.cant) + '" no es un numero mayor que cero.'); return; }
+      if (m.fi !== null && m.fi !== undefined && m.fi !== '') {
+        if (!esFecha(m.fi)) { r.problemas.push(q + ': la fecha de inspeccion "' + String(m.fi) + '" no es aaaa-mm-dd.'); return; }
+        if (String(m.fi) < String(m.fecha)) { r.problemas.push(q + ': se inspecciona el ' + m.fi + ', antes de llegar el ' + m.fecha + '.'); return; }
+      }
+      movs.push(Object.assign({}, m, { id: mid, cant: cant }));
+    });
+
+    hojas.push({ id: id, nombre: nombre,
+                 params: parametros(s.params),
+                 movs: movs,
+                 seq: Math.max(Number(s.seq) || 1, 1 + movs.reduce((a, m) => Math.max(a, m.id), 0)) });
+    r.movs += movs.length;
+  });
+
+  if (r.problemas.length) return r;
+  if (!hojas.length) return falla('No quedo ninguna hoja utilizable.');
+
+  r.hojas = hojas.length;
+  /*  `active` tiene que apuntar a una hoja que exista, o la pantalla abre sin
+   *  hoja seleccionada. `seqH` es el proximo id: si viene mas bajo que los ids
+   *  que ya hay, la proxima hoja que se cree pisaria a una de estas. */
+  const act = hojas.some(h => h.id === p.active) ? p.active : hojas[0].id;
+  r.libro = { sheets: hojas, active: act,
+              seqH: Math.max(Number(p.seqH) || 1, 1 + hojas.reduce((a, h) => Math.max(a, h.id), 0)) };
+  r.ok = true;
+  return r;
+}
+
 const NUCLEO = {
   DEF: DEF, parametros: parametros, esHoja: esHoja, hojaNueva: hojaNueva,
   tarifaLote: tarifaLote, unidades: unidades, esInspeccionado: esInspeccionado,
   fechaInspeccion: fechaInspeccion, calc: calc, repartirEnteros: repartirEnteros,
   sumaDias: sumaDias, difDias: difDias,
   eventosPago: eventosPago, flujo: flujo, datosResumen: datosResumen,
-  totalesResumen: totalesResumen, nombreLibre: nombreLibre
+  totalesResumen: totalesResumen, nombreLibre: nombreLibre,
+  revisarLibro: revisarLibro, esFecha: esFecha
 };
 
 // Sirve al navegador y a node con el mismo archivo: la pagina lo carga con

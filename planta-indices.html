@@ -303,6 +303,16 @@ function pintar(){
   $('excel').disabled = !SEC.length;
 }
 
+/*  `fuente.ot` paso de ser un nombre de archivo a ser una lista: la carpeta
+ *  tiene el historico y los incrementales con los dias nuevos. Si se dejara tal
+ *  cual, la pantalla mostraria los nombres pegados con coma. */
+function fuenteTexto(){
+  var f = (D.fuente || {}).ot;
+  if (!f) return '';
+  if (typeof f === 'string') return f;
+  return f.join(' · ');
+}
+
 function aExcel(){
   var wb = XLSX.utils.book_new();
   var T = RESUMEN.total, ix = RESUMEN.indices;
@@ -311,7 +321,6 @@ function aExcel(){
     ['Rango consultado', RESUMEN.desde + ' a ' + RESUMEN.hasta],
     ['Planta', RESUMEN.planta],
     ['Datos al', (D.rango && D.rango.hasta) || ''],
-    ['Fuente', (D.fuente && D.fuente.ot) || ''],
     ['Generado', new Date().toISOString().slice(0, 19).replace('T', ' ')],
     [],
     ['Indicador', 'Valor', 'Numerador', 'Denominador'],
@@ -325,6 +334,22 @@ function aExcel(){
     ['IUP', (D.definiciones || {}).iup || ''],
     []
   ];
+  /*  La fuente ya no es un archivo sino la lista de los que se fusionaron: el
+   *  historico mas los incrementales con los dias nuevos. Va uno por fila, con
+   *  cuantas OT aporto cada uno, para que se vea de donde salio cada dia. */
+  lectura.push([]);
+  lectura.push(['Archivos de SAP que alimentan este dato']);
+  lectura.push(['Archivo', 'Filas', 'OT suyas', 'Líneas usadas']);
+  (((D.fuente || {}).por_archivo_ot) || []).forEach(function (a){
+    lectura.push([a.archivo, a.filas, a.propias, a.usadas]);
+  });
+  if (!(((D.fuente || {}).por_archivo_ot) || []).length) {
+    lectura.push([fuenteTexto(), '', '', '']);
+  }
+  (((D.fuente || {}).inspeccion) || []).forEach(function (a){
+    lectura.push([a, '(inspección)', '', '']);
+  });
+  lectura.push([]);
   (D.avisos || []).forEach(function (a){ lectura.push(['OJO', a]); });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lectura), 'Lectura');
 

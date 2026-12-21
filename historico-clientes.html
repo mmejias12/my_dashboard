@@ -967,9 +967,29 @@ function tabla(el, cols, filas, fila, vacio, alClic, orden) {
    nombre suelto haría que el detalle y el total no cuadren, y entonces no se
    le cree a ninguno de los dos. */
 var MFILAS = [], MCLI = '', MGRAFIAS = [];
-var CUBOS = [['pendiente', 'pendiente'], ['confirmada', 'confirmado'],
-              ['anulada', 'anulado'], ['reversada', 'reversado'],
-              ['otro', 'otro estado'], ['sin-etapa', 'sin etapa']];
+/* CADA CUBO MUESTRA LA MAGNITUD QUE SU ROTULO DICE, y por eso la magnitud
+   cambia de cubo en cubo: en un documento ANULADO la cantidad confirmada
+   queda en cero, asi que lo unico que dimensiona el grupo es lo despachado.
+   Antes los cuatro imprimian `pendientes || confirmados || despachados` y,
+   como el pendiente casi nunca es cero, la cascada jamas llegaba al segundo
+   termino: el cubo decia "pallets confirmado" mostrando el PENDIENTE de ese
+   grupo, que ademas llega negativo desde Redlink cuando se confirmo mas de
+   lo que quedaba. Un numero negativo bajo el rotulo "pallets anulado" se
+   reporta tal cual y nadie tiene como darse cuenta.
+   [clave del resumen, estado, campo que se imprime, rotulo de la magnitud] */
+var CUBOS = [
+  ['pendiente',  'pendiente',   'pendientes',  'pallets pendientes'],
+  ['confirmada', 'confirmado',  'confirmados', 'pallets confirmados'],
+  ['anulada',    'anulado',     'despachados', 'pallets despachados'],
+  ['reversada',  'reversado',   'despachados', 'pallets despachados'],
+  ['otro',       'otro estado', 'despachados', 'pallets despachados'],
+  ['sin-etapa',  'sin etapa',   'despachados', 'pallets despachados']
+];
+
+// Por que el anulado y el reversado se miden por lo despachado y no por lo
+// confirmado. Va como title del cubo para que no haya que preguntarlo.
+var PORQUE_DESPACHADO = 'Al anular o reversar, la cantidad confirmada queda en cero: ' +
+  'lo que dimensiona el grupo es lo que alcanzo a despacharse.';
 
 function cerrarModal() { $('modal').hidden = true; }
 $('m-cerrar').addEventListener('click', cerrarModal);
@@ -1071,9 +1091,14 @@ function pintarDetalle(j) {
     if (!d || !d.operaciones) return;
     var e = document.createElement('div');
     e.className = 'cubo ' + c[0];
-    var b = document.createElement('b'); b.textContent = num(d.pendientes || d.confirmados || d.despachados);
-    var sp = document.createElement('span'); sp.textContent = 'pallets ' + c[1];
-    var i = document.createElement('i'); i.textContent = num(d.operaciones) + ' documento(s)';
+    if (c[2] === 'despachados') e.title = PORQUE_DESPACHADO;
+    // SIN CASCADA: se imprime el campo de ESTE cubo aunque valga 0. Un 0 es
+    // informacion (no quedo nada pendiente); caer a otro campo es mentir.
+    var v = d[c[2]];
+    var b = document.createElement('b'); b.textContent = num(typeof v === 'number' ? v : 0);
+    var sp = document.createElement('span'); sp.textContent = c[3];
+    var i = document.createElement('i');
+    i.textContent = num(d.operaciones) + ' documento(s) \u00b7 ' + c[1];
     e.appendChild(b); e.appendChild(sp); e.appendChild(i);
     cajas.appendChild(e);
   });

@@ -522,5 +522,271 @@ t(!A.esFecha(46371), 'I48 un serial de Excel no es fecha ISO');
 t(!A.esFecha(null), 'I49 null no');
 t(!A.esFecha('2026-12-21T00:00:00'), 'I50 ni con hora pegada');
 
+/* ---- la mezcla de un movimiento, venga como venga --------------------- */
+/* `tarifaLote` trabaja con PORCENTAJES. Un movimiento que solo trae unidades
+   daba tarifa CERO, sin error y sin aviso, y de esa tarifa sale el precio de
+   venta. La pantalla guarda las dos formas, pero el importador de respaldos
+   acepta lo que venga en el archivo, asi que el motor no puede depender de
+   que el porcentaje este. */
+ig(A.mezcla({ cant: 100, b: 50, r: 30, d: 20 }), { b: 50, r: 30, d: 20 },
+   'Z01 si trae porcentajes, manda el porcentaje');
+ig(A.mezcla({ cant: 200, ub: 100, ur: 60, ud: 40 }), { b: 50, r: 30, d: 20 },
+   'Z02 si solo trae unidades, se derivan');
+ig(A.mezcla({ cant: 100, b: 50, r: 30, d: 20, ub: 1, ur: 1, ud: 1 }), { b: 50, r: 30, d: 20 },
+   'Z03 con las dos, manda el porcentaje y no se mezclan');
+ig(A.mezcla({ cant: 0, ub: 10, ur: 0, ud: 0 }), { b: 0, r: 0, d: 0 },
+   'Z04 cantidad cero no divide por cero');
+ig(A.mezcla(null), { b: 0, r: 0, d: 0 }, 'Z05 null no revienta');
+ig(A.mezcla({ cant: 100 }), { b: 0, r: 0, d: 0 }, 'Z06 sin nada, cero');
+/* Un movimiento con solo b=0 declarado NO es lo mismo que uno sin mezcla: el
+   cero puede ser de verdad (un lote sin ninguno bueno). */
+ig(A.mezcla({ cant: 100, b: 0, r: 100, d: 0, ub: 99 }), { b: 0, r: 100, d: 0 },
+   'Z07 un cero declarado se respeta y no cae a las unidades');
+
+/* Y de punta a punta: la tarifa de un lote que solo trae unidades. */
+const HOJA_U = { id: 1, nombre: 'Solo unidades', params: { pB: 1000, pR: 2000, pD: 4000, pC: 1000, pI: 19 },
+  movs: [{ id: 1, tipo: 'compra', fecha: '2026-01-01', ref: 'U1', cant: 100, ub: 50, ur: 30, ud: 20 }] };
+// (50*1000 + 30*2000 + 20*4000) / 100 = (50.000 + 60.000 + 80.000)/100 = 1.900
+eq(Math.round(A.calc(HOJA_U.movs, HOJA_U.params).tVig), 1900,
+   'Z08 un lote con solo unidades tiene su tarifa, no cero');
+eq(Math.round(A.reporteHoja(HOJA_U).lotes[0].tLote), 1900, 'Z09 y el reporte la muestra');
+
+/* El importador deja el movimiento COMPLETO: si el respaldo trae una sola
+   forma, se guardan las dos, para que nada rio abajo dependa de cual venia. */
+const IMP_U = A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: {},
+  movs: [{ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: 100, ub: 50, ur: 30, ud: 20 }] }], active: 1 }));
+t(IMP_U.ok, 'Z10 un respaldo con solo unidades se importa');
+const mU = IMP_U.libro.sheets[0].movs[0];
+ig([mU.b, mU.r, mU.d], [50, 30, 20], 'Z11 y queda con sus porcentajes');
+ig([mU.ub, mU.ur, mU.ud], [50, 30, 20], 'Z12 sin perder las unidades');
+const IMP_P = A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: {},
+  movs: [{ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: 200, b: 50, r: 30, d: 20 }] }], active: 1 }));
+const mP = IMP_P.libro.sheets[0].movs[0];
+ig([mP.ub, mP.ur, mP.ud], [100, 60, 40], 'Z13 y al reves: con solo porcentajes se reconstruyen las unidades');
+ig([mP.b, mP.r, mP.d], [50, 30, 20], 'Z14 conservando el porcentaje original');
+
+/* Una mezcla declarada ENTERA en cero no describe ningun lote: todo lote es de
+   alguna calidad. Tomarla por buena deja la tarifa en cero teniendo las
+   unidades al lado, que es el mismo cero silencioso de antes. */
+ig(A.mezcla({ cant: 100, b: 0, r: 0, d: 0, ub: 50, ur: 30, ud: 20 }), { b: 50, r: 30, d: 20 },
+   'Z15 una mezcla toda en cero cae a las unidades');
+eq(Math.round(A.calc([{ id:1, tipo:'compra', fecha:'2026-01-01', cant:100, b:0, r:0, d:0,
+                        ub:50, ur:30, ud:20 }], { pB:1000, pR:2000, pD:4000 }).tVig), 1900,
+   'Z16 y la tarifa sale de verdad, no en cero');
+
+/* El importador NO pisa las unidades que si venian. Cuando el respaldo trae las
+   dos formas y no concuerdan, el dato guardado es el que hay: reescribirlo
+   desde el porcentaje seria inventar un detalle que nadie anoto. */
+const IMP_X = A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: {},
+  movs: [{ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: 100,
+           b: 50, r: 30, d: 20, ub: 99, ur: 0, ud: 1 }] }], active: 1 }));
+const mX = IMP_X.libro.sheets[0].movs[0];
+ig([mX.ub, mX.ur, mX.ud], [99, 0, 1], 'Z17 las unidades que venian se conservan tal cual');
+ig([mX.b, mX.r, mX.d], [50, 30, 20], 'Z18 y el porcentaje tambien');
+
+/* ---- el reporte de una hoja -------------------------------------------- */
+/* LAS CIFRAS ESPERADAS NO SON MIAS: salen del reporte que emitio la calculadora
+   original para esta misma hoja (Trendy, 21-12-2026). Es otro programa, escrito
+   por otra persona, calculando lo mismo. Si las dos coinciden numero por numero
+   es una comprobacion de verdad; si las esperadas las hubiera sacado de este
+   mismo motor, la prueba solo diria que el motor hace lo que hace. */
+const HOJA_PDF = {
+  id: 1, nombre: 'Trendy',
+  params: { pB: 990, pR: 2000, pD: 4400, pC: 1800, pI: 19, dPC: 30, dPV: 30 },
+  movs: [
+    { id:1, tipo:'compra', fecha:'2026-11-10', ref:'678502', cant:540, ub:175, ur:319, ud:46, fi:'2026-11-12' },
+    { id:2, tipo:'compra', fecha:'2026-11-19', ref:'679007', cant:540, ub:130, ur:360, ud:50, fi:'2026-11-24' },
+    { id:3, tipo:'compra', fecha:'2026-11-23', ref:'679131', cant:540, ub:132, ur:336, ud:72, fi:'2026-11-25' },
+    { id:4, tipo:'compra', fecha:'2026-11-25', ref:'679279', cant:320, ub:93,  ur:182, ud:45, fi:'2026-11-27' },
+    { id:5, tipo:'compra', fecha:'2026-12-02', ref:'679611', cant:320, ub:106, ur:187, ud:27, fi:'2026-12-07' },
+    { id:6, tipo:'compra', fecha:'2026-12-07', ref:'713332', cant:200, ub:85,  ur:92,  ud:23, fi:'2026-12-09' },
+    { id:7, tipo:'compra', fecha:'2026-12-07', ref:'713370', cant:600, ub:158, ur:385, ud:57, fi:'2026-12-09' },
+    { id:8, tipo:'compra', fecha:'2026-12-11', ref:'713866', cant:280, ub:61,  ur:191, ud:28, fi:'2026-12-14' },
+    { id:9, tipo:'compra', fecha:'2026-12-11', ref:'713861', cant:320, ub:87,  ur:207, ud:26, fi:'2026-12-14' }
+  ], seq: 10
+};
+const REPT = A.reporteHoja(HOJA_PDF);
+const esPeso = (x, y, n) => t(Math.round(x) === y, n + ' -> vino ' + Math.round(x) + ', esperado ' + y);
+const esDec1 = (x, y, n) => t(Math.round(x * 10) / 10 === y, n + ' -> vino ' + (Math.round(x * 10) / 10));
+
+eq(REPT.desde, '2026-11-10', 'R01 el periodo parte en la primera recepcion');
+eq(REPT.hasta, '2026-12-14', 'R02 y termina en el ultimo evento');
+/* Tarjeta "precio para la siguiente venta": $3.762 neto, $4.477 con IVA. */
+esPeso(REPT.precio.tarifa, 1962, 'R03 tarifa ponderada');
+esPeso(REPT.precio.neto, 3762, 'R04 precio neto de la siguiente venta');
+eq(REPT.precio.conIva, 4477, 'R05 y con IVA');
+eq(REPT.precio.compra, 1800, 'R06 el precio de compra sale de los parametros');
+/* Tarjeta "saldo en stock": 3.660, mezcla 1.027/2.259/374, 28,1/61,7/10,2%. */
+eq(REPT.stock.total, 3660, 'R07 saldo total');
+eq(REPT.stock.insp, 3660, 'R08 saldo inspeccionado');
+eq(REPT.stock.pend, 0, 'R09 nada por inspeccionar');
+ig([REPT.stock.uB, REPT.stock.uR, REPT.stock.uD], [1027, 2259, 374], 'R10 la mezcla del saldo');
+eq(REPT.stock.uB + REPT.stock.uR + REPT.stock.uD, REPT.stock.insp, 'R11 y suma exactamente el saldo');
+esDec1(REPT.stock.pB, 28.1, 'R12 porcentaje de buenos');
+esDec1(REPT.stock.pR, 61.7, 'R13 porcentaje por reparar');
+esDec1(REPT.stock.pD, 10.2, 'R14 porcentaje de desarme');
+eq(REPT.stock.valor, 13768330, 'R15 valor del saldo a precio de venta');
+/* Tarjeta "acumulado del periodo". */
+eq(REPT.periodo.compr, 3660, 'R16 pallets comprados');
+eq(REPT.periodo.nC, 9, 'R17 en nueve lotes');
+eq(REPT.periodo.totalCompra, 6588000, 'R18 total de compra neto');
+eq(REPT.periodo.totalCompraIva, 7839720, 'R19 y con IVA');
+eq(REPT.periodo.vend, 0, 'R20 nada vendido');
+eq(REPT.periodo.nV, 0, 'R21 en cero entregas');
+eq(REPT.periodo.fact, 0, 'R22 facturacion neta en cero');
+eq(REPT.periodo.tarifaMedia, 0, 'R23 y sin tarifa media vendida');
+
+/* Tabla "saldo de lotes recibidos": nueve lotes, en orden de recepcion. */
+eq(REPT.lotes.length, 9, 'R24 nueve lotes');
+eq(REPT.lotes[0].ref, '678502', 'R25 el primero es el mas antiguo');
+eq(REPT.lotes[8].ref, '713861', 'R26 y el ultimo el mas nuevo');
+const TARIFAS_PDF = [1877, 1979, 2073, 2044, 1868, 1847, 1962, 2020, 1920];
+TARIFAS_PDF.forEach((v, i) => esPeso(REPT.lotes[i].tLote, v, 'R27.' + (i + 1) + ' tarifa del lote ' + REPT.lotes[i].ref));
+ig([REPT.lotes[0].ub, REPT.lotes[0].ur, REPT.lotes[0].ud], [175, 319, 46], 'R28 unidades del primer lote');
+esDec1(REPT.lotes[0].pb, 32.4, 'R29 y su porcentaje de buenos');
+esDec1(REPT.lotes[5].pr, 46, 'R30 el 46% exacto del lote 713332');
+t(REPT.lotes.every(l => l.insp), 'R31 los nueve estan inspeccionados');
+eq(REPT.lotes[0].fi, '2026-11-12', 'R32 con su fecha de inspeccion');
+eq(REPT.totLotes.nInsp, 9, 'R33 nueve lotes inspeccionados');
+eq(REPT.totLotes.saldoInsp, 3660, 'R34 con 3.660 de saldo');
+eq(REPT.totLotes.nPend, 0, 'R35 ninguno pendiente');
+eq(REPT.totLotes.total, 3660, 'R36 y el total cuadra');
+
+/* Tabla "detalle de transacciones": 18 filas. Cada columna corriente del
+   reporte original, fila por fila. */
+eq(REPT.movs.length, 18, 'R37 dieciocho eventos');
+const FILAS_PDF = [
+  //  n, tipo,   saldo insp, por insp, tarifa pond, precio neto, precio c/IVA
+  [1,  'rec',      0,    540,    0, 1800, 2142],
+  [2,  'insp',   540,      0, 1877, 3677, 4376],
+  [3,  'rec',    540,    540, 1877, 3677, 4376],
+  [4,  'rec',    540,  1080, 1877, 3677, 4376],
+  [5,  'insp',  1080,   540, 1928, 3728, 4436],
+  [6,  'rec',   1080,   860, 1928, 3728, 4436],
+  [7,  'insp',  1620,   320, 1976, 3776, 4494],
+  [8,  'insp',  1940,     0, 1988, 3788, 4507],
+  [9,  'rec',   1940,   320, 1988, 3788, 4507],
+  [10, 'rec',   1940,   520, 1988, 3788, 4507],
+  [11, 'rec',   1940,  1120, 1988, 3788, 4507],
+  [12, 'insp',  2260,   800, 1971, 3771, 4487],
+  [13, 'insp',  2460,   600, 1961, 3761, 4475],
+  [14, 'insp',  3060,     0, 1961, 3761, 4475],
+  [15, 'rec',   3060,   280, 1961, 3761, 4475],
+  [16, 'rec',   3060,   600, 1961, 3761, 4475],
+  [17, 'insp',  3340,   320, 1966, 3766, 4481],
+  [18, 'insp',  3660,     0, 1962, 3762, 4477]
+];
+FILAS_PDF.forEach(([n, k, sI, sP, tp, pn, pi]) => {
+  const m = REPT.movs[n - 1];
+  eq(m.n, n, 'R38.' + n + ' numero de fila');
+  eq(m.k, k, 'R39.' + n + ' etapa');
+  esPeso(m.sI, sI, 'R40.' + n + ' saldo inspeccionado');
+  esPeso(m.sP, sP, 'R41.' + n + ' por inspeccionar');
+  esPeso(m.tPond, tp, 'R42.' + n + ' tarifa ponderada');
+  esPeso(m.precio, pn, 'R43.' + n + ' precio neto');
+  eq(m.precioIva, pi, 'R44.' + n + ' precio con IVA');
+});
+/* El signo dice que le pasa al stock, y es lo que decide el +540 / 540 / −540
+   de la columna Cantidad. */
+eq(REPT.movs[0].signo, 1, 'R45 la recepcion suma al stock');
+eq(REPT.movs[1].signo, 0, 'R46 la inspeccion no mueve el total, solo lo cambia de lado');
+/* En la fila de recepcion el lote todavia no se revisa: poner la mezcla ahi
+   diria que se supo al llegar. */
+t(REPT.movs.filter(m => m.k === 'rec').every(m => m.ub === null && m.ur === null && m.ud === null),
+  'R47 las filas de recepcion no muestran mezcla');
+t(REPT.movs.filter(m => m.k === 'insp').every(m => m.ub !== null),
+  'R48 las de inspeccion si');
+t(REPT.movs.filter(m => m.k === 'rec').every(m => m.tLote == null),
+  'R49 ni tarifa de lote, que recien se sabe al inspeccionar');
+ig([REPT.movs[1].ub, REPT.movs[1].ur, REPT.movs[1].ud], [175, 319, 46], 'R50 la mezcla de la primera inspeccion');
+eq(REPT.totMovs.entra, 3660, 'R51 total que entro');
+eq(REPT.totMovs.sale, 0, 'R52 total que salio');
+esPeso(REPT.totMovs.precio, 3762, 'R53 precio de la ultima fila es el del total');
+eq(REPT.totMovs.fact, 0, 'R54 sin venta facturada');
+ig(REPT.errores, [], 'R55 el reporte no arrastra errores');
+
+/* Con una venta: la tarifa media vendida se pondera por pallets, no es el
+   promedio simple de las tarifas de cada venta. */
+const HOJA_V = { id: 2, nombre: 'Con ventas', params: { pB: 1000, pR: 2000, pD: 4000, pC: 1000, pI: 19 },
+  movs: [
+    { id:1, tipo:'compra', fecha:'2026-01-01', ref:'C1', cant:100, ub:100, ur:0, ud:0, fi:'2026-01-01' },
+    { id:2, tipo:'venta',  fecha:'2026-01-02', ref:'V1', cant:10 },
+    { id:3, tipo:'compra', fecha:'2026-01-03', ref:'C2', cant:90,  ub:0,  ur:0, ud:90, fi:'2026-01-03' },
+    { id:4, tipo:'venta',  fecha:'2026-01-04', ref:'V2', cant:100 }
+  ] };
+const REPV = A.reporteHoja(HOJA_V);
+/* V1 sale a 1.000 (todo bueno). Despues entran 90 de desarme a 4.000: el saldo
+   queda 90 a 1.000 y 90 a 4.000 -> 2.500. V2 vende 100 a 2.500.
+   Media ponderada = (10*1.000 + 100*2.500) / 110 = 260.000/110 = 2.363,64 */
+eq(REPV.periodo.vend, 110, 'R56 pallets vendidos');
+eq(REPV.periodo.nV, 2, 'R57 en dos entregas');
+esPeso(REPV.periodo.tarifaMedia, 2364, 'R58 tarifa media ponderada por pallets');
+t(Math.abs(REPV.periodo.tarifaMedia - (1000 + 2500) / 2) > 100,
+  'R59 y NO es el promedio simple de las dos ventas');
+eq(REPV.periodo.fact, 10 * 2000 + 100 * 3500, 'R60 la facturacion neta suma las dos ventas');
+t(REPV.movs.filter(m => m.k === 'venta').every(m => m.ub === null),
+  'R61 la venta no muestra mezcla: sale del saldo, no de un lote');
+eq(REPV.movs.find(m => m.k === 'venta').signo, -1, 'R62 la venta resta del stock');
+
+/* Una hoja vacia tiene que dar un reporte, no reventar: es lo que se imprime
+   cuando recien se crea el cliente. */
+const REPVAC = A.reporteHoja({ id: 9, nombre: 'Nueva', params: {}, movs: [] });
+t(!!REPVAC, 'R63 una hoja sin movimientos igual da reporte');
+eq(REPVAC.desde, '', 'R64 sin periodo');
+eq(REPVAC.stock.total, 0, 'R65 sin stock');
+eq(REPVAC.precio.neto, A.DEF.pC, 'R66 y el precio es solo el de compra');
+ig(REPVAC.movs, [], 'R67 sin movimientos');
+eq(A.reporteHoja(null), null, 'R68 lo que no es una hoja da null');
+eq(A.reporteHoja({ nombre: 'x' }), null, 'R69 ni un objeto cualquiera');
+
+/* La mezcla del saldo tiene que SUMAR el saldo. Despues de una venta las
+   unidades por calidad quedan fraccionarias y redondear cada una por separado
+   da una suma que no cuadra con el saldo impreso al lado. */
+const H_FRAC = { id: 3, nombre: 'Fracciones', params: { pB: 1000, pR: 2000, pD: 4000, pC: 1000, pI: 19 },
+  movs: [
+    { id:1, tipo:'compra', fecha:'2026-01-01', ref:'C', cant:100, ub:33, ur:33, ud:34, fi:'2026-01-01' },
+    { id:2, tipo:'venta',  fecha:'2026-01-02', ref:'V', cant:1 }
+  ] };
+const REPFRAC = A.reporteHoja(H_FRAC);
+eq(REPFRAC.stock.insp, 99, 'R73 quedan 99 en stock');
+eq(REPFRAC.stock.uB + REPFRAC.stock.uR + REPFRAC.stock.uD, 99, 'R74 y la mezcla suma exactamente 99');
+t(REPFRAC.stock.uB + REPFRAC.stock.uR + REPFRAC.stock.uD !== 100, 'R75 no 100, que es lo que da redondear cada parte');
+esDec1(REPFRAC.stock.pB + REPFRAC.stock.pR + REPFRAC.stock.pD, 100, 'R76 y los porcentajes suman 100');
+
+/* Con lotes sin inspeccionar, los porcentajes de la mezcla van sobre el saldo
+   INSPECCIONADO, que es de lo unico que se conoce la calidad. */
+const H_PEND = { id: 4, nombre: 'Con pendientes', params: { pB: 1000, pR: 2000, pD: 4000, pC: 1000, pI: 19 },
+  movs: [
+    { id:1, tipo:'compra', fecha:'2026-01-01', ref:'A', cant:100, ub:50, ur:30, ud:20, fi:'2026-01-01' },
+    { id:2, tipo:'compra', fecha:'2026-01-02', ref:'B', cant:900, pend:true }
+  ] };
+const REPPEND = A.reporteHoja(H_PEND);
+eq(REPPEND.stock.total, 1000, 'R77 mil en stock');
+eq(REPPEND.stock.insp, 100, 'R78 de los cuales cien inspeccionados');
+eq(REPPEND.stock.pend, 900, 'R79 y novecientos por inspeccionar');
+esDec1(REPPEND.stock.pB, 50, 'R80 el 50% es sobre lo inspeccionado, no sobre el stock total');
+esDec1(REPPEND.stock.pB + REPPEND.stock.pR + REPPEND.stock.pD, 100, 'R81 y los tres suman 100');
+eq(REPPEND.totLotes.nPend, 1, 'R82 un lote pendiente');
+eq(REPPEND.lotes.find(l => l.ref === 'B').tLote, null, 'R83 que no tiene tarifa: no se ha mirado');
+
+/* El saldo de cada lote es lo que QUEDA, no lo que llego: una venta descuenta
+   FIFO y deja el lote mas antiguo a medio salir. */
+const H_FIFO = { id: 5, nombre: 'FIFO', params: { pB: 1000, pR: 2000, pD: 4000, pC: 1000, pI: 19 },
+  movs: [
+    { id:1, tipo:'compra', fecha:'2026-01-01', ref:'L1', cant:100, ub:100, ur:0, ud:0, fi:'2026-01-01' },
+    { id:2, tipo:'compra', fecha:'2026-01-02', ref:'L2', cant:100, ub:100, ur:0, ud:0, fi:'2026-01-02' },
+    { id:3, tipo:'venta',  fecha:'2026-01-03', ref:'V',  cant:60 }
+  ] };
+const REPFIFO = A.reporteHoja(H_FIFO);
+eq(REPFIFO.lotes[0].cant, 100, 'R84 el primer lote recibio 100');
+eq(REPFIFO.lotes[0].rest, 40, 'R85 pero le quedan 40: la venta salio del mas antiguo');
+eq(REPFIFO.lotes[1].rest, 100, 'R86 y el segundo sigue entero');
+eq(REPFIFO.lotes[0].rest + REPFIFO.lotes[1].rest, REPFIFO.stock.insp, 'R87 los saldos de lote suman el stock');
+
+/* porcentajes: el denominador en cero no puede dar NaN en un papel. */
+ig(A.porcentajes([1, 1, 2], 4), [25, 25, 50], 'R70 reparte los porcentajes');
+ig(A.porcentajes([1, 2], 0), [0, 0], 'R71 total cero da cero, no NaN');
+ig(A.porcentajes(null, 10), [], 'R72 sin partes da lista vacia');
+
 console.log('\n' + ok + ' ok · ' + mal + ' fallas');
 process.exit(mal ? 1 : 0);

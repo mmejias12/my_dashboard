@@ -499,6 +499,31 @@
       ]
     },
     {
+      "route": "/crm.html",
+      "allowedRoles": [
+        "admin",
+        "comercial"
+      ]
+    },
+    {
+      "route": "/api/crm-store",
+      "methods": [
+        "GET",
+        "POST",
+        "OPTIONS"
+      ],
+      "allowedRoles": [
+        "admin",
+        "comercial"
+      ]
+    },
+    {
+      "route": "/vendor/*",
+      "allowedRoles": [
+        "authenticated"
+      ]
+    },
+    {
       "route": "/docs/*",
       "allowedRoles": [
         "admin"
@@ -528,6 +553,7 @@
     "rewrite": "/index.html",
     "exclude": [
       "/data/*",
+      "/vendor/*",
       "/api/*",
       "/images/*",
       "/*.{html,json,xml,txt,ico,png,jpg,jpeg,svg,gif,webp,css,js,map,woff,woff2,ttf,eot,pdf}"

@@ -74,10 +74,18 @@ const cli = (nombre, meses, grafias) => ({
     diasTotal: 121, diasLeidos: 121, faltantes: [],
     total: 3, recortado: false,
     frescura: { masViejo: '2026-10-05T03:00:00Z' },
+    // LAS TRES MAGNITUDES DE CADA CUBO SON DISTINTAS ENTRE SI, a proposito.
+    // El fixture anterior tenia el cubo confirmada con pendientes: 0, que es
+    // el UNICO valor con el que la version con cascada
+    // (`pendientes || confirmados || despachados`) y la correcta dan lo mismo:
+    // por eso el defecto convivio con 120 comprobaciones en verde. Y los
+    // pendientes van NEGATIVOS porque asi llegan de Redlink cuando se confirma
+    // mas de lo que quedaba; era el signo que aparecia bajo "pallets anulado".
     resumen: {
       pendiente: { operaciones: 1, despachados: 30, confirmados: 0, pendientes: 30 },
-      confirmada: { operaciones: 2, despachados: 50, confirmados: 50, pendientes: 0 },
-      anulada: { operaciones: 0, despachados: 0, confirmados: 0, pendientes: 0 }
+      confirmada: { operaciones: 2, despachados: 50, confirmados: 48, pendientes: -7 },
+      anulada: { operaciones: 0, despachados: 0, confirmados: 0, pendientes: 0 },
+      reversada: { operaciones: 3, despachados: 61, confirmados: 0, pendientes: -19 }
     },
     filas: [
       { folio: 4150412, cita: '42790100', etapa: 'Pendiente de Confirmación',
@@ -395,11 +403,37 @@ const cli = (nombre, meses, grafias) => ({
   ok(/45 días/.test(fresco), 'y explica qué se refresca solo');
 
   const cubos = await pg.locator('#m-cubos .cubo').allInnerTexts();
-  ok(cubos.length === 2, 'los cubos vacíos no se muestran: ' + cubos.length);
+  ok(cubos.length === 3, 'los cubos vacíos no se muestran: ' + cubos.length);
   ok(/30/.test(cubos[0]) && /pendiente/.test(cubos[0]), 'el pendiente va primero: ' +
      cubos[0].replace(/\n/g, ' '));
   ok((await pg.locator('#m-cubos .cubo.pendiente').count()) === 1,
      'y se pinta distinto, porque es lo que hay que gestionar');
+
+  // CADA CUBO IMPRIME LA MAGNITUD QUE SU ROTULO DICE. Lo que se mira no es
+  // sólo que el número esté: es que NO estén los otros dos del mismo grupo.
+  const uno = (t) => cubos.find(c => new RegExp(t).test(c)) || '';
+  const cConf = uno('confirmado');
+  ok(/\b48\b/.test(cConf), 'el cubo confirmado muestra los confirmados: ' +
+     cConf.replace(/\n/g, ' '));
+  ok(!/\b50\b/.test(cConf) && !/7/.test(cConf.split('\n')[0]),
+     'y no los despachados ni el pendiente de ese grupo: ' + cConf.replace(/\n/g, ' '));
+  ok(/pallets confirmados/.test(cConf), 'con el rótulo que corresponde: ' +
+     cConf.replace(/\n/g, ' '));
+
+  const cRev = uno('reversado');
+  ok(/\b61\b/.test(cRev) && /pallets despachados/.test(cRev),
+     'el reversado se mide por lo despachado, porque al reversar la confirmada ' +
+     'queda en cero: ' + cRev.replace(/\n/g, ' '));
+
+  // EL SIGNO. Con este fixture ningún cubo puede mostrar un número negativo:
+  // los pendientes negativos existen y son correctos en su propio cubo, pero
+  // no pueden filtrarse a "pallets confirmados" ni a "pallets despachados".
+  ok(!cubos.some(c => /-\s*\d/.test(c.split('\n')[0])),
+     'ningún cubo imprime una cifra negativa: ' + JSON.stringify(cubos));
+
+  // El conteo de documentos va junto al estado, que es lo que identifica al cubo.
+  ok(/3 documento\(s\)/.test(cRev) && /reversado/.test(cRev),
+     'y cada cubo dice cuántos documentos y de qué estado: ' + cRev.replace(/\n/g, ' '));
 
   const fil = await pg.locator('#m-tb tbody tr').count();
   ok(fil === 3, 'la tabla trae los tres documentos: ' + fil);

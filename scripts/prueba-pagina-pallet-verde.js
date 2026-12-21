@@ -66,14 +66,24 @@ const ci = (t, v) => { if (v) ok++; else { mal++; console.log('  FALLA ' + t); }
 
 /*  El respaldo real que exporto la calculadora del area, recortado a lo que
  *  importa para el cableado. */
+/*  El respaldo real que exporto la calculadora del area, completo. Va entero y
+ *  no recortado a proposito: asi el reporte que se comprueba aca es el MISMO
+ *  que emitio esa calculadora, y las cifras esperadas se pueden leer de su
+ *  propio papel en vez de calcularlas de nuevo. */
 const RESPALDO = {
   sheets: [{ id: 1, nombre: 'Trendy',
     params: { pB: 990, pR: 2000, pD: 4400, pC: 1800, pI: 19, dPC: 30, dPV: 30 },
     movs: [
-      { id: 1, tipo: 'compra', fecha: '2026-11-10', ref: '678502', cant: 540, ub: 175, ur: 319, ud: 46, fi: '2026-11-12' },
-      { id: 2, tipo: 'compra', fecha: '2026-11-19', ref: '679007', cant: 540, ub: 130, ur: 360, ud: 50, fi: '2026-11-24' },
-      { id: 3, tipo: 'compra', fecha: '2026-12-11', ref: '713861', cant: 320, ub: 87, ur: 207, ud: 26, fi: '2026-12-14' }
-    ], seq: 4 }],
+      { id:1, tipo:'compra', fecha:'2026-11-10', ref:'678502', cant:540, ub:175, ur:319, ud:46, fi:'2026-11-12' },
+      { id:2, tipo:'compra', fecha:'2026-11-19', ref:'679007', cant:540, ub:130, ur:360, ud:50, fi:'2026-11-24' },
+      { id:3, tipo:'compra', fecha:'2026-11-23', ref:'679131', cant:540, ub:132, ur:336, ud:72, fi:'2026-11-25' },
+      { id:4, tipo:'compra', fecha:'2026-11-25', ref:'679279', cant:320, ub:93,  ur:182, ud:45, fi:'2026-11-27' },
+      { id:5, tipo:'compra', fecha:'2026-12-02', ref:'679611', cant:320, ub:106, ur:187, ud:27, fi:'2026-12-07' },
+      { id:6, tipo:'compra', fecha:'2026-12-07', ref:'713332', cant:200, ub:85,  ur:92,  ud:23, fi:'2026-12-09' },
+      { id:7, tipo:'compra', fecha:'2026-12-07', ref:'713370', cant:600, ub:158, ur:385, ud:57, fi:'2026-12-09' },
+      { id:8, tipo:'compra', fecha:'2026-12-11', ref:'713866', cant:280, ub:61,  ur:191, ud:28, fi:'2026-12-14' },
+      { id:9, tipo:'compra', fecha:'2026-12-11', ref:'713861', cant:320, ub:87,  ur:207, ud:26, fi:'2026-12-14' }
+    ], seq: 10 }],
   active: 1, seqH: 2
 };
 
@@ -126,8 +136,8 @@ const RESPALDO = {
   await elegir(pg, bueno);
   await pg.waitForSelector('#velo.on', { timeout: 5000 });
   const txt = await pg.textContent('#mTexto');
-  ci('dice cuantas hojas y movimientos trae', /1 hoja\(s\) y 3 movimiento\(s\)/.test(txt));
-  ci('y nombra la hoja con su cantidad de movimientos', /Trendy \(3\)/.test(txt));
+  ci('dice cuantas hojas y movimientos trae', /1 hoja\(s\) y 9 movimiento\(s\)/.test(txt));
+  ci('y nombra la hoja con su cantidad de movimientos', /Trendy \(9\)/.test(txt));
   ci('avisa que el libro esta vacio y no se pierde nada', /no se pierde nada/i.test(txt));
   ci('pregunta antes, no importa solo', await pg.isVisible('#mNo'));
 
@@ -160,22 +170,65 @@ const RESPALDO = {
   es('se mando una sola vez', posts.length, 1);
   const env = posts[0].libro;
   es('con una hoja', env.sheets.length, 1);
-  es('con sus tres movimientos', env.sheets[0].movs.length, 3);
+  es('con sus nueve movimientos', env.sheets[0].movs.length, 9);
   es('la hoja activa apunta a la que existe', env.active, 1);
   /*  seqH es el proximo id de hoja y seq el proximo de movimiento: si quedaran
    *  bajo los ids que ya existen, lo siguiente que se cree pisaria un dato. */
   ci('seqH quedo sobre el mayor id de hoja', env.seqH > 1);
-  ci('seq quedo sobre el mayor id de movimiento', env.sheets[0].seq > 3);
+  ci('seq quedo sobre el mayor id de movimiento', env.sheets[0].seq > 9);
   ci('las cantidades viajan como numero', env.sheets[0].movs.every(m => typeof m.cant === 'number'));
 
   console.log('\nY QUEDO EN PANTALLA');
   ci('ya no dice que no hay hojas', !(await pg.isVisible('#sinHojas')));
   const cuerpo = await pg.textContent('body');
   ci('aparece el nombre de la hoja', cuerpo.indexOf('Trendy') >= 0);
-  /*  1.400 comprados: 540+540+320. Tarifa ponderada de los tres lotes:
-   *  (392*990 + 886*2000 + 122*4400) / 1400 = 2.044.480/1400 = 1.460,34  */
-  ci('el saldo comprado sale en pantalla', /1\.400/.test(cuerpo));
+  /*  3.660 comprados en nueve lotes, que es lo que dice el reporte original. */
+  ci('el saldo comprado sale en pantalla', /3\.660/.test(cuerpo));
   es('sin errores de javascript en todo el recorrido', errs, []);
+
+  console.log('\nEL REPORTE QUE SE IMPRIME');
+  /*  El formato lo fijo la calculadora anterior. Las cifras estan comprobadas
+   *  en la suite del motor; aca se comprueba que la pagina las PINTE, que es
+   *  lo unico que no se puede ver desde node. */
+  await pg.evaluate(() => { armarReporte(); document.getElementById('reporte').style.display = 'block'; });
+  await pg.waitForTimeout(250);
+  const rep = (await pg.textContent('#reporte')).replace(/\s+/g, ' ');
+  ci('lleva el titulo del reporte', /Reporte de tarifa ponderada · Pallets Trendy/.test(rep));
+  ci('y el periodo que cubre', /Período: 10-11-2026 al 14-12-2026/.test(rep));
+  ci('la tarjeta del precio de la siguiente venta', /PRECIO PARA LA SIGUIENTE VENTA/i.test(rep));
+  ci('con el precio neto', rep.indexOf('$3.762') >= 0);
+  ci('y el precio con IVA', rep.indexOf('$4.477') >= 0);
+  ci('la tarjeta del saldo', /SALDO EN STOCK/i.test(rep));
+  ci('con la mezcla por calidad', /1\.027 buenos · 2\.259 por reparar · 374 desarme/.test(rep));
+  ci('y el valor del saldo', rep.indexOf('$13.768.330') >= 0);
+  ci('la tarjeta del acumulado', /ACUMULADO DEL PERÍODO/i.test(rep));
+  ci('con el total de compra', rep.indexOf('$6.588.000') >= 0);
+  ci('la linea de parametros', /Parámetros netos:/.test(rep));
+  ci('la tabla de lotes recibidos', /Saldo de lotes recibidos/.test(rep));
+  ci('la tabla de transacciones', /Detalle de transacciones/.test(rep));
+  ci('el pie con la marca', /Redtec · Nuevos Negocios/.test(rep));
+  /*  Las dos tablas completas: 3 lotes de esta prueba y sus 6 eventos. */
+  const nLotes = await pg.$$eval('#reporte table', ts => ts[0].querySelectorAll('tbody tr').length);
+  es('una fila por lote recibido', nLotes, 9);
+  const nMovs = await pg.$$eval('#reporte table', ts => ts[1].querySelectorAll('tbody tr').length);
+  es('y una fila por evento: cada lote llega y despues se inspecciona', nMovs, 18);
+  /*  En la fila de recepcion el lote todavia no se revisa. Si ahi apareciera la
+   *  mezcla, el papel diria que se supo al llegar. */
+  const filaCompra = await pg.$$eval('#reporte table', ts => {
+    const tr = Array.from(ts[1].querySelectorAll('tbody tr'))
+      .find(r => /Compra/.test(r.cells[2].textContent));
+    return [tr.cells[5].textContent.trim(), tr.cells[6].textContent.trim(),
+            tr.cells[7].textContent.trim(), tr.cells[8].textContent.trim()];
+  });
+  es('la fila de compra va sin mezcla ni tarifa de lote', filaCompra, ['', '', '', '']);
+  const filaInsp = await pg.$$eval('#reporte table', ts => {
+    const tr = Array.from(ts[1].querySelectorAll('tbody tr'))
+      .find(r => /Inspección/.test(r.cells[2].textContent));
+    return tr.cells[5].textContent.replace(/\s+/g, ' ').trim();
+  });
+  ci('y la de inspeccion si, con su porcentaje al lado', /^175 32,4%$/.test(filaInsp));
+  /*  Nada de datos de personas en lo que se imprime. */
+  ci('el reporte no trae RUT', !/\b\d{7,8}-[\dkK]\b/.test(rep));
 
   console.log('\nSOLO LECTURA NO IMPORTA');
   puedeEscribir = false; guardado = { sheets: [], active: null, seqH: 1 }; posts = [];

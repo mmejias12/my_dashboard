@@ -230,6 +230,48 @@ const RESPALDO = {
   /*  Nada de datos de personas en lo que se imprime. */
   ci('el reporte no trae RUT', !/\b\d{7,8}-[\dkK]\b/.test(rep));
 
+  console.log('\nCÓMO QUEDA EN PAPEL');
+  /*  Esto se mide con el navegador en modo impresión, porque en pantalla todo
+   *  se ve bien y el defecto aparece recién en el papel. Paso de verdad: la
+   *  primera impresión salió con la cabecera de las tablas en blanco, los
+   *  distintivos sin color y la letra diminuta. */
+  await pg.emulateMedia({ media: 'print' });
+  await pg.evaluate(() => armarReporte());
+  await pg.waitForTimeout(200);
+  const th = await pg.$eval('#reporte th', e => {
+    const c = getComputedStyle(e);
+    return { color: c.color, fondo: c.backgroundColor, pos: c.position,
+             ajuste: c.printColorAdjust || c.webkitPrintColorAdjust || '' };
+  });
+  /*  El navegador descarta los fondos salvo que marquen "Gráficos de fondo".
+   *  Sin declarar que estos colores son parte del documento, la cabecera queda
+   *  en blanco con su texto blanco encima: ilegible. */
+  es('la cabecera de tabla declara que su color va al papel', th.ajuste, 'exact');
+  es('y conserva su fondo oscuro', th.fondo, 'rgb(62, 74, 89)');
+  es('con el texto en blanco', th.color, 'rgb(255, 255, 255)');
+  /*  En pantalla las cabeceras son sticky; en papel no hay dónde pegarse y
+   *  terminan fuera de su lugar. */
+  es('y deja de ser sticky en papel', th.pos, 'static');
+  const pill = await pg.$eval('#reporte .pill.insp', e => getComputedStyle(e).backgroundColor);
+  es('el distintivo verde conserva su color', pill, 'rgb(46, 148, 96)');
+  const tarjeta = await pg.$eval('#reporte .tj.destaca', e => getComputedStyle(e).backgroundColor);
+  es('y la tarjeta del precio el suyo', tarjeta, 'rgb(253, 242, 241)');
+  /*  Quince columnas no caben en vertical: el navegador encoge todo y la letra
+   *  queda ilegible. El reporte original también es apaisado. */
+  const hojaApaisada = await pg.evaluate(() => {
+    const re = /@page\s*\{[^}]*\}/g;
+    let txt = '';
+    for (const s of document.querySelectorAll('#reporte style')) txt += s.textContent;
+    const m = txt.match(re);
+    return m ? m.join(' ') : '';
+  });
+  ci('el papel se declara apaisado', /landscape/.test(hojaApaisada));
+  /*  Y que de verdad salgan dos páginas legibles, no una encogida. */
+  const pdf = await pg.pdf({ printBackground: false, preferCSSPageSize: true });
+  const paginas = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+  es('la impresión sale en dos páginas, como el reporte original', paginas, 2);
+  await pg.emulateMedia({ media: 'screen' });
+
   console.log('\nSOLO LECTURA NO IMPORTA');
   puedeEscribir = false; guardado = { sheets: [], active: null, seqH: 1 }; posts = [];
   await pg.goto(base + '/pallet-verde.html', { waitUntil: 'networkidle' });

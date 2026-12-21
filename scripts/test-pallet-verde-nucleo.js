@@ -385,5 +385,142 @@ t(A.nombreLibre(HS, 'Nuevo'), 'S04 acepta uno distinto');
 t(!A.nombreLibre(HS, '   '), 'S05 no acepta un nombre en blanco');
 t(!A.nombreLibre(HS, ''), 'S06 ni vacio');
 
+/* ---- importar un respaldo ---------------------------------------------- */
+/* Importar PISA el libro completo. Un archivo que no se entiende NO puede
+   traducirse a un libro vacio, como si hace el servidor al leer un blob roto:
+   aca eso borraria lo que hay. Por eso cada caso malo tiene que salir con
+   ok=false y decir por que. */
+const IMP_OK = JSON.stringify({
+  sheets: [{ id: 1, nombre: 'Trendy', params: { pB: 990, pR: 2000, pD: 4400, pC: 1800, pI: 19, dPC: 30, dPV: 30 },
+             movs: [{ id: 1, tipo: 'compra', fecha: '2026-11-10', ref: '678502', cant: 540,
+                      ub: 175, ur: 319, ud: 46, fi: '2026-11-12' },
+                    { id: 2, tipo: 'venta', fecha: '2026-11-20', ref: 'V1', cant: 100 }],
+             seq: 3 }],
+  active: 1, seqH: 2
+});
+const IMP = A.revisarLibro(IMP_OK);
+t(IMP.ok, 'I01 un respaldo bueno se acepta');
+eq(IMP.hojas, 1, 'I02 cuenta las hojas');
+eq(IMP.movs, 2, 'I03 y los movimientos');
+ig(IMP.problemas, [], 'I04 sin problemas que reportar');
+eq(IMP.libro.sheets[0].nombre, 'Trendy', 'I05 conserva el nombre');
+eq(IMP.libro.active, 1, 'I06 y la hoja activa');
+
+/* El archivo roto no se importa en vez de vaciar el libro. Y cada caso tiene
+   que decir LO SUYO: quien importa el archivo equivocado necesita saber por que
+   no entro, no un "no trae ninguna hoja" generico que lo mande a buscar donde
+   no es. */
+const impMalos = [
+  ['no es JSON',                  'esto no es json',    /no es un JSON valido/],
+  ['es un arreglo y no un libro', '[1,2,3]',            /no contiene un libro/],
+  ['es null',                     'null',               /no contiene un libro/],
+  ['no trae sheets',              '{"active":1}',       /no trae la lista de hojas/],
+  ['trae sheets vacio',           '{"sheets":[]}',      /no trae ninguna hoja/],
+  ['sheets no es arreglo',        '{"sheets":{"a":1}}', /no trae la lista de hojas/]
+];
+impMalos.forEach(([n, x, re], i) => {
+  const r = A.revisarLibro(x);
+  t(!r.ok && r.libro === null && r.problemas.length > 0, 'I0' + (7 + i) + ' ' + n + ': no se importa');
+  t(re.test(r.problemas.join(' ')), 'I0' + (7 + i) + 'b ' + n + ': dice por que -> ' + r.problemas.join(' '));
+});
+t(!A.revisarLibro(undefined).ok, 'I13 undefined tampoco');
+t(!A.revisarLibro('').ok, 'I14 ni un archivo vacio');
+
+/* Cada revision de movimiento existe porque el motor la deja pasar en silencio
+   y el numero sale mal despues. */
+const impMov = m => A.revisarLibro(JSON.stringify({
+  sheets: [{ id: 1, nombre: 'X', params: {}, movs: [m] }], active: 1, seqH: 2
+}));
+/* El motor trata como VENTA todo lo que no sea 'compra': un tipo mal escrito
+   restaria del saldo sin avisar. */
+const impTipoMal = impMov({ id: 1, tipo: 'Compra', fecha: '2026-01-01', cant: 10 });
+t(!impTipoMal.ok, 'I15 un tipo mal escrito no pasa');
+t(/no es compra ni venta/.test(impTipoMal.problemas.join(' ')), 'I16 y se dice cual era');
+/* El motor ordena los eventos comparando las fechas COMO TEXTO. */
+t(!impMov({ id: 1, tipo: 'compra', fecha: '10-01-2026', cant: 10 }).ok, 'I17 una fecha dd-mm-aaaa no pasa');
+t(!impMov({ id: 1, tipo: 'compra', fecha: '', cant: 10 }).ok, 'I18 ni una fecha vacia');
+t(!impMov({ id: 1, tipo: 'compra', fecha: '2026-1-1', cant: 10 }).ok, 'I19 ni una sin ceros a la izquierda');
+/* Una cantidad en texto se propaga como NaN y deja la tarifa en blanco. */
+t(!impMov({ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: 'cien' }).ok, 'I20 una cantidad de texto no pasa');
+t(!impMov({ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: 0 }).ok, 'I21 ni cero');
+t(!impMov({ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: -5 }).ok, 'I22 ni negativa');
+t(impMov({ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: '540' }).ok, 'I23 un numero en texto si pasa');
+eq(impMov({ id: 1, tipo: 'compra', fecha: '2026-01-01', cant: '540' }).libro.sheets[0].movs[0].cant, 540,
+   'I24 y queda convertido a numero');
+/* Inspeccionar antes de que llegue el lote deja el saldo en negativo. */
+t(!impMov({ id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10, fi: '2026-01-05' }).ok,
+  'I25 inspeccionar antes de llegar no pasa');
+t(impMov({ id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10, fi: '2026-01-10' }).ok,
+  'I26 inspeccionar el mismo dia si');
+t(impMov({ id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10 }).ok, 'I27 sin fecha de inspeccion tambien');
+t(impMov({ id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10, fi: '' }).ok, 'I28 y con fi vacia');
+t(!impMov({ id: 1, tipo: 'compra', fecha: '2026-01-10', cant: 10, fi: 'ayer' }).ok, 'I29 pero no con fi invalida');
+t(!impMov({ id: 'a', tipo: 'compra', fecha: '2026-01-01', cant: 10 }).ok, 'I30 un id que no es numero no pasa');
+
+/* Ids repetidos: `eventosPago` busca el movimiento por id con movs.find y con
+   un id repetido toma el primero, asi que los montos por pagar saldrian del
+   movimiento equivocado. */
+const impDupMov = A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: {}, movs: [
+  { id: 7, tipo: 'compra', fecha: '2026-01-01', cant: 10 },
+  { id: 7, tipo: 'compra', fecha: '2026-01-02', cant: 20 }] }], active: 1 }));
+t(!impDupMov.ok, 'I31 dos movimientos con el mismo id no pasan');
+t(/repetido/.test(impDupMov.problemas.join(' ')), 'I32 y se dice que esta repetido');
+const impDupHoja = A.revisarLibro(JSON.stringify({ sheets: [
+  { id: 1, nombre: 'A', params: {}, movs: [] }, { id: 1, nombre: 'B', params: {}, movs: [] }], active: 1 }));
+t(!impDupHoja.ok, 'I33 dos hojas con el mismo id tampoco');
+
+/* Una hoja sin nombre abre una pestana en blanco. */
+t(!A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: '  ', params: {}, movs: [] }] })).ok,
+  'I34 una hoja sin nombre no pasa');
+/* Un id de hoja que no es numero entraba como NaN: `active` no puede apuntar a
+   una hoja con id NaN (NaN no es igual ni a si mismo) y la pantalla abriria sin
+   ninguna seleccionada, con seqH tambien en NaN. */
+const impIdHoja = A.revisarLibro(JSON.stringify({ sheets: [{ id: 'uno', nombre: 'X', params: {}, movs: [] }] }));
+t(!impIdHoja.ok, 'I34b un id de hoja que no es numero no pasa');
+t(/el id no es un numero/.test(impIdHoja.problemas.join(' ')), 'I34c y se dice cual era el problema');
+t(!A.revisarLibro(JSON.stringify({ sheets: [{ nombre: 'X', params: {}, movs: [] }] })).ok,
+  'I34d una hoja sin id tampoco');
+t(!A.revisarLibro(JSON.stringify({ sheets: ['no soy una hoja'] })).ok, 'I34e un texto en vez de una hoja tampoco');
+t(!A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: {}, movs: ['no'] }] })).ok,
+  'I34f ni un texto en vez de un movimiento');
+t(!A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: {}, movs: 'no' }] })).ok,
+  'I35 movs que no es arreglo no pasa');
+t(!A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: [], movs: [] }] })).ok,
+  'I36 params que es arreglo no pasa');
+
+/* Los parametros que falten se completan, igual que al leer una hoja vieja. */
+const impSinP = A.revisarLibro(JSON.stringify({ sheets: [{ id: 1, nombre: 'X', params: { pC: 2500 }, movs: [] }] }));
+t(impSinP.ok, 'I37 una hoja con parametros incompletos se acepta');
+eq(impSinP.libro.sheets[0].params.pB, A.DEF.pB, 'I38 y los faltantes se completan');
+eq(impSinP.libro.sheets[0].params.pC, 2500, 'I39 sin pisar el que si venia');
+
+/* seqH es el PROXIMO id de hoja: si viene mas bajo que los que ya existen, la
+   proxima hoja que se cree pisaria a una de estas. Lo mismo seq dentro de la
+   hoja con los ids de movimiento. */
+const impSeqs = A.revisarLibro(JSON.stringify({ sheets: [
+  { id: 4, nombre: 'X', params: {}, movs: [{ id: 9, tipo: 'compra', fecha: '2026-01-01', cant: 1 }], seq: 2 }],
+  active: 4, seqH: 1 }));
+eq(impSeqs.libro.seqH, 5, 'I40 seqH se corrige al mayor id de hoja mas uno');
+eq(impSeqs.libro.sheets[0].seq, 10, 'I41 y seq al mayor id de movimiento mas uno');
+
+/* `active` tiene que apuntar a una hoja que exista o la pantalla abre sin
+   ninguna seleccionada. */
+eq(A.revisarLibro(JSON.stringify({ sheets: [{ id: 3, nombre: 'X', params: {}, movs: [] }], active: 99 })).libro.active,
+   3, 'I42 un active que no existe cae a la primera hoja');
+eq(A.revisarLibro(JSON.stringify({ sheets: [{ id: 3, nombre: 'X', params: {}, movs: [] }] })).libro.active,
+   3, 'I43 y sin active tambien');
+
+/* Lo importado tiene que poder pasar por el motor sin errores. */
+const impCalc = A.calc(IMP.libro.sheets[0].movs, IMP.libro.sheets[0].params);
+ig(impCalc.errores, [], 'I44 el libro importado no deja errores en el motor');
+eq(impCalc.saldo, 440, 'I45 540 comprados menos 100 vendidos');
+
+/* esFecha, que es de donde sale media revision. */
+t(A.esFecha('2026-12-21'), 'I46 una fecha ISO');
+t(!A.esFecha('21/12/2026'), 'I47 con barras no');
+t(!A.esFecha(46371), 'I48 un serial de Excel no es fecha ISO');
+t(!A.esFecha(null), 'I49 null no');
+t(!A.esFecha('2026-12-21T00:00:00'), 'I50 ni con hora pegada');
+
 console.log('\n' + ok + ' ok · ' + mal + ' fallas');
 process.exit(mal ? 1 : 0);

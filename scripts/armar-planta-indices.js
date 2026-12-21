@@ -6,8 +6,8 @@
  *  No toca SAP, ni Redlink, ni el storage.
  *
  *  PARA QUE EXISTE
- *  Marcelo deja todos los dias la continuidad de dos informes de SAP en
- *  M3DATA\Planta. De ahi salen los tres indices que definio:
+ *  Marcelo deja la continuidad de dos informes de SAP en su carpeta. De ahi
+ *  salen los tres indices que definio:
  *
  *    ICC = piezas de madera cambiadas / produccion (incluye rechazo)
  *          Las cinco piezas: tabla superficie, tabla traviesa, tabla piso,
@@ -25,6 +25,37 @@
  *  Medido: leer el Excel toma 14,6 s y 1,35 GB de memoria. Si el Node de la
  *  maquina se queda corto, correrlo con
  *      node --max-old-space-size=3000 scripts/armar-planta-indices.js
+ *
+ *  LA CONTINUIDAD LLEGA EN ARCHIVOS SEPARADOS, NO EN EL MISMO
+ *  Lo acordado era que Marcelo dejara los dias nuevos en el MISMO archivo. No
+ *  es lo que pasa: deja un archivo aparte con los dias nuevos al lado del
+ *  historico. Asi que este script lee TODOS los .xlsx de cada tipo que haya en
+ *  la carpeta, del mas nuevo al mas viejo, y los fusiona.
+ *
+ *  LA REGLA DE LA FUSION, MEDIDA SOBRE LOS ARCHIVOS REALES (18-dic-2026)
+ *  Los archivos se traslapan y el nuevo NO es solo "dias que faltaban":
+ *    - 2026-12-15 trae 242 lineas en el incremental y 221 en el historico; el
+ *      historico se extrajo a mitad del dia.
+ *    - 12 de las 18 OT comunes tienen 10 lineas en el historico y 12 en el
+ *      incremental, y las 10 del historico estan IGUALES en el incremental,
+ *      con las mismas cantidades. El nuevo es un superconjunto del viejo.
+ *  De ahi la regla: se deduplica POR OT y gana el archivo mas nuevo que la
+ *  tenga; todas las lineas de una OT salen de UN solo archivo.
+ *    - Sumar las dos versiones duplicaria las 10 lineas comunes.
+ *    - Quedarse con el historico perderia las 2 lineas nuevas.
+ *    - Reemplazar POR DIA perderia datos: el incremental no trae 14 de las 30
+ *      OT que el historico tiene en 2026-12-15.
+ *  Lo mismo en el informe de inspeccion, deduplicando por Num_Transferencia:
+ *  las 20 transferencias comunes coinciden exactas en cantidad, dia y origen, y
+ *  el incremental no trae 6 de las 24 del historico en 2026-12-15.
+ *
+ *  UNA TRANSFERENCIA DE INSPECCION SE CUENTA UNA VEZ, NO POR LINEA
+ *  El informe de inspeccion repite la transferencia una vez por cada linea de
+ *  componente: entre 2 y 9 filas por transferencia, 3,57 en promedio. Sumar
+ *  Cant_Transferida por fila daba 13.580.844 pallets cuando son 3.803.187.
+ *  Medido: ninguna transferencia tiene cantidades distintas entre sus filas, ni
+ *  mas de un dia, ni mas de un origen, asi que Num_Transferencia identifica la
+ *  transferencia sin ambiguedad.
  *
  *  PRODUCCION SE CUENTA POR OT, NO POR LINEA
  *  `Cantidad Planificada` es de la OT y se REPITE en cada linea de componente.
@@ -49,7 +80,8 @@
  *  Uso:
  *    npm i xlsx --no-save
  *    node scripts/armar-planta-indices.js
- *    node scripts/armar-planta-indices.js --carpeta="C:\...\M3DATA\Planta"
+ *    node scripts/armar-planta-indices.js --carpeta="C:\...\carpeta de Marcelo"
+ *    node scripts/armar-planta-indices.js --solo-leer     (no escribe nada)
  * ------------------------------------------------------------------------- */
 'use strict';
 
@@ -103,13 +135,32 @@ const TINTA = ['47114211110', '48114211110'];
 
 /* ------------------------------------------------------------ utilidades -- */
 
-/*  Las fechas del informe vienen como dd/mm/aaaa. Se convierte a ISO para poder
- *  ordenar y comparar; lo que no tenga esa forma NO se adivina. */
+/*  Las fechas llegan de DOS formas segun como Marcelo exporte el informe, y hay
+ *  que aguantar las dos en el mismo lote:
+ *    - el historico las trae como texto dd/mm/aaaa  ("17/07/2023")
+ *    - el incremental las trae como numero de serie de Excel  (46371)
+ *  Costo de no verlo: el incremental entero se descarta por "sin fecha", y como
+ *  la fusion ya le habia dado sus OT, esos dias se PIERDEN en vez de quedarse
+ *  con la version vieja. Paso de verdad la primera vez que se corrio.
+ *
+ *  El serial cuenta dias desde el 30-12-1899 y se arma en UTC a proposito: con
+ *  setDate local, los 8 cambios de hora de Chile entre 2024 y 2027 corren la
+ *  fecha un dia.
+ *  La reja de 20000 a 60000 (1954 a 2064) es para que una cantidad nunca se lea
+ *  como fecha: sin ella, un stock de 1.854 se convertiria en una fecha de 1905.
+ *  Lo que no entre en ninguna de las dos formas NO se adivina. */
 function fechaIso(v) {
   const s = String(v == null ? '' : v).trim();
   const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s);
   if (m) return m[3] + '-' + m[2] + '-' + m[1];
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  if (/^\d+(?:[.,]\d+)?$/.test(s)) {
+    const n = Number(s.replace(',', '.'));
+    if (Number.isFinite(n) && n >= 20000 && n <= 60000) {
+      return new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000)
+             .toISOString().slice(0, 10);
+    }
+  }
   return '';
 }
 
@@ -139,15 +190,20 @@ function nuevoDia(dia, planta) {
   };
 }
 
-/*  Agrega una linea del informe de OT sobre el acumulado. Devuelve true si la
- *  linea aporto algo, para poder contar las ignoradas en vez de perderlas en
- *  silencio. */
+/*  Agrega una linea del informe de OT sobre el acumulado. Devuelve:
+ *    'ok'        la linea entro
+ *    'fuera'     la OT no es de reparacion, pintura ni inspeccion de pallet
+ *                rojo. Es lo normal: el informe trae tambien pallet blanco.
+ *    'sin-fecha' la OT SI es del alcance pero no se pudo leer su fecha. Esto no
+ *                es normal y no puede tratarse igual que 'fuera': con la fusion
+ *                por OT, una linea que no entra aqui se lleva consigo los datos
+ *                que el archivo mas viejo si tenia. Por eso van separadas. */
 function sumarLineaOt(acum, fila, vistos) {
   const padre = String(fila.padre || '');
   const planta = PLANTA_REP[padre] || PLANTA_PIN[padre] || PLANTA_INSP[padre] || null;
-  if (!planta) return false;
+  if (!planta) return 'fuera';
   const dia = fechaIso(fila.cierre) || fechaIso(fila.inicio);
-  if (!dia) return false;
+  if (!dia) return 'sin-fecha';
 
   const k = dia + '|' + planta;
   const a = acum[k] || (acum[k] = nuevoDia(dia, planta));
@@ -179,7 +235,7 @@ function sumarLineaOt(acum, fila, vistos) {
   if (PLANTA_PIN[padre] && TINTA.indexOf(comp) >= 0) {
     a.litros += cons;
   }
-  return true;
+  return 'ok';
 }
 
 /*  Los tres indices de un acumulado ya sumado. Se devuelven como null cuando el
@@ -231,20 +287,97 @@ function camposProhibidos(obj, prohibidos) {
 
 /* ------------------------------------------------------------------ io --- */
 
-/*  El Excel mas nuevo de cada tipo que haya en la carpeta. Marcelo deja la
- *  continuidad en el MISMO archivo, pero si algun dia deja uno nuevo al lado,
- *  esto toma el ultimo por fecha de modificacion en vez de fallar o, peor,
- *  tomar el viejo en silencio. */
+/*  Clasifica un nombre de archivo en 'ot', 'insp' o null. El informe de OT se
+ *  reconoce por "asiento" junto a "OT", y el de inspeccion por "inspec". Se
+ *  prueba PRIMERO el de OT: "Informe de Inspeccion con OT ..." tambien dice OT,
+ *  pero no dice asiento, asi que no colisionan.
+ *  OJO con la tilde: Marcelo manda "Inspección" en unos archivos e "Inspeccion"
+ *  en otros. La comparacion se hace sobre el nombre sin tildes para que los dos
+ *  entren. */
+function sinTildes(s) {
+  return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+function tipoDeArchivo(nombre) {
+  const n = sinTildes(nombre);
+  if (!/\.xlsx$/i.test(n) || /^~\$/.test(n)) return null;
+  if (/OT[\s_].*asiento|asiento.*OT/i.test(n)) return 'ot';
+  if (/inspec/i.test(n)) return 'insp';
+  return null;
+}
+
+/*  El ultimo dia que cubre un archivo, sacado de su propio nombre. Marcelo los
+ *  nombra con el rango: "... 15122026 al 18122026.xlsx" cubre hasta el 18 de
+ *  diciembre de 2026. Se toma la ULTIMA fecha ddmmaaaa del nombre.
+ *  Devuelve un numero comparable (aaaammdd) o 0 si el nombre no trae fecha. */
+function hastaDelNombre(nombre) {
+  const n = sinTildes(nombre);
+  const todas = n.match(/\b(\d{2})(\d{2})(20\d{2})\b/g);
+  if (!todas || !todas.length) return 0;
+  const u = /^(\d{2})(\d{2})(20\d{2})$/.exec(todas[todas.length - 1]);
+  const dd = Number(u[1]), mm = Number(u[2]), aaaa = Number(u[3]);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return 0;
+  return aaaa * 10000 + mm * 100 + dd;
+}
+
+/*  TODOS los Excel de cada tipo que haya en la carpeta, ordenados del que cubre
+ *  hasta mas adelante al que cubre hasta mas atras. El orden ES la regla: la
+ *  fusion le da cada OT al PRIMER archivo de la lista que la tenga.
+ *
+ *  POR QUE EL NOMBRE Y NO LA FECHA DE MODIFICACION
+ *  La carpeta esta en OneDrive y una resincronizacion le cambia la fecha de
+ *  modificacion a cualquier archivo. Si el historico quedara con fecha mas nueva
+ *  que el incremental, le ganaria las OT del traslape y los dias compartidos
+ *  volverian cortados, sin que nada falle. El rango del nombre lo escribe la
+ *  propia exportacion de SAP y no se mueve.
+ *  La fecha de modificacion queda de desempate, para un archivo sin rango en el
+ *  nombre.
+ *  Se devuelve tambien lo que no se pudo clasificar, para avisarlo en vez de
+ *  dejarlo fuera en silencio: un archivo renombrado seria un dia perdido. */
 function elegirArchivos(carpeta) {
   const hay = fs.readdirSync(carpeta)
     .filter(f => /\.xlsx$/i.test(f) && !/^~\$/.test(f))
-    .map(f => ({ f: f, t: fs.statSync(path.join(carpeta, f)).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
-  const ot = hay.find(x => /OT.*asiento|asiento.*OT/i.test(x.f));
-  const insp = hay.find(x => /inspec/i.test(x.f));
-  return { ot: ot ? path.join(carpeta, ot.f) : null,
-           insp: insp ? path.join(carpeta, insp.f) : null,
-           todos: hay.map(x => x.f) };
+    .map(f => ({ f: f, t: fs.statSync(path.join(carpeta, f)).mtimeMs,
+                 hasta: hastaDelNombre(f), tipo: tipoDeArchivo(f) }))
+    .sort((a, b) => (b.hasta - a.hasta) || (b.t - a.t));
+  return {
+    ot:   hay.filter(x => x.tipo === 'ot').map(x => path.join(carpeta, x.f)),
+    insp: hay.filter(x => x.tipo === 'insp').map(x => path.join(carpeta, x.f)),
+    sinClasificar: hay.filter(x => x.tipo === null).map(x => x.f),
+    todos: hay.map(x => x.f)
+  };
+}
+
+/*  El corazon de la fusion. `dueno` recuerda que archivo se quedo con cada
+ *  clave. Recorriendo los archivos del mas nuevo al mas viejo, el primero que
+ *  pide una clave se la queda y los siguientes quedan fuera; dentro del MISMO
+ *  archivo la misma clave se sigue aceptando, porque una OT tiene muchas lineas.
+ *  Sin clave devuelve false: una fila que no se puede identificar tampoco se
+ *  puede deduplicar, y meterla a ciegas es exactamente el duplicado que esto
+ *  evita. Esas filas se cuentan aparte y se avisan. */
+function reclamar(dueno, clave, idx) {
+  const k = String(clave == null ? '' : clave).trim();
+  if (!k) return false;
+  if (dueno[k] === undefined) { dueno[k] = idx; return true; }
+  return dueno[k] === idx;
+}
+
+/*  Una fila del informe de inspeccion sobre el acumulado de origenes. La
+ *  cantidad se suma UNA vez por transferencia, no por fila: el informe repite
+ *  la transferencia por cada linea de componente. `vistasTr` lleva las
+ *  transferencias ya contadas. Devuelve 'nueva', 'repetida' o '' si no sirve. */
+function sumarTransferencia(origenes, fila, vistasTr) {
+  const dia = fechaIso(fila.fechaEntrada) || fechaIso(fila.fecha);
+  const org = String(fila.origen == null ? '' : fila.origen).trim();
+  if (!dia || !org) return '';
+  const tr = String(fila.transferencia == null ? '' : fila.transferencia).trim();
+  if (tr && vistasTr[tr]) return 'repetida';
+  if (tr) vistasTr[tr] = 1;
+  const k = dia + '|' + org;
+  if (!origenes[k]) origenes[k] = { dia: dia, origen: org,
+                                    tipo: String(fila.tipo || ''), pallets: 0, docs: 0 };
+  origenes[k].pallets += numCrudo(fila.cantidad);
+  origenes[k].docs++;
+  return 'nueva';
 }
 
 /*  Lee una hoja como lista de objetos usando la fila 1 como encabezado. Se usa
@@ -266,8 +399,12 @@ function args(argv) {
 
 function main(argv) {
   const o = args(argv || process.argv.slice(2));
+  /*  Por defecto, la carpeta compartida donde Marcelo deja los informes. Antes
+   *  se esperaba que los dejara en M3DATA\\Planta y en el mismo archivo; no es
+   *  lo que hace, asi que el defecto apunta a su carpeta y se leen todos los
+   *  archivos que haya. Con --carpeta=<ruta> se puede apuntar a otra. */
   const carpeta = path.resolve(String(o.carpeta ||
-    'C:/Users/dell/OneDrive - REDTEC SOCIEDAD ANONIMA/Documents/M3DATA/Planta'));
+    'C:/Users/dell/REDTEC SOCIEDAD ANONIMA/Marcelo Mes\u00edas - Informe de producci\u00f3n de sap OT_Inspecci\u00f3n'));
   const salida = path.resolve(String(o.salida || 'data/planta-indices.json'));
 
   if (!fs.existsSync(carpeta)) {
@@ -286,56 +423,142 @@ function main(argv) {
   console.log('INDICES DE PLANTA   (SOLO LEE)');
   console.log('');
   console.log('  carpeta  ' + carpeta);
-  if (!arch.ot) {
-    console.error('No se encontro el informe de OT con asientos en la carpeta.');
+  if (!arch.ot.length) {
+    console.error('No se encontro ningun informe de OT con asientos en la carpeta.');
     console.error('Archivos vistos: ' + arch.todos.join(' | '));
     process.exit(3);
   }
-  console.log('  OT       ' + path.basename(arch.ot));
-  console.log('  insp     ' + (arch.insp ? path.basename(arch.insp) : '(no esta; se omite el origen)'));
+  console.log('  informes de OT          ' + arch.ot.length +
+              '   (ordenados por el rango de su nombre, el mas reciente primero)');
+  arch.ot.forEach((a, i) => console.log('    ' + (i + 1) + '. ' + path.basename(a)));
+  console.log('  informes de inspeccion  ' + arch.insp.length);
+  arch.insp.forEach((a, i) => console.log('    ' + (i + 1) + '. ' + path.basename(a)));
+  if (!arch.insp.length) console.log('    (ninguno; se omite el origen de los inspeccionados)');
+  if (arch.sinClasificar.length) {
+    console.log('');
+    console.log('  AVISO: hay .xlsx en la carpeta que no se reconocen como informe de OT');
+    console.log('  ni de inspeccion, asi que NO se leyeron. Si alguno trae dias nuevos,');
+    console.log('  se estan perdiendo:');
+    for (const f of arch.sinClasificar) console.log('    ' + f);
+  }
+
+  //  ----- informes de OT, fusionados por numero de documento ----------------
+  const acum = Object.create(null);
+  const vistos = Object.create(null);     //  produccion una vez por OT
+  const duenoOt = Object.create(null);    //  cada OT pertenece a un solo archivo
+  const porArchivoOt = [];
+  let usadas = 0, totalFilasOt = 0, sinDoc = 0, desplazadas = 0, sinFecha = 0;
+  const padresFuera = Object.create(null);
+  const otSinFecha = Object.create(null);
 
   console.log('');
-  console.log('  leyendo el informe de OT…');
-  const t0 = Date.now();
-  const filas = leerHoja(XLSX, arch.ot);
-  console.log('  ' + mil(filas.length) + ' filas en ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
+  for (let i = 0; i < arch.ot.length; i++) {
+    const a = arch.ot[i];
+    console.log('  leyendo ' + path.basename(a) + '…');
+    const t0 = Date.now();
+    const filas = leerHoja(XLSX, a);
+    totalFilasOt += filas.length;
+    let propias = 0, ajenas = 0, usadasAqui = 0, sinFechaAqui = 0;
+    for (const f of filas) {
+      const doc = f['Número de documento'];
+      if (doc == null || String(doc).trim() === '') { sinDoc++; continue; }
+      if (!reclamar(duenoOt, doc, i)) { ajenas++; desplazadas++; continue; }
+      propias++;
+      const r = sumarLineaOt(acum, {
+        padre: f['Artículo Padre'], doc: doc,
+        plan: f['Cantidad Planificada'], cierre: f['Fecha de cierre'],
+        inicio: f['Fecha de inicio'], comp: f['Componente'],
+        consumido: f['Cantidad Consumida']
+      }, vistos);
+      if (r === 'ok') { usadas++; usadasAqui++; }
+      else if (r === 'sin-fecha') {
+        sinFecha++; sinFechaAqui++;
+        const k = path.basename(a);
+        (otSinFecha[k] = otSinFecha[k] || []).push(String(doc));
+      } else {
+        const p = String(f['Artículo Padre'] || '(vacio)');
+        padresFuera[p] = (padresFuera[p] || 0) + 1;
+      }
+    }
+    porArchivoOt.push({ archivo: path.basename(a), filas: filas.length,
+                        propias: propias, desplazadas: ajenas, usadas: usadasAqui,
+                        sin_fecha: sinFechaAqui });
+    console.log('    ' + mil(filas.length) + ' filas en ' + ((Date.now() - t0) / 1000).toFixed(1) +
+                's   ·   suyas ' + mil(propias) + '   ·   ya traidas por un archivo mas nuevo ' +
+                mil(ajenas) + '   ·   usadas ' + mil(usadasAqui) +
+                (sinFechaAqui ? '   ·   SIN FECHA ' + mil(sinFechaAqui) : ''));
+  }
 
-  const acum = Object.create(null);
-  const vistos = Object.create(null);
-  let usadas = 0, padresFuera = Object.create(null);
-  for (const f of filas) {
-    const ok = sumarLineaOt(acum, {
-      padre: f['Artículo Padre'], doc: f['Número de documento'],
-      plan: f['Cantidad Planificada'], cierre: f['Fecha de cierre'],
-      inicio: f['Fecha de inicio'], comp: f['Componente'],
-      consumido: f['Cantidad Consumida']
-    }, vistos);
-    if (ok) usadas++;
-    else {
-      const p = String(f['Artículo Padre'] || '(vacio)');
-      padresFuera[p] = (padresFuera[p] || 0) + 1;
+  /*  Un archivo que se queda con OT y despues no aporta ninguna linea no es un
+   *  archivo vacio: le quito esas OT al archivo mas viejo, que si las tenia. Es
+   *  perdida de datos, no un hueco. Se detiene antes de escribir. */
+  const mudos = porArchivoOt.filter(x => x.propias > 0 && x.usadas === 0);
+  if (mudos.length) {
+    console.error('');
+    console.error('SE DETUVO: hay archivos que se quedaron con OT y no aportaron ninguna linea.');
+    console.error('Como la fusion le da cada OT a un solo archivo, esas OT quedan fuera del');
+    console.error('resultado aunque el archivo mas viejo si las tenga. Antes de escribir hay');
+    console.error('que entender por que ese archivo no se pudo leer:');
+    for (const m of mudos) console.error('  ' + m.archivo + '   filas ' + mil(m.filas) +
+                                         '   suyas ' + mil(m.propias) + '   usadas 0');
+    process.exit(5);
+  }
+  if (sinFecha) {
+    console.error('');
+    console.error('SE DETUVO: ' + mil(sinFecha) + ' lineas son de una OT del alcance (reparacion,');
+    console.error('pintura o inspeccion de pallet rojo) pero no se pudo leer su fecha, asi que');
+    console.error('no se pueden ubicar en ningun dia. Con la fusion por OT eso no deja un hueco:');
+    console.error('borra lo que el archivo mas viejo si tenia de esa OT.');
+    for (const k of Object.keys(otSinFecha)) {
+      const l = otSinFecha[k];
+      console.error('  ' + k + ': ' + mil(l.length) + ' lineas, OT ' +
+                    l.slice(0, 5).join(', ') + (l.length > 5 ? '…' : ''));
+    }
+    console.error('Revisa el formato de "Fecha de cierre" y "Fecha de inicio" en ese archivo.');
+    process.exit(6);
+  }
+  console.log('');
+  console.log('  OT distintas: ' + mil(Object.keys(duenoOt).length) +
+              '   ·   lineas usadas: ' + mil(usadas) +
+              '   ·   fuera del alcance: ' +
+              mil(totalFilasOt - usadas - desplazadas - sinDoc - sinFecha));
+  if (sinDoc) {
+    console.log('  AVISO: ' + mil(sinDoc) + ' filas sin numero de documento quedaron fuera.');
+    console.log('  Sin ese numero no se pueden deduplicar entre archivos y meterlas a ciegas');
+    console.log('  duplicaria consumo en los dias que se traslapan.');
+  }
+
+  //  ----- informe de inspeccion, fusionado por numero de transferencia ------
+  //  El origen de los pallets inspeccionados. No entra en ningun indice: es
+  //  contexto de donde vuelven los pallets.
+  const origenes = Object.create(null);
+  const duenoTr = Object.create(null);
+  const vistasTr = Object.create(null);
+  let filasInsp = 0, trDesplazadas = 0, trRepetidas = 0, trSinNumero = 0;
+  for (let i = 0; i < arch.insp.length; i++) {
+    const a = arch.insp[i];
+    console.log('  leyendo ' + path.basename(a) + '…');
+    const fi = leerHoja(XLSX, a);
+    filasInsp += fi.length;
+    for (const f of fi) {
+      const tr = f['Num_Transferencia'];
+      if (tr == null || String(tr).trim() === '') { trSinNumero++; continue; }
+      if (!reclamar(duenoTr, tr, i)) { trDesplazadas++; continue; }
+      const r = sumarTransferencia(origenes, {
+        fechaEntrada: f['Fecha_Entrada_Mercancia'], fecha: f['Fecha'],
+        origen: f['Nombre_Ubicacion_Origen'], tipo: f['Tipo'],
+        transferencia: tr, cantidad: f['Cant_Transferida']
+      }, vistasTr);
+      if (r === 'repetida') trRepetidas++;
     }
   }
-  console.log('  lineas usadas: ' + mil(usadas) + '   ·   fuera del alcance: ' +
-              mil(filas.length - usadas));
-
-  //  El origen de los pallets inspeccionados, del segundo informe. No entra en
-  //  ningun indice: es contexto de donde vuelven los pallets.
-  const origenes = Object.create(null);
-  if (arch.insp) {
-    console.log('  leyendo el informe de inspeccion…');
-    const fi = leerHoja(XLSX, arch.insp);
-    for (const f of fi) {
-      const dia = fechaIso(f['Fecha_Entrada_Mercancia']) || fechaIso(f['Fecha']);
-      const org = String(f['Nombre_Ubicacion_Origen'] || '').trim();
-      if (!dia || !org) continue;
-      const k = dia + '|' + org;
-      if (!origenes[k]) origenes[k] = { dia: dia, origen: org, tipo: String(f['Tipo'] || ''), pallets: 0, docs: 0 };
-      origenes[k].pallets += numCrudo(f['Cant_Transferida']);
-      origenes[k].docs++;
-    }
-    console.log('  ' + mil(fi.length) + ' filas de inspeccion   ·   ' +
-                mil(Object.keys(origenes).length) + ' cruces dia-origen');
+  if (arch.insp.length) {
+    console.log('  ' + mil(filasInsp) + ' filas de inspeccion   ·   ' +
+                mil(Object.keys(duenoTr).length) + ' transferencias distintas   ·   ' +
+                mil(trRepetidas) + ' filas repetidas de la misma transferencia (no se suman)   ·   ' +
+                mil(trDesplazadas) + ' ya traidas por un archivo mas nuevo');
+    console.log('  ' + mil(Object.keys(origenes).length) + ' cruces dia-origen');
+    if (trSinNumero) console.log('  AVISO: ' + mil(trSinNumero) + ' filas sin numero de transferencia, fuera.');
   }
 
   const dias = Object.keys(acum).map(k => acum[k])
@@ -347,8 +570,13 @@ function main(argv) {
              'Sin datos de personas.',
     generado: new Date().toISOString(),
     fuente: {
-      ot: path.basename(arch.ot), inspeccion: arch.insp ? path.basename(arch.insp) : null,
-      filas_ot: filas.length, lineas_usadas: usadas
+      ot: arch.ot.map(a => path.basename(a)),
+      inspeccion: arch.insp.map(a => path.basename(a)),
+      por_archivo_ot: porArchivoOt,
+      filas_ot: totalFilasOt, lineas_usadas: usadas,
+      ot_distintas: Object.keys(duenoOt).length,
+      lineas_desplazadas: desplazadas, lineas_sin_fecha: sinFecha,
+      transferencias: Object.keys(duenoTr).length
     },
     rango: { desde: fechas[0] || '', hasta: fechas[fechas.length - 1] || '' },
     definiciones: {
@@ -367,7 +595,14 @@ function main(argv) {
       'ruido: mirarlo acumulado o en media movil. Marzo de 2026 tiene un consumo diez veces ' +
       'mayor al normal.',
       'Produccion se cuenta una vez por OT. La cantidad planificada se repite en cada linea ' +
-      'de componente y sumarla por linea la multiplicaria.'
+      'de componente y sumarla por linea la multiplicaria.',
+      'La carpeta tiene varios archivos por informe: el historico y los incrementales con los ' +
+      'dias nuevos. Se leen todos y se fusionan deduplicando por numero de OT; cuando una OT ' +
+      'esta en mas de un archivo gana el mas nuevo, porque trae la version completa del dia. ' +
+      'El informe de inspeccion se fusiona igual, por numero de transferencia.',
+      'Los pallets que entran a inspeccion se cuentan una vez por transferencia. El informe ' +
+      'repite la transferencia por cada linea de componente (3,57 filas en promedio) y sumarla ' +
+      'por fila multiplicaba el total por mas de tres.'
     ],
     piezas: Object.keys(MADERA).map(k => MADERA[k]).filter((v, i, a) => a.indexOf(v) === i),
     calibres: ['chico', 'mediano', 'grande'],
@@ -388,13 +623,21 @@ function main(argv) {
     process.exit(4);
   }
 
+  if (o['solo-leer']) {
+    console.log('');
+    console.log('  --solo-leer: no se escribio nada. Serian ' + mil(dias.length) +
+                ' filas dia-planta y ' + mil(listaOrigenes.length) + ' dia-origen.');
+  }
+  const salidaOrg = salida.replace(/indices\.json$/, 'origenes.json');
+  if (!o['solo-leer']) {
   fs.mkdirSync(path.dirname(salida), { recursive: true });
   fs.writeFileSync(salida, JSON.stringify(out));
-  const salidaOrg = salida.replace(/indices\.json$/, 'origenes.json');
   fs.writeFileSync(salidaOrg, JSON.stringify({
-    _que_es: 'De donde vuelven los pallets que entran a inspeccion. Contexto, no indice.',
+    _que_es: 'De donde vuelven los pallets que entran a inspeccion. Contexto, no indice. ' +
+             'Los pallets se cuentan una vez por transferencia, no por linea de componente.',
     generado: out.generado, rango: out.rango, filas: listaOrigenes
   }));
+  }
 
   const T = totalizar(dias);
   const ix = indicesDe(T);
@@ -421,11 +664,13 @@ function main(argv) {
                 (i.iuc === null ? '        -' : ('    ' + i.iuc.toFixed(2))));
   }
 
-  console.log('');
-  console.log('  escrito ' + salida + '   ·  ' + mil(fs.statSync(salida).size) + ' bytes, ' +
-              mil(dias.length) + ' filas dia-planta');
-  console.log('  escrito ' + salidaOrg + '   ·  ' + mil(fs.statSync(salidaOrg).size) + ' bytes, ' +
-              mil(listaOrigenes.length) + ' filas dia-origen');
+  if (!o['solo-leer']) {
+    console.log('');
+    console.log('  escrito ' + salida + '   ·  ' + mil(fs.statSync(salida).size) + ' bytes, ' +
+                mil(dias.length) + ' filas dia-planta');
+    console.log('  escrito ' + salidaOrg + '   ·  ' + mil(fs.statSync(salidaOrg).size) + ' bytes, ' +
+                mil(listaOrigenes.length) + ' filas dia-origen');
+  }
   const fuera = Object.keys(padresFuera).sort((a, b) => padresFuera[b] - padresFuera[a]).slice(0, 6);
   if (fuera.length) {
     console.log('');
@@ -436,7 +681,8 @@ function main(argv) {
 }
 
 module.exports = {
-  main, args, elegirArchivos,
+  main, args, elegirArchivos, tipoDeArchivo, sinTildes, hastaDelNombre,
+  reclamar, sumarTransferencia,
   fechaIso, num, numCrudo, nuevoDia, sumarLineaOt, indicesDe, totalizar,
   camposProhibidos, mil,
   PLANTA_REP, PLANTA_PIN, PLANTA_INSP, MADERA, CLAVO, TINTA, PROHIBIDOS

@@ -54,13 +54,34 @@ const ORIGEN_DEF = String(process.env.OPS_ORIGEN || 'rdt').toLowerCase() === 're
      retiros de origen.
    · campos= lista separada por comas. Lo que no exista en la fila no se
      inventa: simplemente no viaja.
-   Sin ninguno de los dos, la respuesta queda EXACTAMENTE como antes. */
+   · flota=1 sólo lo que mueve un camión de REDTEC (REDTEC de un lado). Es el
+     filtro del informe de Transportes, que hoy se baja el universo y descarta
+     el 94% en el navegador.
+   Sin ninguno de los tres, la respuesta queda EXACTAMENTE como antes. */
 const _norm = (v) => String(v == null ? '' : v).trim().toUpperCase();
+
+/* flota=1 — sólo las operaciones que mueve un camión de REDTEC.
+   El informe de Transportes se baja el universo entero y descarta el 94% apenas
+   lo recibe: de las 18.848 filas de un mes, 1.070 involucran a REDTEC (5,7%).
+   Medido el 22-dic-2026 sobre noviembre: 20,5 MB contra 1,2 MB, diecisiete
+   veces menos. Y es lo que decide si un año pasa o no pasa: sin esto son
+   211.938 filas que el navegador tiene que parsear y sostener en memoria.
+   El criterio es el mismo que ya aplica la vista: REDTEC de UN lado. Lo que la
+   vista sigue haciendo por su cuenta es excluir los movimientos internos
+   (pintura, reparación), porque esa lista vive allá y puede cambiar sin
+   redesplegar la función. */
+const esDeLaFlota = (o) => !!o && (/REDTEC/i.test(o.bodegaOrigenStr || '') ||
+                                   /REDTEC/i.test(o.bodegaDestinoStr || ''));
+
 function recortarSalida(filas, q) {
   const cli = _norm(q && q.cliente);
+  const soloFlota = q && (q.flota === '1' || q.flota === 'true');
   const campos = String((q && q.campos) || '').split(',').map(c => c.trim()).filter(Boolean);
-  if (!cli && !campos.length) return filas;
+  if (!cli && !campos.length && !soloFlota) return filas;
   let out = filas;
+  /* El filtro de flota va PRIMERO: así el resto trabaja sobre 1 de cada 17
+     filas, y la proyección no tiene que recorrer el universo completo. */
+  if (soloFlota) out = out.filter(esDeLaFlota);
   if (cli) out = out.filter(o => _norm(o && o.clienteOrigenStr) === cli ||
                                  _norm(o && o.clienteDestinoStr) === cli);
   if (campos.length) out = out.map(o => {
@@ -436,6 +457,7 @@ module.exports = async function (context, req) {
 /* Se expone el recorte para poder probarlo sin levantar la Function ni Azure.
    Azure lee module.exports como el handler; una propiedad extra no lo molesta. */
 module.exports.recortarSalida = recortarSalida;
+module.exports.esDeLaFlota = esDeLaFlota;
 
 /* Parte un rango en tramos que el proveedor acepte. Sin rango válido, un solo
    tramo con lo que venga (el API aplicará su ventana por omisión). */

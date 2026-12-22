@@ -162,7 +162,13 @@ html,body{min-height:100%;font-family:'DM Sans',sans-serif;font-size:13px;backgr
         border:1px solid var(--border-hi);border-radius:12px;box-shadow:0 20px 55px rgba(0,0,0,.7);padding:12px;min-width:640px}
 .rg-pop.abierto{display:block}
 .rg-cols{display:flex;gap:12px}
-.rg-atajos{display:flex;flex-direction:column;gap:1px;width:160px;flex-shrink:0;border-right:1px solid var(--border);padding-right:10px}
+/* Con los atajos de períodos largos la columna pasó de 8 a 14 botones. Sin
+   tope es ELLA la que decide el alto del panel; con un tope fijo corta justo
+   en "Períodos largos", que es lo que se vino a agregar. Por eso el tope va
+   contra la ventana: en una pantalla normal entran los 14 sin scroll, y en un
+   notebook bajo el panel se queda adentro y la columna scrollea. */
+.rg-atajos{display:flex;flex-direction:column;gap:1px;width:160px;flex-shrink:0;border-right:1px solid var(--border);padding-right:10px;
+           max-height:min(520px, calc(100vh - 250px));overflow-y:auto;overscroll-behavior:contain}
 .rg-gtit{font-size:9.5px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--t3);padding:9px 7px 3px}
 .rg-atajo{text-align:left;background:transparent;border:none;color:var(--t2);font-family:inherit;font-size:12px;
           padding:6px 8px;border-radius:6px;cursor:pointer;transition:all .11s;display:flex;align-items:center;gap:6px;width:100%}
@@ -212,6 +218,8 @@ html,body{min-height:100%;font-family:'DM Sans',sans-serif;font-size:13px;backgr
 .rg-resumen{font-size:11.5px;color:var(--t2);line-height:1.4;flex:1 1 240px;min-width:0}
 .rg-resumen b{color:var(--t1)}
 .rg-resumen.tope{color:var(--amber)}
+.rg-vivo{color:var(--amber)}
+.rg-frio{color:var(--green)}
 .rg-acciones{display:flex;gap:8px;margin-left:auto;flex-shrink:0}
 .rg-btn{font-size:12px;padding:7px 15px;border-radius:6px;cursor:pointer;font-family:inherit;font-weight:600;border:1px solid}
 .rg-btn.ok{background:var(--blue);border-color:var(--blue);color:#fff}
@@ -1151,10 +1159,29 @@ let VISITAS_POR_PUNTO = {};  // punto -> visitas consolidadas, para el detalle d
    SELECTOR DE PERÍODO (mismo componente del resto del m3link)
    Los <input type="date"> id=fi/ff siguen existiendo ocultos y son la fuente de
    verdad: cargarDatos y el export los leen igual que antes.
-   Aquí NO se puede mirar al futuro (el GPS registra lo que ya pasó) y el tope
-   es de 31 días, porque cada consulta son 11 placas y el API tiene rate-limit.
+   Aquí NO se puede mirar al futuro (el GPS registra lo que ya pasó).
+
+   EL TOPE PASÓ DE 31 A 366 DÍAS (22-dic-2026). Antes eran 31 porque cada
+   consulta eran 11 placas contra el proveedor, a 21 s por placa. Ya no: las
+   paradas de los días cerrados salen del caché en Blob y el cruce con
+   operaciones viene filtrado por flota desde el API. MEDIDO ese día, flota
+   completa:
+       1 semana  2,6 s      80 días   3,2 s
+       1 mes     2,6 s      1 año     7,0 s   (22.824 paradas, 0 consultas
+                                               al proveedor)
+   El año no se cae; lo que se caía era pedirle a /api/ops el universo entero
+   (45 s → 500). Con ?flota=1 son 17 veces menos filas.
+
+   LO QUE SÍ SIGUE COSTANDO es la VENTANA VIVA: el caché no congela los últimos
+   días (OS_GPS_DIAS_VIVOS, 2) porque el GPS todavía puede completarlos. Un
+   rango que llega hasta hoy consulta esas placas en vivo —unos 4 minutos— y eso
+   NO depende del largo del rango: "Hoy" y "Año en curso" pagan lo mismo. Por
+   eso el resumen de abajo avisa cuál de los dos casos es.
    ═══════════════════════════════════════════════════════════════════════════ */
-var RG_MAX_DIAS = 31;
+var RG_MAX_DIAS = 366;
+/* Primer día que el caché todavía no congela (debe seguir a OS_GPS_DIAS_VIVOS
+   del proxy, hoy 2). Sólo se usa para avisar, no para decidir nada. */
+var RG_DIAS_VIVOS = 2;
 var RG_MESES   = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 var RG_MESES_C = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 var RG_DOW     = ['L','M','M','J','V','S','D'];
@@ -1188,6 +1215,13 @@ function rgAtajos(){
   var iniMes=rgIso(new Date(hd.getFullYear(),hd.getMonth(),1,12));
   var iniMesAnt=rgIso(new Date(hd.getFullYear(),hd.getMonth()-1,1,12));
   var finMesAnt=rgIso(new Date(hd.getFullYear(),hd.getMonth(),0,12));
+  /* Trimestre y semestre CALENDARIO, no "los últimos 90 días": es lo que se
+     compara contra el trimestre anterior cuando se mira la operación. */
+  var iniTrim=rgIso(new Date(hd.getFullYear(), Math.floor(hd.getMonth()/3)*3, 1, 12));
+  var iniSem =rgIso(new Date(hd.getFullYear(), hd.getMonth()<6?0:6, 1, 12));
+  var iniAnio=rgIso(new Date(hd.getFullYear(),0,1,12));
+  /* El cierre del mes pasado es el último día que el caché YA tiene congelado,
+     así que "hasta ahí" es la consulta que vuela. */
   return [
     {g:'Rápido'},
     {t:'Hoy',            a:hoy,           b:hoy},
@@ -1199,7 +1233,15 @@ function rgAtajos(){
     {t:'Últimos 14 días',a:rgSum(hoy,-13), b:hoy},
     {g:'Meses'},
     {t:'Mes en curso',   a:iniMes,    b:hoy},
-    {t:'Mes pasado',     a:iniMesAnt, b:finMesAnt, n:'máx'}
+    {t:'Mes pasado',     a:iniMesAnt, b:finMesAnt},
+    {t:'Últimos 30 días',a:rgSum(hoy,-29), b:hoy},
+    {t:'Últimos 90 días',a:rgSum(hoy,-89), b:hoy},
+    {g:'Períodos largos'},
+    {t:'Trimestre en curso', a:iniTrim, b:hoy},
+    {t:'Semestre en curso',  a:iniSem,  b:hoy},
+    {t:'Año en curso',       a:iniAnio, b:hoy,
+                             n:rgLargo(iniAnio,hoy)>RG_MAX_DIAS?'recorta':''},
+    {t:'Últimos 365 días',   a:rgSum(hoy,-364), b:hoy, n:'máx'}
   ];
 }
 function rgIniciar(a,b){
@@ -1351,9 +1393,18 @@ function rgPintarResumen(){
   if(!rg.t2){ el.className='rg-resumen'; el.innerHTML='<b>'+rgTexto(rg.t1,rg.t1)+'</b> — ahora elige el último día (máx. '+RG_MAX_DIAS+' días).'; ap.disabled=true; return; }
   var n=rgLargo(rg.t1,rg.t2);
   ap.disabled=false;
-  if(n>RG_MAX_DIAS){ el.className='rg-resumen tope'; el.innerHTML='⚠ '+n+' días: el máximo son '+RG_MAX_DIAS+' (cada consulta son 11 placas). Se recortará al aplicar.'; return; }
+  if(n>RG_MAX_DIAS){ el.className='rg-resumen tope'; el.innerHTML='⚠ '+n+' días: el máximo son '+RG_MAX_DIAS+' (un año). Se recortará al aplicar.'; return; }
   el.className='rg-resumen';
-  el.innerHTML='<b>'+rgEtiqueta(rg.t1,rg.t2)+'</b> · '+n+(n===1?' día':' días')+' de '+RG_MAX_DIAS+' · 11 placas por consulta';
+  /* Lo que decide la espera NO es el largo del rango sino si toca la ventana
+     viva: los días cerrados salen del Blob, los últimos dos se le piden al
+     proveedor a 21 s por placa. Decirlo acá evita la pregunta de siempre
+     ("¿por qué a veces se demora?") antes de que se haga la consulta. */
+  var primerVivo=rgSum(rgIso(rgHoyD()), -(RG_DIAS_VIVOS-1));
+  var tocaVivo=(rg.t2>=primerVivo);
+  el.innerHTML='<b>'+rgEtiqueta(rg.t1,rg.t2)+'</b> · '+n+(n===1?' día':' días')+' de '+RG_MAX_DIAS+
+    (tocaVivo
+      ? ' · <span class="rg-vivo">incluye la ventana viva: el GPS se consulta en vivo (~4 min)</span>'
+      : ' · <span class="rg-frio">histórico en caché: respuesta inmediata</span>');
 }
 function rgFijarTemp(a,b){ rg.t1=a; rg.t2=b; rg.hover=null; }
 function rgAplicar(){
@@ -2943,8 +2994,17 @@ async function cargarOps(){
        por accidente: los parámetros iban con otro nombre y el API nunca los
        recibía. Al corregir los nombres, el año entero pasó a chocar con el
        tope de 180 días del proveedor (RANGE_TOO_LARGE) y el cruce se caía
-       entero. Medido en producción el 21-09-2026. */
-    const r = await fetch('/api/ops?desde=' + _fi + '&hasta=' + _ff, {signal: AbortSignal.timeout(60000)});
+       entero. Medido en producción el 21-09-2026.
+
+       flota=1 — ES LO QUE PERMITE PEDIR UN AÑO. Esta vista se bajaba el
+       universo completo de operaciones y descartaba el 94% apenas lo recibía:
+       de las 18.848 filas de noviembre, 1.070 involucran a REDTEC. Medido el
+       22-dic-2026: un mes pasó de 20,5 MB a 1,2 MB, y un año de caerse a los
+       45 s (HTTP 500) a responder. El filtro del servidor es el mismo criterio
+       que ya aplicaba la vista —REDTEC de un lado—; lo que la vista sigue
+       haciendo por su cuenta es excluir los movimientos internos (pintura,
+       reparación), porque esa lista vive acá y cambia sin redesplegar. */
+    const r = await fetch('/api/ops?flota=1&desde=' + _fi + '&hasta=' + _ff, {signal: AbortSignal.timeout(60000)});
     const j = await r.json();
     const arr = Array.isArray(j) ? j : (j.data || j.items || j.result || []);
     /* DOS FILTROS, y el segundo es el que hace que los números cierren:
@@ -2983,6 +3043,10 @@ async function cargarOps(){
     const deFlota = vivas.filter(esDeLaFlota);
     OPS_INTERNAS = deFlota.filter(esMovimientoInterno);
     OPS_RDT = deFlota.filter(o => !esMovimientoInterno(o));
+    /* Desde que se pide flota=1 esto da ~0: el descarte de terceros lo hace el
+       servidor y acá ya no llega nada que descartar. Se deja porque el filtro
+       de abajo sigue siendo la red de seguridad si el API ignora el parámetro
+       (un deploy a medias), pero no sirve para medir cuánto se filtró. */
     OPS_DESCARTADAS = vivas.length - deFlota.length;
     IDX_OPS = new Map();
     OPS_RDT.forEach(o => {

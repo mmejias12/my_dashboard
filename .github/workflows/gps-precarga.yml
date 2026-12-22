@@ -1,0 +1,120 @@
+name: Precarga GPS (paradas de la flota)
+
+# POR QUÉ EXISTE
+#   El informe Transportes · Tiempos en Puntos lee las paradas del GPS Condor
+#   desde un caché en Blob (api/shared/cache-gps.js). Con el caché lleno, el año
+#   completo de las 11 patentes se abre en 7 segundos; sin él, cada consulta
+#   vuelve al proveedor y hay que esperar 21 segundos POR PATENTE — unos 4
+#   minutos de flota, que es exactamente el "se cargan tres patentes y el resto
+#   hay que prenderlas".
+#   El problema es que el caché se llena SOLO cuando alguien consulta ese día, y
+#   la pantalla se usa casi siempre para ver hoy. Resultado: el pasado se enfría
+#   solo. Medido el 22-dic-2026, un día cerrado de hacía cuatro días seguía sin
+#   guardar.
+#   Esta corrida deja guardados, de madrugada, los días que acaban de cerrar.
+#
+# POR QUÉ ES UN WORKFLOW APARTE Y NO UN PASO MÁS DEL NOCTURNO
+#   Son ~4 minutos de espera obligada (el proveedor exige 20 s entre consultas).
+#   Metidos dentro de datos-diarios-redtecos.yml se comen ventana de un job que
+#   ya tiene nueve pasos, y un problema del GPS dejaría en rojo una corrida que
+#   en realidad hizo bien el stock, las operaciones y los rollups. Separado, lo
+#   que falla es lo que falló.
+#
+# POR QUÉ NO NECESITA LA CLAVE DEL GPS
+#   No habla con el proveedor: le pide las paradas al propio sitio
+#   (/api/gps-stops-proxy), que ya tiene GPS_LOGIN y GPS_PASSWORD en las
+#   Application Settings y ya sabe esperar los 21 s y escribir los blobs. Así la
+#   clave NO se copia a los secrets de Actions: sigue viviendo en un solo lugar.
+#   Lo único configurable es a qué sitio apuntar.
+#
+# Secret OPCIONAL (Settings → Secrets and variables → Actions):
+#   OS_SITIO   URL del sitio, sin barra final. Si no está, se usa la de abajo.
+#              Agregarlo el día que el portal cambie de dominio.
+#
+# OJO CON LA VENTANA VIVA: el caché no congela los últimos días
+#   (OS_GPS_DIAS_VIVOS, 2 por omisión), porque el GPS todavía puede completarlos.
+#   Por eso AYER nunca queda precargado: se precarga la noche siguiente. Una
+#   consulta que llega hasta ayer u hoy sigue yendo en vivo por ese tramo.
+
+on:
+  schedule:
+    # 04:37 de Chile. Después de que cierra el día de los camiones y ANTES del
+    # nocturno de datos (06:13), para no pelear por el runner. Minuto impar a
+    # propósito: los redondos son los que Actions encola y atrasa.
+    - cron: '37 7 * * *'
+  workflow_dispatch:
+    inputs:
+      desde:
+        description: 'Desde (AAAA-MM-DD). Vacío = se calcula con "dias"'
+        required: false
+        default: ''
+      hasta:
+        description: 'Hasta (AAAA-MM-DD). Vacío = ayer (hora de Chile)'
+        required: false
+        default: ''
+      dias:
+        description: 'Días hacia atrás si no se da "desde" (por omisión 10, tope 400)'
+        required: false
+        default: ''
+
+concurrency:
+  group: precarga-gps
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  precargar:
+    runs-on: ubuntu-latest
+    # ~4 min de corrida normal. El margen es para una carga manual larga
+    # (node backfill/backfill-gps.js 2026-01-01 2026-12-20 tardó ~5 min).
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+        # Sin npm install: el script usa sólo fetch. Quien escribe en el Blob es
+        # la función del sitio, que ya tiene el SDK.
+
+      - name: Precargar paradas
+        env:
+          # El default es el sitio de producción. El secret lo pisa si existe.
+          OS_SITIO: ${{ secrets.OS_SITIO || 'https://black-river-0b5a28810.7.azurestaticapps.net' }}
+          IN_DESDE: ${{ inputs.desde }}
+          IN_HASTA: ${{ inputs.hasta }}
+          IN_DIAS:  ${{ inputs.dias }}
+        run: |
+          set -euo pipefail
+          # Lo que llega de un input se VALIDA antes de usarlo; nunca se
+          # interpola suelto dentro de un run.
+          iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          for v in "${IN_DESDE:-}" "${IN_HASTA:-}"; do
+            if [ -n "$v" ] && ! [[ $v =~ $iso ]]; then
+              echo "::error::fecha inválida '$v' — se espera AAAA-MM-DD"; exit 1
+            fi
+          done
+          if [ -n "${IN_DIAS:-}" ] && ! [[ ${IN_DIAS} =~ ^[0-9]{1,4}$ ]]; then
+            echo "::error::dias inválido '${IN_DIAS}'"; exit 1
+          fi
+
+          # Se arma con if explícito, no con `[ -n x ] && ARGS+=(...)`: bajo
+          # set -e esa forma depende de en qué lugar del && quedó el que falla.
+          ARGS=()
+          if [ -n "${IN_DESDE:-}" ]; then
+            ARGS+=("$IN_DESDE")
+            if [ -n "${IN_HASTA:-}" ]; then ARGS+=("$IN_HASTA"); fi
+          elif [ -n "${IN_DIAS:-}" ]; then
+            ARGS+=("--dias=${IN_DIAS}")
+          fi
+
+          # Un array vacío expandido con :- mete un argumento "" de más.
+          if [ ${#ARGS[@]} -gt 0 ]; then
+            node backfill/backfill-gps.js "${ARGS[@]}"
+          else
+            node backfill/backfill-gps.js
+          fi

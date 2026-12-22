@@ -687,6 +687,7 @@ thead th.center{text-align:center}
         <input type="text" class="search-box" id="busqueda" placeholder="Cliente, bodega, pedido…" />
       </div>
       <button class="btn-xls" id="btnExcel">⬇ Excel</button>
+      <button class="btn-xls" id="btnExcelExterno" title="Misma planilla, sin la columna Chofer. Para enviar fuera de REDTEC: el conductor no interviene en el cálculo del costo.">⬇ Excel sin chofer</button>
       <button class="btn-print" id="btnPDF">🖨 Imprimir prefactura</button>
       <label class="chk-inline" title="Las operaciones anuladas no tienen cantidad confirmada: suman viajes pero no pallets ni pago">
         <input type="checkbox" id="chkAnuladas"> incluir anuladas
@@ -2306,39 +2307,88 @@ function renderValidacion(){
 // EXPORTAR EXCEL
 // ============================================================
 
-function exportarExcel(){
-  if(!viajesBase().length){ setAlerta('No hay datos para exportar','warn'); return; }
-  const data = aplicarFiltros();
+/* LAS COLUMNAS, DECLARADAS POR NOMBRE
+   Antes la exportacion era un arreglo de encabezados y otro de valores, unidos
+   solo por la posicion, y la fila de TOTAL de cada hoja por patente se armaba
+   contando comillas vacias hasta llegar al lugar. Salio mal: el total de
+   pallets caia bajo VALOR UNIT. Nombrando la columna eso no puede repetirse, y
+   ademas quitar una columna deja de correr todas las demas.
+
+   `persona` marca las columnas con datos de una persona identificada. La
+   exportacion para enviar fuera de REDTEC las omite: para reproducir un costo
+   basta patente -> capacidad y bodega -> tarifa, el conductor no interviene. */
+const COLS_SPOT = [
+  { t:'Semana',              v:x=>x.semana },
+  { t:'Cliente OrigenStr',   v:x=>x.clienteOrigenStr },
+  { t:'Cliente DestinoStr',  v:x=>x.clienteDestinoStr },
+  { t:'Nro Pedido',          v:x=>x.nroPedido },
+  { t:'DTE Nro',             v:x=>x.dteNro },
+  { t:'Operacion',           v:x=>x.operacion },
+  { t:'Etapa Operacion',     v:x=>x.etapaOperacion },
+  { t:'LINEA DE NEGOCIOS',   v:x=>x.lineaNegocios },
+  { t:'TIPO DE OPERACIÓN',   v:x=>x.tipoOperacion },
+  { t:'CLASE OP',            v:x=>x.claseOp },
+  { t:'Fecha Confirmacion',  v:x=>x.fechaConfirmacion?fmtDate(x.fechaConfirmacion):'' },
+  { t:'Cantidad Confirmada', v:x=>x.cantidadConfirmada, suma:'pallets' },
+  { t:'Bodega OrigenStr',    v:x=>x.bodegaOrigenStr },
+  { t:'Bodega DestinoStr',   v:x=>x.bodegaDestinoStr },
+  { t:'Patente',             v:x=>x.patente, rotulo:true },
+  { t:'Chofer',              v:x=>x.chofer, persona:true },
+  { t:'CAPACIDAD',           v:x=>x.capacidad },
+  { t:'RAZON SOCIAL',        v:x=>x.razonSocial },
+  { t:'VALOR UNIT',          v:x=>x.valorUnit },
+  { t:'TOTAL',               v:x=>x.total, suma:'neto' },
+  { t:'Observacion',         v:x=>x.observacion }
+];
+
+const COLS_RESUMEN = [
+  { t:'Patente',      v:r=>r.patente },
+  { t:'Chofer',       v:r=>r.chofer, persona:true },
+  { t:'Razón Social', v:r=>r.razonSocial },
+  { t:'Capacidad',    v:r=>r.capacidad },
+  { t:'Viajes',       v:r=>r.viajes },
+  { t:'Pallets',      v:r=>r.pallets },
+  { t:'Rojo',         v:r=>r.Rojo },
+  { t:'Blanco RT',    v:r=>r.BlRT },
+  { t:'Blanco RDT',   v:r=>r.BlRDT },
+  { t:'Neto',         v:r=>r.neto },
+  { t:'IVA 19%',      v:r=>r.neto*0.19 },
+  { t:'Total',        v:r=>r.neto+r.neto*0.19 }
+];
+
+const colsVisibles = (cols, conChofer) => cols.filter(c => conChofer || !c.persona);
+const filasDe = (cols, lista) => lista.map(x => cols.map(c => c.v(x)));
+
+/* La fila de TOTAL se arma por NOMBRE de columna: el rotulo va en la primera
+   columna de texto y cada suma bajo la columna que suma. */
+function filaTotal(cols, sumas) {
+  const f = cols.map(() => '');
+  const iRotulo = cols.findIndex(c => c.rotulo);
+  f[iRotulo >= 0 ? iRotulo : 0] = 'TOTAL';
+  cols.forEach((c, i) => { if (c.suma && sumas[c.suma] !== undefined) f[i] = sumas[c.suma]; });
+  return f;
+}
+
+/* Arma el libro completo. Separado del boton para poder probarlo. */
+function libroExcel(data, conChofer){
   const wb = XLSX.utils.book_new();
+  const cols = colsVisibles(COLS_SPOT, conChofer);
+  const headers = cols.map(c => c.t);
 
-  const headers = ['Semana','Cliente OrigenStr','Cliente DestinoStr','Nro Pedido','DTE Nro','Operacion','Etapa Operacion','LINEA DE NEGOCIOS','TIPO DE OPERACIÓN','CLASE OP','Fecha Confirmacion','Cantidad Confirmada','Bodega OrigenStr','Bodega DestinoStr','Patente','Chofer','CAPACIDAD','RAZON SOCIAL','VALOR UNIT','TOTAL','Observacion'];
+  XLSX.utils.book_append_sheet(wb,
+    XLSX.utils.aoa_to_sheet([headers, ...filasDe(cols, data)]), 'SPOT');
 
-  const buildRows = (subset) => subset.map(v=>[
-    v.semana, v.clienteOrigenStr, v.clienteDestinoStr, v.nroPedido, v.dteNro,
-    v.operacion, v.etapaOperacion, v.lineaNegocios, v.tipoOperacion, v.claseOp,
-    v.fechaConfirmacion?fmtDate(v.fechaConfirmacion):'',
-    v.cantidadConfirmada, v.bodegaOrigenStr, v.bodegaDestinoStr,
-    v.patente, v.chofer, v.capacidad, v.razonSocial,
-    v.valorUnit, v.total, v.observacion
-  ]);
-
-  // Hoja SPOT consolidada
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...buildRows(data)]);
-  XLSX.utils.book_append_sheet(wb, ws, 'SPOT');
-
-  // Una hoja por patente
   const patentes = [...new Set(data.map(v=>v.patente).filter(Boolean))].sort();
   patentes.forEach(p => {
     const sub = data.filter(v=>v.patente===p);
-    const rows = buildRows(sub);
-    const totalP = sub.reduce((s,v)=>s+(v.total||0),0);
-    const palletsP = sub.reduce((s,v)=>s+(v.cantidadConfirmada||0),0);
-    rows.push(['','','','','','','','','','','TOTAL','','','','','','','',palletsP,totalP,'']);
-    const ws2 = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-    XLSX.utils.book_append_sheet(wb, ws2, p);
+    const filas = filasDe(cols, sub);
+    filas.push(filaTotal(cols, {
+      pallets: sub.reduce((s,v)=>s+(v.cantidadConfirmada||0),0),
+      neto:    sub.reduce((s,v)=>s+(v.total||0),0)
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([headers, ...filas]), p);
   });
 
-  // Resumen
   const resumen = {};
   data.forEach(v => {
     const k = v.patente;
@@ -2350,18 +2400,26 @@ function exportarExcel(){
     else if(v.claseOp && v.claseOp.includes('RT')) resumen[k].BlRT += v.total||0;
     else if(v.claseOp && v.claseOp.includes('Redtec')) resumen[k].BlRDT += v.total||0;
   });
-  const resRows = [['Patente','Chofer','Razón Social','Capacidad','Viajes','Pallets','Rojo','Blanco RT','Blanco RDT','Neto','IVA 19%','Total']];
-  Object.values(resumen).forEach(r => {
-    const iva = r.neto*0.19;
-    resRows.push([r.patente, r.chofer, r.razonSocial, r.capacidad, r.viajes, r.pallets, r.Rojo, r.BlRT, r.BlRDT, r.neto, iva, r.neto+iva]);
-  });
-  const wsR = XLSX.utils.aoa_to_sheet(resRows);
-  XLSX.utils.book_append_sheet(wb, wsR, 'Resumen');
+  const colsR = colsVisibles(COLS_RESUMEN, conChofer);
+  XLSX.utils.book_append_sheet(wb,
+    XLSX.utils.aoa_to_sheet([colsR.map(c=>c.t), ...filasDe(colsR, Object.values(resumen))]), 'Resumen');
 
+  return wb;
+}
+
+function exportarExcel(conChofer){
+  if(!viajesBase().length){ setAlerta('No hay datos para exportar','warn'); return; }
+  const data = aplicarFiltros();
+  const wb = libroExcel(data, conChofer !== false);
   const desde = document.getElementById('fi').value;
   const hasta = document.getElementById('ff').value;
-  XLSX.writeFile(wb, `BBDD_SPOT_${desde}_a_${hasta}.xlsx`);
-  setAlerta('✓ Excel generado','ok');
+  /* El nombre dice cual es cual: si los dos archivos se llaman igual, el que
+     lleva nombres de conductor se manda fuera por error tarde o temprano. */
+  const sufijo = conChofer === false ? '_sin_chofer' : '';
+  XLSX.writeFile(wb, `BBDD_SPOT_${desde}_a_${hasta}${sufijo}.xlsx`);
+  setAlerta(conChofer === false
+    ? '✓ Excel generado sin datos de conductor'
+    : '✓ Excel generado', 'ok');
 }
 
 // ============================================================
@@ -2384,7 +2442,8 @@ function switchTab(t){
 
 document.getElementById('btnCargar').addEventListener('click', () => cargarViajes(true));
 document.getElementById('chkAnuladas').addEventListener('change', () => { construirFiltros(); renderTodo(); });
-document.getElementById('btnExcel').addEventListener('click', exportarExcel);
+document.getElementById('btnExcel').addEventListener('click', () => exportarExcel(true));
+document.getElementById('btnExcelExterno').addEventListener('click', () => exportarExcel(false));
 /* Antes esto hacía switchTab + window.print() a los 300 ms sin preguntar nada:
    si todavía no habías elegido transportista, el diálogo de impresión salía
    igual y encima de la pantalla "Selecciona un transportista", y recién al

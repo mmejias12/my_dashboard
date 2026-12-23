@@ -86,6 +86,19 @@
       ]
     },
     {
+      "route": "/api/cuadre-rojos",
+      "allowedRoles": [
+        "admin",
+        "logistica",
+        "jefatura",
+        "comercial"
+      ],
+      "methods": [
+        "GET",
+        "OPTIONS"
+      ]
+    },
+    {
       "route": "/api/trazabilidad",
       "allowedRoles": [
         "admin",
@@ -204,7 +217,16 @@
         "authenticated"
       ]
     },
-    { "route": "/api/frescura", "methods": ["GET", "OPTIONS"], "allowedRoles": ["authenticated"] },
+    {
+      "route": "/api/frescura",
+      "methods": [
+        "GET",
+        "OPTIONS"
+      ],
+      "allowedRoles": [
+        "authenticated"
+      ]
+    },
     {
       "route": "/api/uso-plataforma",
       "allowedRoles": [

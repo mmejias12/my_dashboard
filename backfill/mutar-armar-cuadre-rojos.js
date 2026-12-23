@@ -57,6 +57,13 @@ const MUTACIONES = [
   ['el consolidado no ordena', "serie.sort((a, b) => a.mes.localeCompare(b.mes));", ""],
   ['el consolidado no acumula', "acum.clientes += m.neto.clientes;", ""],
   ['el excluido no dice por qué', "motivos: (b.controles && b.controles.motivos) || ['sin veredicto']", "motivos: []"],
+  ['el ancla vuelve a exigir un mes', "const soloAncla = !!opcion('ancla', null) && !uno && !opcion('desde', null);", "const soloAncla = false;"],
+  ['cualquier corrida se salta la validación del mes', "if (!soloAncla && (!esMes(desde) || !esMes(hasta))) {", "if (false) {"],
+  ['el ancla inventa un cero', "if (cli === undefined || ret === undefined) return null;", "if (false) return null;"],
+  ['el ancla no acepta RETAILERS', "const ret = (m.RETAIL !== undefined) ? m.RETAIL : m.RETAILERS;", "const ret = m.RETAIL;"],
+  ['el ancla no normaliza la bodega', "m[String(b.whs).trim().toUpperCase()] = v;", "m[String(b.whs)] = v;"],
+  ['el ancla acepta un saldo no numérico', "if (!isFinite(v)) return;", ""],
+  ['el ancla se queda con la hora', "fecha: String((json && json.generado) || '').slice(0, 10) || null,", "fecha: (json && json.generado) || null,"],
   ['los respaldos van a la misma carpeta', "const PREFIJO_RESPALDO = 'respaldos/cuadre/';", "const PREFIJO_RESPALDO = 'cuadre/';"]
 ];
 

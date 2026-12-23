@@ -231,7 +231,7 @@
   <div class="page-head">
     <div>
       <div class="page-title">Stock <span class="em">Sistema</span></div>
-      <div class="breadcrumb">Operaciones › Stock SAP › Vista unificada Clientes + Retail · fuente RDTOut</div>
+      <div class="breadcrumb">Operaciones › Stock SAP › Vista unificada Clientes + Retail · fuente SAP (cuadre propio)</div>
     </div>
     <a href="stock-calendario.html" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;gap:7px"><i class="ti ti-calendar-month"></i> Calendario diario</a>
   </div>
@@ -326,7 +326,7 @@
 
   <div id="empty" class="empty">
     <i class="ti ti-database-search"></i>
-    Consultando RDTOut…
+    Consultando el cuadre…
   </div>
 </div>
 
@@ -343,31 +343,40 @@
 
 <div class="overlay" id="overlay">
   <div class="spinner"></div>
-  <div class="ov-txt" id="ov-txt">Consultando RDTOut…</div>
+  <div class="ov-txt" id="ov-txt">Consultando el cuadre…</div>
   <div class="ov-sub" id="ov-sub"></div>
   <div class="ov-prog"><div class="ov-prog-bar" id="ov-bar"></div></div>
 </div>
 
 <script>
 /* =====================================================================
-   STOCK & FLUJOS — dashboard unificado Clientes + Retail (fuente RDTOut)
+   STOCK & FLUJOS — dashboard unificado Clientes + Retail
+   FUENTE: /api/cuadre-rojos, que lee los blobs cuadre/YYYY-MM.json que arma
+   backfill/armar-cuadre-rojos.js desde las lineas de bodega de SAP. Antes
+   esto leia de RDTOut (apirdt1), que se dio de baja; el endpoint propio
+   devuelve el MISMO contrato, por eso la pantalla no cambio.
+   Los saldos se encadenan desde cuadre/ancla.json: si la cadena esta cortada
+   vuelven en null y la pantalla los muestra como '—', NO como cero.
    APIs:
-     CLIENTES  /api/stock-clientes-proxy?desde=&hasta=
+     CLIENTES  /api/cuadre-rojos?universo=clientes&desde=&hasta=
        campos: saldoInicial, emision, devolucion, transferencias,
                entradaPalletReversa, salidaPalletReconfirmar, diferencia,
                saldoFinal, totalEntradas, totalSalida
-     RETAIL    /api/stock-retail-proxy?desde=&hasta=   (rango, igual que clientes)
+     RETAIL    /api/cuadre-rojos?universo=retail&desde=&hasta=   (igual que clientes)
        campos: saldoInicial, transferencias, salidaPalletReconfirmar,
                otrasEntradas, entradaPalletReversa, retiros, otrasSalidas,
                reubicacionSistema, diferencia, saldoFinal, totalEntradas, totalSalida
-   Restricción API: rango máximo 180 días → se consulta por bloques mensuales.
+   El bloque mensual se mantiene: ya no es una restricción del proveedor,
+   es la grana que la pantalla muestra (la serie por mes).
    ===================================================================== */
 var isDev = (location.hostname==='localhost'||location.hostname==='127.0.0.1');
 
-var CLI_DIRECT='https://apirdt1.azurewebsites.net/api/RDTOut/cuadrerojosclientesxrangofechas';
-var RET_DIRECT='https://apirdt1.azurewebsites.net/api/RDTOut/cuadrerojosretailxrangofechas';
-var CLI_PROXY ='/api/stock-clientes-proxy';
-var RET_PROXY ='/api/stock-retail-proxy';
+/* RDTOut se dio de baja: en local se usa el mismo endpoint propio. */
+var CLI_DIRECT=CLI_PROXY_LOCAL('clientes');
+var RET_DIRECT=CLI_PROXY_LOCAL('retail');
+function CLI_PROXY_LOCAL(u){ return '/api/cuadre-rojos?universo='+u; }
+var CLI_PROXY ='/api/cuadre-rojos?universo=clientes';
+var RET_PROXY ='/api/cuadre-rojos?universo=retail';
 
 /* Estado */
 var universo='clientes', periodo='ytd', detalle='clientes';
@@ -433,7 +442,7 @@ function cvar(name){ return getComputedStyle(document.documentElement).getProper
 /* ---------- Fetch ---------- */
 function fetchCli(desde,hasta){
   var base=isDev?CLI_DIRECT:CLI_PROXY;
-  var url=base+'?desde='+desde+'&hasta='+hasta+'&_='+Date.now();
+  var url=base+(base.indexOf('?')<0?'?':'&')+'desde='+desde+'&hasta='+hasta+'&_='+Date.now();
   return fetch(url,{cache:'no-cache',headers:{'Accept':'application/json'}})
     .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
 }
@@ -442,7 +451,7 @@ function fetchCli(desde,hasta){
    entero y no de un solo día. */
 function fetchRet(desde,hasta){
   var base=isDev?RET_DIRECT:RET_PROXY;
-  var url=base+'?desde='+desde+'&hasta='+hasta+'&_='+Date.now();
+  var url=base+(base.indexOf('?')<0?'?':'&')+'desde='+desde+'&hasta='+hasta+'&_='+Date.now();
   return fetch(url,{cache:'no-cache',headers:{'Accept':'application/json'}})
     .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
 }
@@ -664,7 +673,7 @@ async function cargar(){
   });
   var totalPasos=tareas.length, paso=0;
   var resCli={}, resRet={};
-  ov(true,'Consultando RDTOut…', bloques.length+' mes(es)', 0);
+  ov(true,'Consultando el cuadre…', bloques.length+' mes(es)', 0);
 
   function correrTarea(t){
     var p = (t.tipo==='cli') ? fetchCli(t.b.desde,t.b.hasta) : fetchRet(t.b.desde,t.b.hasta);
@@ -675,7 +684,7 @@ async function cargar(){
       console.warn((t.tipo==='cli'?'CLI ':'RET ')+t.b.label+' falló:', e.message);
     }).then(function(){
       paso++;
-      ov(true,'Consultando RDTOut…', paso+'/'+totalPasos+' consultas', Math.round(paso/totalPasos*100));
+      ov(true,'Consultando el cuadre…', paso+'/'+totalPasos+' consultas', Math.round(paso/totalPasos*100));
     });
   }
   async function correrEnLotes(lista, tope){
@@ -698,7 +707,7 @@ async function cargar(){
       setStatus('err','Sin datos');
       document.getElementById('content').style.display='none';
       document.getElementById('empty').style.display='block';
-      document.getElementById('empty').innerHTML='<i class="ti ti-database-off"></i>RDTOut no devolvió datos para el período. Revisa el rango o la conexión.';
+      document.getElementById('empty').innerHTML='<i class="ti ti-database-off"></i>El cuadre no tiene datos para el período. Puede que falte el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.';
       document.getElementById('btn-cargar').disabled=false;
       return;
     }
@@ -734,11 +743,11 @@ function normCli(j,b){
   var o=(j&&j.data)?j.data:j;
   return {
     mes:b.label, y:b.y, m:b.m, tipo:'CLIENTES',
-    saldoInicial:num(o.saldoInicial), saldoFinal:num(o.saldoFinal),
+    saldoInicial:sal(o.saldoInicial), saldoFinal:sal(o.saldoFinal),
     emision:num(o.emision), devolucion:num(o.devolucion),
     transferencias:num(o.transferencias), entradaPalletReversa:num(o.entradaPalletReversa),
     salidaPalletReconfirmar:num(o.salidaPalletReconfirmar),
-    diferencia:num(o.diferencia), totalEntradas:num(o.totalEntradas), totalSalida:num(o.totalSalida)
+    diferencia:sal(o.diferencia), totalEntradas:num(o.totalEntradas), totalSalida:num(o.totalSalida)
   };
 }
 /* Normaliza respuesta RETAIL (rango completo del bloque mensual) */
@@ -746,14 +755,18 @@ function normRet(j,b){
   var o=(j&&j.data)?j.data:j;
   return {
     mes:b.label, y:b.y, m:b.m, tipo:'RETAIL',
-    saldoInicial:num(o.saldoInicial), saldoFinal:num(o.saldoFinal),
+    saldoInicial:sal(o.saldoInicial), saldoFinal:sal(o.saldoFinal),
     transferencias:num(o.transferencias), salidaPalletReconfirmar:num(o.salidaPalletReconfirmar),
     otrasEntradas:num(o.otrasEntradas), entradaPalletReversa:num(o.entradaPalletReversa),
     retiros:num(o.retiros), otrasSalidas:num(o.otrasSalidas), reubicacionSistema:num(o.reubicacionSistema),
-    diferencia:num(o.diferencia), totalEntradas:num(o.totalEntradas), totalSalida:num(o.totalSalida)
+    diferencia:sal(o.diferencia), totalEntradas:num(o.totalEntradas), totalSalida:num(o.totalSalida)
   };
 }
 function num(v){ var n=Number(v); return isNaN(n)?0:n; }
+/* Para los SALDOS: ausente es desconocido, no cero. nfmt(null) da '—'. */
+function sal(v){ if(v===null||v===undefined||v==='') return null;
+                 var n=Number(v); return isNaN(n)?null:n; }
+function haySaldos(r){ return r && r.saldoInicial!==null && r.saldoFinal!==null; }
 
 /* ---------- Render ---------- */
 /* En 'Ambos' el detalle (KPIs, descomposición, flujos, tabla) se arma con la
@@ -765,6 +778,9 @@ function nombreUniv(){ return univDetalle()==='retail' ? 'Retail' : 'Clientes'; 
 
 /* Cuadre: ¿saldoInicial + flujos (± diferencia) = saldoFinal? */
 function cuadre(row){
+  /* Sin saldos no hay nada que cuadrar: decirlo es mejor que inventar
+     un descuadre del porte del saldo. */
+  if(!haySaldos(row)) return { ok:null, sinSaldos:true, residuo:0, via:'', calc:null };
   var calc=row.saldoInicial;
   flujosActivos().forEach(function(f){ calc += f.sign*(row[f.campo]||0); });
   var dif = (row.diferencia||0);
@@ -797,7 +813,8 @@ function render(){
 function renderKPIs(){
   var s=serieActiva(); if(!s.length) return;
   var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
-  var delta=fin-ini, deltaPct=ini?((delta/ini)*100):0;
+  var sinSaldos=(ini===null||fin===null);
+  var delta=sinSaldos?null:(fin-ini), deltaPct=(sinSaldos||!ini)?0:((delta/ini)*100);
   var flujos=flujosActivos();
   var totIn=0, totOut=0;
   s.forEach(function(row){
@@ -869,7 +886,8 @@ function renderDecomp(){
 
   var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
   var html='';
-  html+=decRow('ti-flag','Saldo inicial',s[0].mes, ini, '--text-secondary', ini/Math.max(ini,fin,1)*100, '');
+  html+=decRow('ti-flag','Saldo inicial',s[0].mes, ini, '--text-secondary',
+               (ini===null)?0:(ini/Math.max(ini,fin,1)*100), '');
   flujos.forEach(function(f){
     var v=sums[f.k], col=cvar(f.color);
     html+=decRow(f.sign>0?'ti-plus':'ti-minus', f.label, f.desc, v, f.color,
@@ -939,8 +957,10 @@ function renderTabla(){
     totDif+=r.diferencia;
     cells+='<td class="'+(r.diferencia>=0?'cell-in':'cell-out')+'">'+(r.diferencia>=0?'+':'')+nfmt(r.diferencia)+'</td>';
     cells+='<td style="font-weight:600">'+nfmt(r.saldoFinal)+'</td>';
-    var c=cuadre(r); if(!c.ok) descuadres++;
-    cells+='<td class="col-cuadre '+(c.ok?'cuadre-ok':'cuadre-bad')+'" title="'+
+    var c=cuadre(r); if(c.ok===false) descuadres++;
+    if(c.sinSaldos){ cells+='<td class="col-cuadre cell-muted" title="Sin saldos: la cadena — '+
+      'desde el ancla hasta este mes — esta incompleta">—</td>'; }
+    else cells+='<td class="col-cuadre '+(c.ok?'cuadre-ok':'cuadre-bad')+'" title="'+
            (c.ok?('Cuadra '+c.via):('Descuadre de '+nfmt(Math.abs(c.residuo))+' pallets'))+'">'+
            (c.ok?'✓':('⚠ '+(c.residuo>0?'+':'−')+nfmt(Math.abs(c.residuo))))+'</td>';
     body+='<tr class="clickable" data-idx="'+idx+'" title="Ver detalle del mes">'+cells+'</tr>';
@@ -959,7 +979,7 @@ function abrirMes(idx){
   var s=serieActiva(); var r=s[idx]; if(!r) return;
   var flujos=flujosActivos();
   document.getElementById('mdl-title').innerHTML =
-    r.mes+' · '+nombreUniv()+'<small>Composición del saldo — fuente RDTOut</small>';
+    r.mes+' · '+nombreUniv()+'<small>Composición del saldo — fuente SAP (cuadre propio)</small>';
 
   var maxAbs=Math.max.apply(null, flujos.map(function(f){ return Math.abs(r[f.campo]||0); }).concat([1]));
   var html=decRow('ti-flag','Saldo inicial','al abrir el mes', r.saldoInicial, '--text-secondary', 100, '');

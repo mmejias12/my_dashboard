@@ -135,6 +135,39 @@ ok(conMalo.excluidos.length === 1 && /espejo roto/.test(conMalo.excluidos[0].mot
 ok(A.consolidar([{ mes: '2026-04', neto: { clientes: 1, retail: 1 } }]).excluidos.length === 1,
    'un blob de una versión vieja, sin veredicto, tampoco entra');
 
+titulo('el ancla, que es de donde se encadenan los saldos');
+const bod = { generado: '2026-12-23T11:00:00Z', item: S.ITEM_DEF, bodegas: [
+  { whs: 'CLIENTES', saldo: 218813 }, { whs: 'RETAIL', saldo: 566640 },
+  { whs: 'RT13-100', saldo: 5000 }
+]};
+const an = A.anclaDeBodegas(bod);
+ok(an.clientes === 218813 && an.retail === 566640, 'toma las dos bodegas del campo');
+ok(an.fecha === '2026-12-23', 'y la fecha de la medición, sin la hora: ' + an.fecha);
+ok(A.anclaDeBodegas({ bodegas: [{ whs: ' retail ', saldo: 1 }, { whs: 'CLIENTES', saldo: 2 }] }).retail === 1,
+   'normaliza el código de bodega igual que el resto');
+ok(A.anclaDeBodegas({ bodegas: [{ whs: 'RETAILERS', saldo: 7 }, { whs: 'CLIENTES', saldo: 2 }] }).retail === 7,
+   'y acepta RETAILERS, que es el otro código con que aparece');
+ok(A.anclaDeBodegas({ bodegas: [{ whs: 'CLIENTES', saldo: 2 }] }) === null,
+   'si FALTA una bodega devuelve null en vez de ponerla en cero: un cero se suma ' +
+   'como si fuera un dato y deja un saldo que parece medido');
+ok(A.anclaDeBodegas({ bodegas: [{ whs: 'CLIENTES', saldo: 'x' }, { whs: 'RETAIL', saldo: 1 }] }) === null,
+   'y un saldo que no es número tampoco pasa');
+
+titulo('el ancla se puede escribir sola, sin armar ningún mes');
+const { execFileSync } = require('child_process');
+function corre(args) {
+  try {
+    return { sal: execFileSync(process.execPath,
+      [require('path').join(__dirname, 'armar-cuadre-rojos.js')].concat(args),
+      { stdio: 'pipe', timeout: 30000, env: Object.assign({}, process.env, { OS_STORAGE_CONN: '' }) }).toString(), ok: true };
+  } catch (e) { return { sal: String(e.stdout || '') + String(e.stderr || ''), ok: false }; }
+}
+const sinMes = corre(['--ancla=/dev/null']);
+ok(!/Falta --mes/.test(sinMes.sal),
+   'con --ancla y sin mes NO reclama el mes: el ancla no pertenece a ninguno');
+const sinNada = corre([]);
+ok(/Falta --mes/.test(sinNada.sal), 'pero sin --ancla y sin mes sí lo reclama');
+
 titulo('los prefijos de blob');
 ok(A.PREFIJO_CUADRE === 'cuadre/' && A.PREFIJO_RESPALDO === 'respaldos/cuadre/',
    'el cuadre y sus respaldos van en carpetas separadas');

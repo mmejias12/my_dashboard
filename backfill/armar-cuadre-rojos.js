@@ -52,7 +52,7 @@ const PREFIJO_CUADRE = 'cuadre/';
 const PREFIJO_RESPALDO = 'respaldos/cuadre/';
 
 const args = process.argv.slice(2);
-const OPCIONES = ['mes', 'desde', 'hasta', 'item', 'mapa', 'salida', 'consolidar'];
+const OPCIONES = ['mes', 'desde', 'hasta', 'item', 'mapa', 'salida', 'consolidar', 'ancla'];
 const BANDERAS = ['escribir', 'forzar'];
 
 function opcion(nombre, porOmision) {
@@ -148,6 +148,38 @@ function consolidar(blobs) {
   return { serie: serie, excluidos: excluidos, total: acum };
 }
 
+/*  EL ANCLA: el punto de partida desde el que se encadenan los saldos.
+ *
+ *  Este modulo mide FLUJOS. Un saldo a una fecha pasada se obtiene tomando un
+ *  saldo CONOCIDO y restando los flujos hacia atras. El saldo conocido es el
+ *  de hoy, que SAP ya calculo y que sonda-oinm-bodega.js deja en
+ *  bodegas-hoy.json. Guardarlo como ancla no es "calcular el saldo por dos
+ *  caminos": es guardar el unico punto medido, igual que saldo-pool.js hace
+ *  con su semilla. Todo lo demas se deriva de los flujos, que es lo que esta
+ *  demostrado contra el proveedor.
+ *
+ *  SI UNA BODEGA NO ESTA, NO SE INVENTA EN CERO: el ancla sale null y quien
+ *  la lea sabra que no puede encadenar. Un cero se suma como si fuera un dato
+ *  y deja un saldo que parece medido. */
+function anclaDeBodegas(json) {
+  const m = {};
+  ((json && json.bodegas) || []).forEach(function (b) {
+    if (!b || b.whs == null) return;
+    const v = Number(b.saldo);
+    if (!isFinite(v)) return;
+    m[String(b.whs).trim().toUpperCase()] = v;
+  });
+  const cli = m.CLIENTES;
+  const ret = (m.RETAIL !== undefined) ? m.RETAIL : m.RETAILERS;
+  if (cli === undefined || ret === undefined) return null;
+  return {
+    fecha: String((json && json.generado) || '').slice(0, 10) || null,
+    clientes: cli, retail: ret,
+    item: (json && json.item) || null,
+    fuente: 'sonda-oinm-bodega.js · saldo vivo de SAP por bodega'
+  };
+}
+
 /** El payload de un mes. Separado y puro para poder probarlo. */
 function payload(mes, r, porDia, extra) {
   return Object.assign({
@@ -178,11 +210,15 @@ async function main() {
 
   const uno = opcion('mes', null);
   const desde = opcion('desde', uno), hasta = opcion('hasta', uno);
-  if (!esMes(desde) || !esMes(hasta)) {
+  /*  EL ANCLA NO PERTENECE A NINGUN MES: es el punto de partida de todos.
+   *  Por eso se puede escribir sola, sin armar nada. Pedir un mes para
+   *  escribirla obligaria a rearmar un mes cada vez que cambia el saldo. */
+  const soloAncla = !!opcion('ancla', null) && !uno && !opcion('desde', null);
+  if (!soloAncla && (!esMes(desde) || !esMes(hasta))) {
     console.error('Falta --mes=AAAA-MM, o --desde=AAAA-MM y --hasta=AAAA-MM'); process.exit(1);
   }
-  const meses = rangoMeses(desde, hasta);
-  if (!meses.length) { console.error('El rango de meses esta al reves'); process.exit(1); }
+  const meses = soloAncla ? [] : rangoMeses(desde, hasta);
+  if (!soloAncla && !meses.length) { console.error('El rango de meses esta al reves'); process.exit(1); }
   if (!process.env.OS_STORAGE_CONN) { console.error('Falta OS_STORAGE_CONN'); process.exit(1); }
 
   const item = opcion('item', S.ITEM_DEF);
@@ -191,7 +227,7 @@ async function main() {
   if (rutaMapa) mapa = Object.assign({}, S.MAPA_BASE, JSON.parse(require('fs').readFileSync(rutaMapa, 'utf8')));
 
   const escribir = bandera('escribir');
-  console.log('\n== armar cuadre del pool · ' + meses.join(', ') + ' ==');
+  console.log('\n== armar cuadre del pool · ' + (soloAncla ? 'solo el ancla' : meses.join(', ')) + ' ==');
   console.log(escribir ? '   MODO ESCRITURA\n' : '   ensayo: NO se escribe nada (agrega --escribir)\n');
 
   const { BlobServiceClient } = require('@azure/storage-blob');
@@ -294,6 +330,25 @@ async function main() {
     }
   }
 
+  /*  EL ANCLA se escribe aparte del cuadre y una sola vez: no pertenece a
+   *  ningun mes, es el punto de partida de todos. */
+  const rutaAncla = opcion('ancla', null);
+  if (rutaAncla) {
+    const jb = JSON.parse(require('fs').readFileSync(rutaAncla, 'utf8'));
+    const an = anclaDeBodegas(jb);
+    if (!an) {
+      console.log('\n  ANCLA NO ESCRITA: ' + rutaAncla + ' no trae las bodegas CLIENTES y RETAIL.');
+      console.log('  Sin ancla el endpoint sirve los flujos pero no puede encadenar saldos.');
+    } else if (!escribir) {
+      console.log('\n  ancla (ensayo): ' + an.fecha + ' · clientes ' + an.clientes +
+                  ' · retail ' + an.retail);
+    } else {
+      await escribirBlob(PREFIJO_CUADRE + 'ancla.json', JSON.stringify(an, null, 1) + '\n');
+      console.log('\n  ancla escrita: ' + an.fecha + ' · clientes ' + an.clientes +
+                  ' · retail ' + an.retail);
+    }
+  }
+
   /*  EL CONSOLIDADO sale de los BLOBS, no de lo que se acaba de calcular en
    *  memoria: así incluye los meses que ya estaban escritos de antes y es
    *  exactamente lo que hay guardado, no lo que esta corrida creyó escribir. */
@@ -332,6 +387,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  esMes, rangoMeses, finDeMes, diasDelMes, veredicto, payload, consolidar,
+  esMes, rangoMeses, finDeMes, diasDelMes, veredicto, payload, consolidar, anclaDeBodegas,
   PREFIJO_CUADRE, PREFIJO_RESPALDO
 };

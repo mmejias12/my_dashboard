@@ -1,7 +1,7 @@
 // Suite de api/cuadre-rojos. Sin red: sólo las partes puras.
 'use strict';
 const path = require('path');
-const M = require(path.join(__dirname, '..', 'api', 'cuadre-rojos', 'index.js'));
+const M = require(path.join(__dirname, 'index.js'));
 const I = M.interno;
 
 let n = 0, malas = 0;
@@ -13,6 +13,13 @@ function mes(m, dias) { return { mes: m, dias: dias }; }
 function dia(cli, ret) {
   return { clientes: Object.assign(I.CERO(), cli || {}), retail: Object.assign(I.CERO(), ret || {}) };
 }
+
+titulo('la fecha, que es lo que el handler valida antes de tocar nada');
+ok(I.esFecha('2026-11-01'), 'acepta AAAA-MM-DD');
+ok(!I.esFecha('01-11-2026'), 'rechaza el formato chileno, que es el que la gente escribe');
+ok(!I.esFecha('2026-11'), 'rechaza un mes sin día');
+ok(!I.esFecha(''), 'rechaza el vacío');
+ok(!I.esFecha('ayer'), 'y rechaza cualquier texto: sin esto un rango inválido llega a leer blobs');
 
 titulo('los meses que cubre un rango');
 ok(I.mesesDe('2026-11-01', '2026-11-30').join() === '2026-11', 'un mes solo');
@@ -46,51 +53,39 @@ ok(I.neto('retail', { 'transferencias+reconfirmar': 20, otrasEntradas: 3, entrad
    '20 + 3 − 5 − 10 = 8');
 ok(I.neto('clientes', {}) === 0, 'una pata vacía da cero');
 
-titulo('los saldos encadenados desde el ancla');
-const ancla = { fecha: '2026-12-10', clientes: 1000, retail: 2000 };
-const BB = [
-  mes('2026-11', { '2026-11-10': dia({ emision: 100 }) }),
-  mes('2026-12', { '2026-12-05': dia({ emision: 40 }) })
-];
-let s = I.encadenar('clientes', ancla, BB, '2026-11-01', '2026-11-30',
-                    I.sumarRango(BB, 'clientes', '2026-11-01', '2026-11-30').flujos);
-ok(s.saldoFinal === 960, 'el saldo al 30-nov es el ancla menos lo de diciembre: 1000 − 40 = 960');
-ok(s.saldoInicial === 860, 'y el inicial le resta lo de noviembre: 960 − 100 = 860');
-ok(s.saldoFinal - s.saldoInicial === I.neto('clientes', I.sumarRango(BB, 'clientes', '2026-11-01', '2026-11-30').flujos),
-   'la diferencia de saldos CALZA con el neto del período, que es de lo que vive el rollforward');
+titulo('los saldos salen de la serie, no se despejan de los flujos');
+const SERIE = { clientes: { '2026-10-31': 211000, '2026-11-30': 215148, '2026-12-07': 218747 },
+                retail:   { '2026-10-31': 585000, '2026-11-30': 587934 } };
+let s = I.saldosDeLaSerie(SERIE, 'clientes', '2026-11-01', '2026-11-30');
+ok(s.saldoFinal === 215148, 'el saldo final es el cierre del último día del rango');
+ok(s.saldoInicial === 211000,
+   'y el inicial es el cierre del día ANTERIOR a desde: el cierre de un día es la apertura del siguiente');
+ok(s.motivo === null, 'sin motivo cuando los dos están');
 
-/*  EL ULTIMO DIA DEL RANGO ES DEL RANGO, no de lo que viene despues. Si la
- *  cadena arranca en `hasta` en vez de en el dia siguiente, el movimiento de
- *  ese dia se resta dos veces y el saldo final queda corrido. */
-const BC = [
-  mes('2026-11', { '2026-11-10': dia({ emision: 100 }), '2026-11-30': dia({ emision: 9 }) }),
-  mes('2026-12', { '2026-12-05': dia({ emision: 40 }) })
-];
-const sc = I.encadenar('clientes', ancla, BC, '2026-11-01', '2026-11-30',
-                       I.sumarRango(BC, 'clientes', '2026-11-01', '2026-11-30').flujos);
-ok(sc.saldoFinal === 960,
-   'con movimiento EL ÚLTIMO día del rango el saldo final sigue siendo 1000 − 40 = 960: ' +
-   'ese día es del rango, no de lo que vino después (daba ' + sc.saldoFinal + ')');
-ok(sc.saldoInicial === 851, 'y el inicial resta los 109 del rango: 960 − 109 = 851');
+/*  LO QUE ESTO ARREGLA. Encadenando (ancla menos los flujos) este mismo caso
+ *  daba 216.543 contra los 215.148 de saldo-pool: los conceptos del informe
+ *  no son el movimiento de la bodega. Medido en producción el 24-dic-2026. */
+ok(I.saldosDeLaSerie(SERIE, 'clientes', '2026-11-01', '2026-11-30').saldoFinal !== 216543,
+   'y NO es el número que daba el encadenado, que es lo que se vino a arreglar');
 
-s = I.encadenar('clientes', ancla, BB, '2026-12-01', '2026-12-10',
-                I.sumarRango(BB, 'clientes', '2026-12-01', '2026-12-10').flujos);
-ok(s.saldoFinal === 1000, 'un rango que termina EN el ancla da el ancla misma');
+s = I.saldosDeLaSerie(SERIE, 'clientes', '2026-12-01', '2026-12-07');
+ok(s.saldoFinal === 218747 && s.saldoInicial === 215148,
+   'un rango que empieza el 1 toma como apertura el cierre del último día del mes anterior');
 
-titulo('cuándo NO se puede encadenar, que es cuando hay que decirlo');
-ok(I.encadenar('clientes', null, BB, '2026-11-01', '2026-11-30', I.CERO()).saldoFinal === null,
-   'sin ancla los saldos vuelven null');
-ok(I.encadenar('clientes', ancla, BB, '2026-12-01', '2026-12-20', I.CERO()).saldoFinal === null,
-   'un rango que termina DESPUÉS del ancla tampoco se puede encadenar');
-const sinNov = [mes('2026-12', { '2026-12-05': dia({ emision: 40 }) })];
-ok(I.encadenar('clientes', ancla, sinNov, '2026-10-01', '2026-10-31', I.CERO()).motivo.indexOf('2026-11') >= 0,
-   'si FALTA un mes entre el rango y el ancla lo dice por nombre');
-ok(I.encadenar('clientes', ancla, sinNov, '2026-10-01', '2026-10-31', I.CERO()).saldoInicial === null,
-   'y no entrega un saldo corrido, que nadie notaría');
-ok(I.encadenar('clientes', { fecha: 'ayer', clientes: 1 }, BB, '2026-11-01', '2026-11-30', I.CERO()).saldoFinal === null,
-   'un ancla con fecha inválida no se usa');
-ok(I.encadenar('clientes', { fecha: '2026-12-10' }, BB, '2026-11-01', '2026-11-30', I.CERO()).saldoFinal === null,
-   'ni un ancla a la que le falta esta pata');
+titulo('cuándo NO hay saldo, que es cuando hay que decirlo');
+ok(I.saldosDeLaSerie(null, 'clientes', '2026-11-01', '2026-11-30').saldoFinal === null,
+   'sin serie no hay saldo');
+ok(/no hay serie/.test(I.saldosDeLaSerie(null, 'clientes', '2026-11-01', '2026-11-30').motivo),
+   'y lo dice');
+ok(I.saldosDeLaSerie(SERIE, 'retail', '2026-12-01', '2026-12-07').saldoFinal === null,
+   'si la serie no llega a ese día, null y no el vecino más cercano');
+ok(/no tiene el cierre del 2026-12-07/.test(I.saldosDeLaSerie(SERIE, 'retail', '2026-12-01', '2026-12-07').motivo),
+   'y nombra el día que falta: ' + I.saldosDeLaSerie(SERIE, 'retail', '2026-12-01', '2026-12-07').motivo);
+const sinPrevio = I.saldosDeLaSerie(SERIE, 'clientes', '2026-09-01', '2026-11-30');
+ok(sinPrevio.saldoInicial === null && sinPrevio.saldoFinal === 215148,
+   'puede faltar SOLO la apertura: el final se entrega igual y la apertura va en null');
+ok(I.saldosDeLaSerie(SERIE, 'otro', '2026-11-01', '2026-11-30').saldoFinal === null,
+   'un universo que no está en la serie tampoco inventa');
 
 titulo('el contrato: los mismos campos que daba RDTOut');
 const c = I.aContrato('clientes',
@@ -105,9 +100,19 @@ ok(c.transferencias === 20, 'transferencias lleva el par de bodegas');
 ok(c.salidaPalletReconfirmar === 0 && /reconfirmaciones/.test(c._nota),
    'reconfirmar queda en 0 y la nota lo DECLARA, para que ese 0 no se lea como "no hubo"');
 ok(c.diferencia === 55, 'la diferencia es saldoFinal − saldoInicial');
+/*  EL RESIDUO: lo que el movimiento del saldo tiene y los conceptos no
+ *  explican. Es el control que el informe del proveedor muestra en 0. */
+ok(c._residuo === 55 - 55, 'con saldos y flujos coherentes el residuo da 0');
+const cr = I.aContrato('clientes',
+  { emision: 100, devolucion: 30, 'transferencias+reconfirmar': 20, entradaPalletReversa: 5, retiros: 0, otrasEntradas: 0 },
+  { saldoInicial: 860, saldoFinal: 915 + 40 });
+ok(cr._residuo === 40,
+   'y cuando el saldo se movió MÁS que los conceptos, lo declara en vez de esconderlo: ' + cr._residuo);
+
 const cn = I.aContrato('retail', I.CERO(), { saldoInicial: null, saldoFinal: null });
 ok(cn.diferencia === null, 'sin saldos la diferencia también es null, no 0');
 ok(cn.saldoInicial === null, 'y el saldo no se rellena con un cero que parecería medido');
+ok(cn._residuo === null, 'sin saldos el residuo tampoco se inventa: no hay contra qué contrastar');
 
 console.log('\n' + n + ' comprobaciones pasan, ' + malas + ' fallan\n');
 process.exit(malas ? 1 : 0);

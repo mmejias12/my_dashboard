@@ -105,37 +105,39 @@ function neto(universo, f) {
   }, 0);
 }
 
-/*  LOS SALDOS, encadenados hacia atras desde el ancla.
+/*  LOS SALDOS VIENEN DE QUIEN LOS CALCULA. NO SE ENCADENAN ACA.
  *
- *  saldoFinal(hasta) = ancla − (todo lo que se movio DESPUES de `hasta`)
- *  saldoInicial(desde) = saldoFinal − (lo que se movio en el rango)
+ *  La version anterior los despejaba: ancla menos los flujos posteriores.
+ *  Parecia correcto y NO lo era, porque los flujos de este modulo son los
+ *  CONCEPTOS del informe, no el movimiento de la bodega:
+ *    · las reglas sacan pares (CLIENTES>RT13-105, RT04-160>CLIENTES) que el
+ *      proveedor no cuenta pero que SI mueven el saldo
+ *    · la produccion entra y sale sin par, asi que ningun concepto la ve
+ *    · un documento fechado DESPUES del ancla ya esta dentro del saldo vivo
+ *      —el InStock de SAP no mira la fecha— y el encadenado no lo restaba
+ *  MEDIDO el 24-dic-2026, clientes al 30-nov: encadenando 216.543, contra
+ *  215.148 de saldo-pool y 214.975 de M2LINK. Las tres causas sumaban 1.395.
  *
- *  LA CADENA TIENE QUE ESTAR COMPLETA. Si entre `hasta` y la fecha del ancla
- *  falta el blob de un mes, lo que se movió ahí no se puede restar y el saldo
- *  saldria corrido sin que nada lo delate. En ese caso se devuelve null. */
-function encadenar(universo, ancla, blobs, desde, hasta, flujosRango) {
-  if (!ancla || !isFinite(Number(ancla[universo])) || !esFecha(ancla.fecha)) {
-    return { saldoInicial: null, saldoFinal: null, motivo: 'no hay ancla' };
-  }
-  if (hasta > ancla.fecha) {
-    return { saldoInicial: null, saldoFinal: null,
-             motivo: 'el rango termina después del ancla (' + ancla.fecha + ')' };
-  }
-  // Los meses que hay que recorrer para volver del ancla hasta `hasta`.
-  const dia = new Date(hasta + 'T00:00:00Z');
-  dia.setUTCDate(dia.getUTCDate() + 1);
-  const siguiente = dia.toISOString().slice(0, 10);
-  const necesarios = (siguiente <= ancla.fecha) ? mesesDe(siguiente, ancla.fecha) : [];
-  const hay = {};
-  (blobs || []).forEach(b => { if (b && b.mes) hay[b.mes] = true; });
-  const faltan = necesarios.filter(m => !hay[m]);
-  if (faltan.length) {
-    return { saldoInicial: null, saldoFinal: null,
-             motivo: 'faltan los meses ' + faltan.join(', ') + ' entre el rango y el ancla' };
-  }
-  const posterior = sumarRango(blobs, universo, siguiente, ancla.fecha);
-  const saldoFinal = Number(ancla[universo]) - neto(universo, posterior.flujos);
-  return { saldoInicial: saldoFinal - neto(universo, flujosRango), saldoFinal: saldoFinal, motivo: null };
+ *  Ahora el saldo lo manda saldo-pool.js, que mide el movimiento de la
+ *  bodega entera y calza con M2LINK dentro del 0,1%. Su serie de cierres
+ *  viaja a `cuadre/saldos.json` y aca solo se lee. Un dia que no este en la
+ *  serie sale null con el motivo: no se interpola ni se arrastra el vecino,
+ *  porque un saldo inventado se ve igual que uno medido. */
+function saldosDeLaSerie(serie, universo, desde, hasta) {
+  const s = (serie && serie[universo]) || null;
+  if (!s) return { saldoInicial: null, saldoFinal: null, motivo: 'no hay serie de saldos' };
+  /*  El saldo INICIAL del periodo es el cierre del dia ANTERIOR a `desde`:
+   *  el cierre de un dia es la apertura del siguiente, por construccion. */
+  const d = new Date(desde + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - 1);
+  const previo = d.toISOString().slice(0, 10);
+  const ini = (s[previo] === undefined) ? null : Number(s[previo]);
+  const fin = (s[hasta] === undefined) ? null : Number(s[hasta]);
+  const faltan = [];
+  if (ini === null) faltan.push('el cierre del ' + previo);
+  if (fin === null) faltan.push('el cierre del ' + hasta);
+  return { saldoInicial: ini, saldoFinal: fin,
+           motivo: faltan.length ? ('la serie no tiene ' + faltan.join(' ni ')) : null };
 }
 
 /** La respuesta, con el MISMO contrato que daba RDTOut. */
@@ -163,10 +165,24 @@ function aContrato(universo, flujos, saldos, extra) {
     : base.entradaPalletReversa + base.retiros + base.otrasSalidas + base.reubicacionSistema;
   base.totalEntradas = (base.saldoInicial == null) ? ent : base.saldoInicial + ent;
   base.totalSalida = (base.saldoInicial == null) ? sal : base.totalEntradas - sal;
+  /*  EL RESIDUO, que es el control que el informe del proveedor llama asi.
+   *
+   *  El saldo lo mide saldo-pool sobre la bodega entera; los conceptos los
+   *  mide este modulo. La diferencia es el movimiento que NINGUN concepto
+   *  explica: los pares que las reglas excluyen y la produccion sin par.
+   *  M2LINK lo muestra en 0 porque su saldo y sus conceptos estan alineados;
+   *  los nuestros no del todo, y ESO HAY QUE MOSTRARLO. Esconderlo seria
+   *  presentar como cuadrado algo que no cuadra. */
+  base._residuo = (base.saldoInicial === null || base.saldoFinal === null)
+    ? null
+    : (base.saldoFinal - base.saldoInicial) - neto(universo, f);
+
   return Object.assign(base, {
     _fuente: 'M3DATA · blobs cuadre/ desde SAP (lineas de bodega)',
     _nota: 'transferencias incluye las reconfirmaciones: el par de bodegas no las separa. ' +
-           'otrasSalidas y reubicacionSistema no se miden desde el Service Layer.',
+           'otrasSalidas y reubicacionSistema no se miden desde el Service Layer. ' +
+           'Los SALDOS los mide saldo-pool.js sobre la bodega entera, no se derivan de estos flujos. ' +
+           'En retail el saldo INCLUYE la ubicacion de sistema, que M2LINK excluye.',
     _universo: universo
   }, extra || {});
 }
@@ -191,12 +207,11 @@ module.exports = async function (context, req) {
     if (desde > hasta) return responder(400, { error: 'el rango esta al reves' });
 
     const cfg = B.configuracion(conexion());
-    const ancla = JSON.parse((await B.leerTexto(cfg, CONTENEDOR, PREFIJO + 'ancla.json')) || 'null');
+    const serie = JSON.parse((await B.leerTexto(cfg, CONTENEDOR, PREFIJO + 'saldos.json')) || 'null');
 
-    /*  Se leen los meses del rango Y los que van hasta el ancla: los primeros
-     *  dan los flujos, los segundos permiten encadenar el saldo. */
-    const hastaAncla = (ancla && esFecha(ancla.fecha) && ancla.fecha > hasta) ? ancla.fecha : hasta;
-    const meses = mesesDe(mesDe(desde) + '-01', hastaAncla);
+    /*  Solo los meses del rango: los saldos ya no se despejan de los flujos,
+     *  asi que no hace falta leer nada mas alla de `hasta`. */
+    const meses = mesesDe(mesDe(desde) + '-01', hasta);
     const blobs = [];
     const faltantes = [];
     for (const m of meses) {
@@ -206,7 +221,7 @@ module.exports = async function (context, req) {
     }
 
     const r = sumarRango(blobs, universo, desde, hasta);
-    const saldos = encadenar(universo, ancla, blobs, desde, hasta, r.flujos);
+    const saldos = saldosDeLaSerie(serie, universo, desde, hasta);
 
     const avisos = [];
     if (faltantes.length) avisos.push('faltan los blobs de ' + faltantes.join(', '));
@@ -215,7 +230,7 @@ module.exports = async function (context, req) {
     return responder(200, {
       data: aContrato(universo, r.flujos, saldos, {
         _dias: r.dias, _desde: desde, _hasta: hasta,
-        _ancla: ancla ? { fecha: ancla.fecha, saldo: ancla[universo] } : null,
+        _saldos: serie ? { fuente: serie.fuente || null, generado: serie.generado || null } : null,
         _avisos: avisos
       })
     });
@@ -229,5 +244,5 @@ module.exports = async function (context, req) {
 // Partes puras, expuestas para la suite. No forman parte del contrato HTTP.
 module.exports.interno = {
   UNIVERSOS, CONCEPTOS, PREFIJO, esFecha, mesesDe, mesDe,
-  sumarRango, neto, encadenar, aContrato, CERO
+  sumarRango, neto, saldosDeLaSerie, aContrato, CERO
 };

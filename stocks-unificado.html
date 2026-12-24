@@ -827,13 +827,15 @@ function renderKPIs(){
   var kpis=[
     { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary' },
     { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin, sub:s[s.length-1].mes, color:'--accent' },
-    { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:(delta>=0?'+':'')+deltaPct.toFixed(1)+'%', color:delta>=0?'--accent':'--danger', signed:true },
+    { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
     { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn, sub:'acumulado', color:'--in-reversa' },
     { label:'Total salidas', ico:'ti-arrow-up-circle', val:totOut, sub:'acumulado', color:'--out-retiro' }
   ];
   var html='';
   kpis.forEach(function(k){
-    var valTxt=(k.signed&&k.val>=0?'+':'')+nfmt(k.val);
+    /* null >= 0 da true en JS, y el signo quedaba pegado a la raya. */
+    var valTxt=(k.val===null||k.val===undefined) ? '—'
+             : (k.signed&&k.val>=0?'+':'')+nfmt(k.val);
     html+='<div class="kpi" style="--kc:'+cvar(k.color)+'">'+
       '<div class="kpi-label"><i class="ti '+k.ico+'"></i>'+k.label+'</div>'+
       '<div class="kpi-val" style="color:'+cvar(k.color)+'">'+valTxt+'</div>'+
@@ -845,6 +847,12 @@ function renderKPIs(){
 function renderEvo(){
   var cv=document.getElementById('chart-evo');
   if(typeof Chart==='undefined'){ marcarSinGraficos(cv); return; }   // CDN caído: no tumbamos la página
+  /* La librería llegó (quizá tarde): se saca el aviso y vuelve el canvas. */
+  var avLib=cv&&document.getElementById(cv.id+'-aviso-libreria');
+  if(avLib){ avLib.remove(); cv.style.display=''; }
+  var hayAlgunSaldo=['clientes','retail'].some(function(u){
+    return (datos[u]||[]).some(function(r){ return r.saldoFinal!==null && r.saldoFinal!==undefined; }); });
+  if(!avisoSaldos(cv, hayAlgunSaldo)) return;
   var ctx=cv.getContext('2d');
   if(chartEvo) chartEvo.destroy();
 
@@ -901,7 +909,9 @@ function renderDecomp(){
 }
 function decRow(ico,name,desc,val,colVar,pct,signCls,sign){
   var col=cvar(colVar);
-  var valTxt=(sign===1?'+':sign===-1?'−':'')+nfmt(Math.abs(val));
+  /* Math.abs(null) es 0: sin esta guarda un saldo desconocido se imprime 0. */
+  var valTxt=(val===null||val===undefined) ? '—'
+           : (sign===1?'+':sign===-1?'−':'')+nfmt(Math.abs(val));
   return '<div class="decomp-row">'+
     '<div class="decomp-ico" style="background:'+col+'22;color:'+col+'"><i class="ti '+ico+'"></i></div>'+
     '<div class="decomp-name">'+name+'<small>'+desc+'</small></div>'+
@@ -946,7 +956,7 @@ function renderTabla(){
   var thead='<tr>'+cols.map(function(c){return '<th'+(c==='Cuadre'?' class="col-cuadre" title="saldo inicial + entradas − salidas (± diferencia) = saldo final"':'')+'>'+c+'</th>';}).join('')+'</tr>';
   document.getElementById('thead').innerHTML=thead;
 
-  var tot={}; flujos.forEach(function(f){tot[f.k]=0;}); var totDif=0, descuadres=0;
+  var tot={}; flujos.forEach(function(f){tot[f.k]=0;}); var totDif=0, descuadres=0, difDesconocida=false;
   var body='';
   s.forEach(function(r,idx){
     var cells='<td>'+r.mes+'</td><td class="cell-muted">'+nfmt(r.saldoInicial)+'</td>';
@@ -954,8 +964,10 @@ function renderTabla(){
       var v=r[f.campo]||0; tot[f.k]+=v;
       cells+='<td class="'+(f.sign>0?'cell-in':'cell-out')+'">'+nfmt(v)+'</td>';
     });
-    totDif+=r.diferencia;
-    cells+='<td class="'+(r.diferencia>=0?'cell-in':'cell-out')+'">'+(r.diferencia>=0?'+':'')+nfmt(r.diferencia)+'</td>';
+    if(r.diferencia===null||r.diferencia===undefined) difDesconocida=true; else totDif+=r.diferencia;
+    cells+=(r.diferencia===null||r.diferencia===undefined)
+      ? '<td class="cell-muted">—</td>'
+      : '<td class="'+(r.diferencia>=0?'cell-in':'cell-out')+'">'+(r.diferencia>=0?'+':'')+nfmt(r.diferencia)+'</td>';
     cells+='<td style="font-weight:600">'+nfmt(r.saldoFinal)+'</td>';
     var c=cuadre(r); if(c.ok===false) descuadres++;
     if(c.sinSaldos){ cells+='<td class="col-cuadre cell-muted" title="Sin saldos: la cadena — '+
@@ -968,7 +980,7 @@ function renderTabla(){
   // fila total
   var tcells='<td>Total período</td><td class="cell-muted">'+nfmt(s[0].saldoInicial)+'</td>';
   flujos.forEach(function(f){ tcells+='<td>'+nfmt(tot[f.k])+'</td>'; });
-  tcells+='<td>'+(totDif>=0?'+':'')+nfmt(totDif)+'</td><td>'+nfmt(s[s.length-1].saldoFinal)+'</td>';
+  tcells+='<td>'+(difDesconocida?'—':((totDif>=0?'+':'')+nfmt(totDif)))+'</td><td>'+nfmt(s[s.length-1].saldoFinal)+'</td>';
   tcells+='<td class="col-cuadre '+(descuadres?'cuadre-bad':'cuadre-ok')+'">'+(descuadres? (descuadres+' ⚠') :'✓')+'</td>';
   body+='<tr class="tot-row">'+tcells+'</tr>';
   document.getElementById('tbody').innerHTML=body;
@@ -1017,13 +1029,34 @@ document.addEventListener('click', function(e){
 
 /* Si el CDN de Chart.js no responde, el canvas queda en blanco sin avisar.
    Mejor decirlo y dejar KPIs, descomposición y tabla funcionando. */
+/*  Pone o quita el aviso de "sin saldos" sobre un canvas SIN sacarlo del
+ *  DOM, para que el gráfico vuelva solo cuando los saldos aparezcan.
+ *  Devuelve true si se puede dibujar. */
+function avisoSaldos(cv, hay){
+  if(!cv) return false;
+  var id=cv.id+'-aviso-saldos';
+  var v=document.getElementById(id);
+  if(hay){ if(v) v.remove(); cv.style.display=''; return true; }
+  cv.style.display='none';
+  if(!v){
+    v=document.createElement('div'); v.id=id; v.className='empty';
+    v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: falta el ancla ' +
+      '(cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.' +
+      '<br>Los flujos y la tabla de abajo sí son válidos.';
+    cv.parentNode.insertBefore(v, cv);
+  }
+  return false;
+}
+
 function marcarSinGraficos(cv){
-  if(!cv || cv.dataset.sinGraf) return;
-  cv.dataset.sinGraf='1';
+  if(!cv) return;
+  var id=cv.id+'-aviso-libreria';
+  if(document.getElementById(id)) return;
+  cv.style.display='none';
   var d=document.createElement('div');
-  d.className='empty';
+  d.id=id; d.className='empty';
   d.innerHTML='<i class="ti ti-chart-bar-off"></i>No se pudo cargar la librería de gráficos.<br>Los números de arriba y la tabla siguen siendo válidos.';
-  cv.parentNode.replaceChild(d, cv);
+  cv.parentNode.insertBefore(d, cv);
 }
 
 /* ---------- Chart opts ---------- */

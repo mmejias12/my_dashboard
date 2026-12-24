@@ -52,7 +52,7 @@ const PREFIJO_CUADRE = 'cuadre/';
 const PREFIJO_RESPALDO = 'respaldos/cuadre/';
 
 const args = process.argv.slice(2);
-const OPCIONES = ['mes', 'desde', 'hasta', 'item', 'mapa', 'salida', 'consolidar', 'ancla'];
+const OPCIONES = ['mes', 'desde', 'hasta', 'item', 'mapa', 'salida', 'consolidar', 'ancla', 'saldos'];
 const BANDERAS = ['escribir', 'forzar'];
 
 function opcion(nombre, porOmision) {
@@ -180,6 +180,39 @@ function anclaDeBodegas(json) {
   };
 }
 
+/*  LOS SALDOS NO SE CALCULAN ACA. SE TRANSPORTAN.
+ *
+ *  Este modulo mide FLUJOS: los CONCEPTOS del informe del proveedor. Esos
+ *  conceptos NO son el movimiento de la bodega, y la diferencia esta medida:
+ *    · las REGLAS_FIJAS sacan del cuadre `CLIENTES > RT13-105` y
+ *      `RT04-160 > CLIENTES` porque el proveedor no los cuenta, pero esos
+ *      traspasos SI mueven el saldo de CLIENTES
+ *    · la produccion son lineas de UNA sola punta: entran o salen del pool
+ *      sin par, asi que ningun concepto las ve, y mueven la bodega igual
+ *  Encadenar un saldo real con flujos filtrados da un numero que no es el
+ *  saldo de la bodega ni el del informe. Medido el 24-dic-2026: clientes al
+ *  30-nov daba 216.543 encadenando, contra 215.148 de saldo-pool y 214.975
+ *  de M2LINK.
+ *
+ *  POR ESO EL SALDO TIENE UN SOLO DUEÑO: saldo-pool.js, que mide el
+ *  movimiento de la bodega entera y cuyo numero calza con M2LINK dentro del
+ *  0,1%. Aca solo se copia su serie de cierres al almacenamiento, para que
+ *  el endpoint la lea sin salir del contenedor. Un saldo calculado por dos
+ *  caminos es como terminan dos cifras que no coinciden; ya pasó una vez. */
+function serieDeCierres(json) {
+  const dias = (json && json.dias) || [];
+  const out = {};
+  let n = 0;
+  for (const d of dias) {
+    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(String(d.dia || ''))) continue;
+    const v = Number(d.cierre);
+    if (!isFinite(v)) continue;
+    out[d.dia] = v; n++;
+  }
+  return { cierres: out, dias: n, bodega: (json && json.bodega) || null,
+           generado: (json && json.generado) || null };
+}
+
 /** El payload de un mes. Separado y puro para poder probarlo. */
 function payload(mes, r, porDia, extra) {
   return Object.assign({
@@ -213,7 +246,7 @@ async function main() {
   /*  EL ANCLA NO PERTENECE A NINGUN MES: es el punto de partida de todos.
    *  Por eso se puede escribir sola, sin armar nada. Pedir un mes para
    *  escribirla obligaria a rearmar un mes cada vez que cambia el saldo. */
-  const soloAncla = !!opcion('ancla', null) && !uno && !opcion('desde', null);
+  const soloAncla = (!!opcion('ancla', null) || !!opcion('saldos', null)) && !uno && !opcion('desde', null);
   if (!soloAncla && (!esMes(desde) || !esMes(hasta))) {
     console.error('Falta --mes=AAAA-MM, o --desde=AAAA-MM y --hasta=AAAA-MM'); process.exit(1);
   }
@@ -227,7 +260,7 @@ async function main() {
   if (rutaMapa) mapa = Object.assign({}, S.MAPA_BASE, JSON.parse(require('fs').readFileSync(rutaMapa, 'utf8')));
 
   const escribir = bandera('escribir');
-  console.log('\n== armar cuadre del pool · ' + (soloAncla ? 'solo el ancla' : meses.join(', ')) + ' ==');
+  console.log('\n== armar cuadre del pool · ' + (soloAncla ? 'solo ancla y/o saldos' : meses.join(', ')) + ' ==');
   console.log(escribir ? '   MODO ESCRITURA\n' : '   ensayo: NO se escribe nada (agrega --escribir)\n');
 
   const { BlobServiceClient } = require('@azure/storage-blob');
@@ -330,6 +363,44 @@ async function main() {
     }
   }
 
+  /*  LOS SALDOS, copiados de quien los calcula. Igual que el ancla, no
+   *  pertenecen a ningun mes. */
+  const rutaSaldos = opcion('saldos', null);
+  if (rutaSaldos) {
+    const fs2 = require('fs');
+    const partes = String(rutaSaldos).split(',').map(x => x.trim()).filter(Boolean);
+    const doc = { generado: new Date().toISOString(),
+                  fuente: 'saldo-pool.js · serie de cierres de la bodega entera',
+                  nota: 'retail INCLUYE la ubicacion de sistema; M2LINK la excluye. ' +
+                        'Al 2026-12-24 la brecha medida contra su informe era ~18.500.' };
+    let malas = 0;
+    for (const ruta of partes) {
+      let j;
+      try { j = JSON.parse(fs2.readFileSync(ruta, 'utf8')); }
+      catch (e) { console.log('  SALDOS: no se pudo leer ' + ruta + ': ' + e.message); malas++; continue; }
+      const sc = serieDeCierres(j);
+      const universo = String(sc.bodega || '').trim().toUpperCase() === 'CLIENTES' ? 'clientes'
+                     : (['RETAIL', 'RETAILERS'].indexOf(String(sc.bodega || '').trim().toUpperCase()) >= 0 ? 'retail' : null);
+      if (!universo) { console.log('  SALDOS: ' + ruta + ' no dice de que bodega es (campo "bodega")'); malas++; continue; }
+      if (!sc.dias) { console.log('  SALDOS: ' + ruta + ' no trae ningun dia con cierre'); malas++; continue; }
+      doc[universo] = sc.cierres;
+      doc[universo + '_generado'] = sc.generado;
+      console.log('  saldos ' + universo + ': ' + sc.dias + ' dias · de ' + ruta);
+    }
+    /*  Si falta una pata NO se escribe nada: medio blob de saldos deja la
+     *  otra vista mostrando rayas sin que nadie entienda por que. */
+    if (malas || !doc.clientes || !doc.retail) {
+      console.log('\n  SALDOS NO ESCRITOS: hacen falta las DOS patas y sin errores.');
+    } else if (!escribir) {
+      console.log('\n  saldos (ensayo): clientes ' + Object.keys(doc.clientes).length +
+                  ' dias · retail ' + Object.keys(doc.retail).length + ' dias');
+    } else {
+      await escribirBlob(PREFIJO_CUADRE + 'saldos.json', JSON.stringify(doc) + '\n');
+      console.log('\n  saldos escritos: clientes ' + Object.keys(doc.clientes).length +
+                  ' dias · retail ' + Object.keys(doc.retail).length + ' dias');
+    }
+  }
+
   /*  EL ANCLA se escribe aparte del cuadre y una sola vez: no pertenece a
    *  ningun mes, es el punto de partida de todos. */
   const rutaAncla = opcion('ancla', null);
@@ -388,5 +459,6 @@ if (require.main === module) {
 
 module.exports = {
   esMes, rangoMeses, finDeMes, diasDelMes, veredicto, payload, consolidar, anclaDeBodegas,
+  serieDeCierres,
   PREFIJO_CUADRE, PREFIJO_RESPALDO
 };

@@ -72,10 +72,6 @@ function miles(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d)
 
   const b = await chromium.launch();
   const pg = await b.newPage({ viewport: { width: 1400, height: 1200 } });
-  await pg.route('**/chart.umd.min.js*', r => r.fulfill({ status: 200, contentType: 'text/javascript', body: CHART_STUB }));
-  await pg.route('**/*.css*', r => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
-  await pg.route('**/fonts.googleapis.com/**', r => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
-  await pg.route('**/fonts.gstatic.com/**', r => r.fulfill({ status: 200, body: '' }));
   const pedidos = [];
   const consola = [];
   /*  Un 404 de un icono no es un defecto de esta pantalla; un error de JS si. */
@@ -96,6 +92,15 @@ function miles(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d)
     return ruta.continue();
   });
 
+  /*  Y DESPUES los stubs, para que le ganen al genérico. Registrados antes,
+   *  el genérico los tapaba y hacía continue() a la red: la librería de
+   *  gráficos nunca cargaba y la página tomaba el camino de "CDN caído",
+   *  así que el aviso que se quería probar no llegaba a aparecer. */
+  await pg.route('**/chart.umd.min.js*', r => r.fulfill({ status: 200, contentType: 'text/javascript', body: CHART_STUB }));
+  await pg.route('**/*.css*', r => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  await pg.route('**/fonts.googleapis.com/**', r => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  await pg.route('**/fonts.gstatic.com/**', r => r.fulfill({ status: 200, body: '' }));
+
   await pg.route('**/api/cuadre-rojos*', async function (ruta) {
     const u = new URL(ruta.request().url());
     pedidos.push({ universo: u.searchParams.get('universo'),
@@ -106,6 +111,10 @@ function miles(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d)
   });
   await pg.goto('http://127.0.0.1:' + PUERTO + '/stocks-unificado.html',
                 { waitUntil: 'domcontentloaded' });
+  /*  Se espera a que la librería de gráficos esté cargada antes de pedir
+   *  datos. Si no, renderEvo toma el camino de "CDN caído" y lo que se mide
+   *  después es ese aviso, no el que se quiere probar. */
+  await pg.waitForFunction(() => typeof window.Chart !== 'undefined', { timeout: 10000 }).catch(() => {});
   await pg.waitForTimeout(400);
   const btn = await pg.$('#btn-cargar');
   if (btn) { await btn.click(); }
@@ -179,6 +188,10 @@ function miles(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d)
    *  eso en caja seguia mostrando los numeros de la ronda anterior. */
   await pg.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} });
   await pg.reload({ waitUntil: 'domcontentloaded' });
+  /*  Se espera a que la librería de gráficos esté cargada antes de pedir
+   *  datos. Si no, renderEvo toma el camino de "CDN caído" y lo que se mide
+   *  después es ese aviso, no el que se quiere probar. */
+  await pg.waitForFunction(() => typeof window.Chart !== 'undefined', { timeout: 10000 }).catch(() => {});
   await pg.waitForTimeout(400);
   const b2 = await pg.$('#btn-cargar');
   if (b2) {
@@ -210,6 +223,52 @@ function miles(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d)
        'el cubo "' + c.rotulo + '" NO dice 0 con el saldo en null (dice "' + c.valor + '")');
   });
   ok(t2.indexOf('—') >= 0, 'muestra la raya donde no hay saldo');
+
+  /*  NINGUN CERO Y NINGUN SIGNO SUELTO DONDE EL DATO NO SE SABE.
+   *  Esto se agregó después de verlo EN PRODUCCION: la Descomposición decía
+   *  "Saldo inicial 0" mientras el saldo final, dos líneas más abajo, decía
+   *  raya. La culpable era Math.abs(null), que da 0 igual que Number(null),
+   *  y null >= 0, que da true y pegaba el signo a la raya ("+—"). Mirar sólo
+   *  los cubos no bastaba: hay que mirar cada punto donde el valor se
+   *  IMPRIME. */
+  const dec = await pg.evaluate(() => {
+    const d = document.getElementById('decomp');
+    if (!d) return [];
+    return Array.from(d.querySelectorAll('.decomp-row')).map(r => ({
+      name: (r.querySelector('.decomp-name') || {}).textContent || '',
+      val: ((r.querySelector('.decomp-val') || {}).textContent || '').trim()
+    }));
+  });
+  const saldosDec = dec.filter(r => /Saldo/i.test(r.name));
+  ok(saldosDec.length >= 2, 'la Descomposición lista los dos saldos (' + saldosDec.length + ')');
+  saldosDec.forEach(function (r) {
+    ok(r.val === '—', 'en la Descomposición "' + r.name.split('\n')[0] + '" dice raya, no "' + r.val + '"');
+  });
+  ok(!/\+—|−—/.test(t2), 'no queda ningún signo pegado a una raya (el "+—" de null >= 0)');
+
+  const totalDif = await pg.evaluate(() => {
+    const tb = document.getElementById('tbody');
+    if (!tb || !tb.children.length) return null;
+    const tr = tb.children[tb.children.length - 1];
+    const tds = Array.from(tr.children).map(td => td.textContent.trim());
+    return { fila: tds.join(' | '), dif: tds[tds.length - 3] };
+  });
+  ok(totalDif && totalDif.dif === '—',
+     'el TOTAL de la columna DIF dice raya y no "+0": sumar sobre huecos da un 0 ' +
+     'que se lee como "las diferencias dan cero" (dice "' + (totalDif && totalDif.dif) + '")');
+
+  const graf = await pg.evaluate(() => {
+    const cv = document.getElementById('chart-evo');
+    const av = document.getElementById('chart-evo-aviso-saldos');
+    const lib = document.getElementById('chart-evo-aviso-libreria');
+    return { canvasOculto: cv ? cv.style.display === 'none' : null,
+             canvasSigueEnElDom: !!cv, aviso: av ? av.textContent.slice(0, 40) : null,
+             avisoLibreria: lib ? lib.textContent.slice(0, 30) : null };
+  });
+  ok(graf.aviso !== null, 'el gráfico de saldos explica por qué está vacío en vez de dibujar un eje degenerado' +
+     ' · estado: ' + JSON.stringify(graf) + ' · Chart=' + (await pg.evaluate(() => typeof window.Chart)));
+  ok(graf.canvasSigueEnElDom && graf.canvasOculto,
+     'y el canvas queda ESCONDIDO, no eliminado: si se elimina, el gráfico no vuelve ni con el ancla puesta');
   ok(t2.indexOf(miles(CLI.emision)) >= 0, 'y los flujos, que sí tenemos, se siguen viendo');
 
   await pg.screenshot({ path: path.join(__dirname, 'stocks-unificado-sin-saldos.png'), fullPage: true });

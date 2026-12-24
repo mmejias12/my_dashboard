@@ -135,6 +135,26 @@ ok(conMalo.excluidos.length === 1 && /espejo roto/.test(conMalo.excluidos[0].mot
 ok(A.consolidar([{ mes: '2026-04', neto: { clientes: 1, retail: 1 } }]).excluidos.length === 1,
    'un blob de una versión vieja, sin veredicto, tampoco entra');
 
+titulo('la serie de cierres, que es el saldo que manda');
+const sr = A.serieDeCierres({ bodega: 'CLIENTES', generado: '2026-12-24T16:00:00Z', dias: [
+  { dia: '2026-11-29', cierre: 214000, neto: 10 },
+  { dia: '2026-11-30', cierre: 215148, neto: 1148 },
+  { dia: 'malo',       cierre: 999 },
+  { dia: '2026-12-01', cierre: 'x' }
+]});
+ok(sr.dias === 2, 'toma sólo los días con fecha válida y cierre numérico: ' + sr.dias);
+ok(sr.cierres['2026-11-30'] === 215148, 'y guarda el cierre tal cual');
+ok(sr.cierres['malo'] === undefined, 'una fecha mal formada NO entra');
+ok(sr.cierres['2026-12-01'] === undefined, 'ni un cierre que no es número');
+ok(sr.bodega === 'CLIENTES', 'conserva de qué bodega es, que es lo que decide el universo');
+ok(A.serieDeCierres(null).dias === 0, 'sin json no se cae');
+ok(A.serieDeCierres({ dias: [] }).dias === 0, 'y sin días tampoco');
+/*  POR QUE ESTO NO CALCULA NADA. El saldo lo mide saldo-pool sobre la bodega
+ *  entera; acá sólo se copia. Derivarlo de los flujos del cuadre daba 216.543
+ *  contra 215.148, porque los conceptos del informe no son el movimiento de
+ *  la bodega. */
+ok(Object.keys(sr.cierres).length === sr.dias, 'el conteo y el mapa dicen lo mismo');
+
 titulo('el ancla, que es de donde se encadenan los saldos');
 const bod = { generado: '2026-12-23T11:00:00Z', item: S.ITEM_DEF, bodegas: [
   { whs: 'CLIENTES', saldo: 218813 }, { whs: 'RETAIL', saldo: 566640 },
@@ -167,6 +187,9 @@ ok(!/Falta --mes/.test(sinMes.sal),
    'con --ancla y sin mes NO reclama el mes: el ancla no pertenece a ninguno');
 const sinNada = corre([]);
 ok(/Falta --mes/.test(sinNada.sal), 'pero sin --ancla y sin mes sí lo reclama');
+const soloSaldos = corre(['--saldos=/dev/null']);
+ok(!/Falta --mes/.test(soloSaldos.sal),
+   '--saldos tampoco pertenece a un mes: se puede escribir solo, igual que el ancla');
 
 titulo('los prefijos de blob');
 ok(A.PREFIJO_CUADRE === 'cuadre/' && A.PREFIJO_RESPALDO === 'respaldos/cuadre/',

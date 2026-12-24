@@ -232,6 +232,7 @@
     <div>
       <div class="page-title">Stock <span class="em">Sistema</span></div>
       <div class="breadcrumb">Operaciones › Stock SAP › Vista unificada Clientes + Retail · fuente SAP (cuadre propio)</div>
+      <div class="breadcrumb" style="opacity:.75">Los saldos los mide saldo-pool sobre la bodega entera; los flujos son los conceptos del informe. La columna CUADRE muestra el residuo entre ambos. En <b>retail</b> el saldo incluye la ubicación de sistema, que M2LINK excluye (~18.500 al 24-dic-2026).</div>
     </div>
     <a href="stock-calendario.html" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;gap:7px"><i class="ti ti-calendar-month"></i> Calendario diario</a>
   </div>
@@ -826,7 +827,9 @@ function renderKPIs(){
 
   var kpis=[
     { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary' },
-    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin, sub:s[s.length-1].mes, color:'--accent' },
+    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin,
+      sub:s[s.length-1].mes + (universo==='clientes' ? '' : ' · incluye ubicación de sistema'),
+      color:'--accent' },
     { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
     { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn, sub:'acumulado', color:'--in-reversa' },
     { label:'Total salidas', ico:'ti-arrow-up-circle', val:totOut, sub:'acumulado', color:'--out-retiro' }

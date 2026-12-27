@@ -155,6 +155,23 @@ ok(A.serieDeCierres({ dias: [] }).dias === 0, 'y sin días tampoco');
  *  la bodega. */
 ok(Object.keys(sr.cierres).length === sr.dias, 'el conteo y el mapa dicen lo mismo');
 
+/*  LA APERTURA DEL PRIMER DIA cierra el dia anterior. Sin esto, pedir el año
+ *  completo dejaba el saldo inicial en raya: la serie arranca el 1-ene y su
+ *  apertura es el cierre del 31-dic, que ya viene medido en el archivo. */
+const sa = A.serieDeCierres({ bodega: 'CLIENTES', dias: [
+  { dia: '2026-01-01', cierre: 182518, apertura: 182627 },
+  { dia: '2026-01-02', cierre: 182400 }
+]});
+ok(sa.cierres['2025-12-31'] === 182627,
+   'la apertura del primer día queda como cierre del día anterior: ' + sa.cierres['2025-12-31']);
+ok(sa.dias === 3, 'y se cuenta: dos días del archivo más la apertura');
+const sinAp = A.serieDeCierres({ bodega: 'CLIENTES', dias: [{ dia: '2026-01-01', cierre: 182518 }] });
+ok(sinAp.cierres['2025-12-31'] === undefined, 'si el archivo no trae apertura no se inventa ninguna');
+const yaEsta = A.serieDeCierres({ bodega: 'CLIENTES', dias: [
+  { dia: '2025-12-31', cierre: 999 }, { dia: '2026-01-01', cierre: 182518, apertura: 182627 }]});
+ok(yaEsta.cierres['2025-12-31'] === 999,
+   'y si ese día YA tiene cierre medido, manda el medido y no la apertura');
+
 titulo('el ancla, que es de donde se encadenan los saldos');
 const bod = { generado: '2026-12-23T11:00:00Z', item: S.ITEM_DEF, bodegas: [
   { whs: 'CLIENTES', saldo: 218813 }, { whs: 'RETAIL', saldo: 566640 },
@@ -187,6 +204,16 @@ ok(!/Falta --mes/.test(sinMes.sal),
    'con --ancla y sin mes NO reclama el mes: el ancla no pertenece a ninguno');
 const sinNada = corre([]);
 ok(/Falta --mes/.test(sinNada.sal), 'pero sin --ancla y sin mes sí lo reclama');
+/*  CONSOLIDAR SIN ESCRIBIR NO REARMA NADA. Armar en ensayo para botar el
+ *  resultado lee un lineasbod de varios MB por mes; en el cierre diario eso
+ *  son minutos de nada. */
+ok(A.soloConsolida('data/cuadre-rojos.json', false) === true,
+   'con --consolidar y sin --escribir NO se rearma ningún mes');
+ok(A.soloConsolida('data/cuadre-rojos.json', true) === false,
+   'pero CON --escribir sí se arma, porque ahí el armado es el punto');
+ok(A.soloConsolida(null, false) === false, 'sin --consolidar la decisión no aplica');
+ok(A.soloConsolida('', false) === false, 'y una ruta vacía tampoco la gatilla');
+
 const soloSaldos = corre(['--saldos=/dev/null']);
 ok(!/Falta --mes/.test(soloSaldos.sal),
    '--saldos tampoco pertenece a un mes: se puede escribir solo, igual que el ancla');

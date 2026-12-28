@@ -1,0 +1,106 @@
+# ============================================================================
+#  ¿Llega a SAP desde un runner de GitHub?
+#
+#  POR QUE EXISTE, SEPARADO DEL WORKFLOW DEL CIERRE. La pregunta "¿se puede
+#  mover el cierre a GitHub?" son DOS preguntas, y mezclarlas cuesta caro:
+#
+#    1. ¿La red deja pasar?        se mide en 20 segundos y SIN credenciales
+#    2. ¿Quiero las credenciales de SAP productivo en GitHub Secrets?
+#       es una decision, y solo hay que tomarla si la 1 da que si
+#
+#  stock-flujos-pallets.yml responde las dos juntas: sin los cuatro secrets de
+#  SAP su paso 0 dice "faltan secrets" y no llega a tocar la red. O sea que
+#  para medir la red habria que cargar antes las credenciales — justo lo que
+#  uno no quiere hacer hasta saber si sirve de algo.
+#
+#  Esta sonda responde SOLO la 1. No usa ningun secret, no hace login, no lee
+#  ni escribe nada: abre un socket y lo cierra.
+#
+#  EL HOST NO SE ESCRIBE EN EL REPO. Va como input al disparar, asi queda en
+#  el registro de la corrida y no en el codigo.
+#
+#  COMO SE CORRE: Actions -> esta accion -> Run workflow -> escribir el host
+#  (sin https:// ni puerto) y el puerto. Dura menos de un minuto.
+# ============================================================================
+name: ¿Llega a SAP desde GitHub?
+
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: 'Host del Service Layer, sin https:// ni puerto'
+        required: true
+      puerto:
+        description: 'Puerto'
+        required: true
+        default: '50000'
+
+permissions:
+  contents: read            # no escribe nada: solo mide
+
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Los inputs van por env y NUNCA interpolados dentro del script: un
+      # ${{ }} suelto en un `run` es inyeccion de comandos, y aca el valor lo
+      # escribe una persona a mano al disparar.
+      - name: De donde sale esta corrida
+        env: { HOST: '${{ inputs.host }}', PUERTO: '${{ inputs.puerto }}' }
+        run: |
+          echo "IP de salida de este runner: $(curl -s --max-time 10 https://api.ipify.org || echo '(no se pudo averiguar)')"
+          echo "destino: $HOST:$PUERTO"
+
+      - name: 1) ¿El DNS resuelve?
+        env: { HOST: '${{ inputs.host }}' }
+        run: |
+          if getent hosts "$HOST"; then
+            echo "DNS ok."
+          else
+            echo "::error::El DNS no resuelve $HOST. Revisar el nombre antes de concluir nada de la red."
+            exit 1
+          fi
+
+      # LA PREGUNTA. Un filtro que DESCARTA deja la conexion colgada hasta el
+      # timeout; un puerto cerrado contesta al toque con 'Connection refused'.
+      # Son dos diagnosticos distintos y por eso se mide el TIEMPO.
+      - name: 2) ¿Se abre el socket?
+        env: { HOST: '${{ inputs.host }}', PUERTO: '${{ inputs.puerto }}' }
+        run: |
+          set +e
+          t0=$(date +%s)
+          err="$(timeout 25 bash -c 'exec 3<>/dev/tcp/"$HOST"/"$PUERTO"' 2>&1)"
+          codigo=$?
+          t1=$(date +%s); seg=$((t1-t0))
+          set -e
+          echo "resultado: codigo $codigo en ${seg}s   ${err}"
+          echo
+
+          if [ "$codigo" -eq 0 ]; then
+            echo "## ABIERTO — el runner de GitHub SI llega a SAP" >> "$GITHUB_STEP_SUMMARY"
+            echo "Socket abierto en ${seg}s. El filtro por IP medido el 25-10-2026 ya no aplica," >> "$GITHUB_STEP_SUMMARY"
+            echo "o la IP de este runner esta permitida. SIGUIENTE PASO: decidir si las" >> "$GITHUB_STEP_SUMMARY"
+            echo "credenciales de SAP productivo van a vivir en GitHub Secrets — con el usuario" >> "$GITHUB_STEP_SUMMARY"
+            echo "de SAP en SOLO LECTURA — y recien ahi disparar stock-flujos-pallets.yml." >> "$GITHUB_STEP_SUMMARY"
+            echo "OJO: las IPs de los runners de GitHub ROTAN. Que una pase no significa que" >> "$GITHUB_STEP_SUMMARY"
+            echo "pasen todas: repetir esta sonda varias veces antes de mover el cierre." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "$codigo" -eq 124 ] || [ "$seg" -ge 20 ]; then
+            echo "## CERRADO — la conexion queda colgada" >> "$GITHUB_STEP_SUMMARY"
+            echo "Sin respuesta en ${seg}s y sin 'Connection refused'. Esa es la firma de un" >> "$GITHUB_STEP_SUMMARY"
+            echo "firewall que DESCARTA el paquete, no de un puerto cerrado ni de un host caido." >> "$GITHUB_STEP_SUMMARY"
+            echo "Es el mismo resultado del 25-10-2026: el filtro por IP sigue puesto." >> "$GITHUB_STEP_SUMMARY"
+            echo "El cierre NO se puede mover a GitHub mientras esto no cambie." >> "$GITHUB_STEP_SUMMARY"
+          elif printf '%s' "$err" | grep -qi 'refused'; then
+            echo "## RECHAZADO — el paquete llega pero el puerto no escucha" >> "$GITHUB_STEP_SUMMARY"
+            echo "'Connection refused' en ${seg}s: la red SI deja pasar. Lo que falla es el" >> "$GITHUB_STEP_SUMMARY"
+            echo "puerto o el servicio. Revisar que el puerto sea el correcto y que SAP este arriba." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## NO CONCLUYENTE" >> "$GITHUB_STEP_SUMMARY"
+            echo "Codigo $codigo en ${seg}s: \`${err}\`. No calza con ningun caso conocido;" >> "$GITHUB_STEP_SUMMARY"
+            echo "leer la salida completa antes de concluir." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 1

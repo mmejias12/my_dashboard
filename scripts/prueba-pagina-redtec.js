@@ -94,6 +94,8 @@ const ok  = (m) => console.log('  ok: ' + m);
   const esperado = (() => {
     let ini = 0, fin = 0, ent = 0, sal = 0;
     const prev = (() => { const d = new Date(rango.desde + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })();
+    /* la FILA TOTAL de la tabla sigue siendo indicador + referencial: la tabla
+       muestra lo que SAP tiene, y el titular muestra el indicador. */
     planta.bodegas.forEach(b => {
       const i = saldoBodegaEn(b, prev), f = saldoBodegaEn(b, rango.hasta);
       let e = 0, s = 0;
@@ -106,6 +108,27 @@ const ok  = (m) => console.log('  ok: ' + m);
   for (const [k, v] of Object.entries({ 'saldo inicial': esperado.ini, 'entradas': esperado.ent, 'salidas': esperado.sal, 'saldo final': esperado.fin })) {
     filaTotal.includes(fmt(v)) ? ok(`el ${k} en pantalla es ${fmt(v)}`) : mal(`el ${k} deberia ser ${fmt(v)} y no aparece en la fila total`);
   }
+
+  console.log('\n=== el titular es el indicador, no el total en SAP ===');
+  /*  LA REGRESION QUE ESTO IMPIDE: la vista salio mostrando 17.979 donde el
+   *  cockpit, el tablero y Marcelo muestran 12.511. */
+  const ind = planta.bodegas.filter(b => b && b.indicador)
+    .reduce((a, b) => a + saldoBodegaEn(b, rango.hasta), 0);
+  const ref = planta.bodegas.filter(b => b && !b.indicador)
+    .reduce((a, b) => a + saldoBodegaEn(b, rango.hasta), 0);
+  const kpiTxt = (await pagina.locator('#kpis').innerText()).replace(/\s+/g, ' ');
+  kpiTxt.includes(fmt(ind)) ? ok(`el KPI de cierre muestra el indicador (${fmt(ind)})`)
+                            : mal(`el KPI no muestra el indicador ${fmt(ind)}`);
+  kpiTxt.includes(fmt(ind + ref)) ? mal(`el KPI muestra el total en SAP (${fmt(ind + ref)}) en vez del indicador`)
+                                  : ok(`no muestra el total en SAP (${fmt(ind + ref)}) como si fuera el indicador`);
+  /iNDICADOR DE PLANTA/i.test(kpiTxt) ? ok('el KPI dice que es el indicador de planta')
+                                      : mal('el KPI no declara que habla del indicador');
+
+  console.log('\n=== se declara que el referencial no suma ===');
+  const notaRef = await pagina.locator('#nota-bodegas').innerText().catch(() => '');
+  /INDICADOR DE PLANTA/.test(notaRef) && notaRef.includes(fmt(ref))
+    ? ok('el aviso explica el titular y nombra los ' + fmt(ref) + ' referenciales')
+    : mal('el aviso no explica la diferencia entre el titular y la tabla');
 
   console.log('\n=== los subtotales separan el indicador ===');
   const cuerpo = (await pagina.locator('#tbody-bodegas').innerText()).replace(/\s+/g, ' ');

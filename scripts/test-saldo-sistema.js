@@ -89,6 +89,17 @@ eq(S.derivaDesde(mv.porDia, '2026-11-03').neto, 0, 'neto despues del 03');
 eq(S.derivaDesde(mv.porDia, '2026-11-01').neto, 120, 'neto despues del 01');
 eq(S.derivaDesde(mv.porDia, '2026-11-01').dias, 3, 'dias con movimiento despues del 01');
 
+console.log('\n6b) La semilla tiene que pegar con los blobs leidos');
+/*  SIN ESTO el hueco es silencioso: semilla del 26-10 y blobs que empiezan en
+ *  diciembre dan un numero que parece bueno y se come mes y medio. */
+S.semillaPega(['2026-10','2026-11','2026-12'], '2026-10-26').ok ? ok('semilla dentro del rango: pega') : mal('rechaza una semilla que si pega');
+const fuera = S.semillaPega(['2026-12'], '2026-10-26');
+fuera.ok ? mal('ACEPTA una semilla anterior a los blobs: el hueco pasa callado') : ok('rechaza la semilla anterior a los blobs');
+fuera.motivo && /nadie cont/.test(fuera.motivo) ? ok('y dice por que: "' + fuera.motivo + '"') : mal('no explica el rechazo');
+S.semillaPega(['2026-10'], '2026-10-01').ok ? ok('el primer dia del primer mes pega') : mal('rechaza el primer dia del primer mes');
+S.semillaPega([], '2026-10-26').ok ? mal('acepta que no se haya leido ningun blob') : ok('sin blobs no encadena');
+S.semillaPega(['2026-12'], null).ok ? ok('sin semilla no hay nada que validar') : mal('exige semilla cuando no la hay');
+
 console.log('\n7) Bordes');
 eq(S.binsDeSistema(null, 'RETAIL').total, 0, 'un maestro nulo da 0 y no revienta');
 eq(S.serie(new Map(), 100, '2026-01-01').nivelFinal, 100, 'sin ningun movimiento el nivel es la semilla');

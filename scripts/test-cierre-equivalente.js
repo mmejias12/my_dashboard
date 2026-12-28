@@ -53,6 +53,43 @@ const raros = sobran.filter((x) => !esperables.has(x));
 if (raros.length) mal('el workflow corre algo que el .ps1 no: ' + raros.join(', '));
 else bien('el workflow no corre nada de mas');
 
+// --- 1b. LAS BANDERAS con que se llama a cada script -------------------------
+//
+// EL HUECO QUE ESTO TAPA, y costo caro: el 28-12-2026 el workflow corria
+// saldo-pool.js SIN --meses. El valor por omision de ese script esta escrito a
+// mano y llegaba hasta 2026-10, asi que la corrida publico stock-clientes.json
+// y stock-retail.json con la serie cortada en octubre, cuadre/saldos.json
+// quedo sin noviembre ni diciembre, y el calendario y Stock Sistema mostraron
+// los saldos en raya. Este test estaba en VERDE: comparaba QUE script corre
+// cada camino y QUE archivo commitea, no CON QUE ARGUMENTOS.
+//
+// Correr el mismo script con banderas distintas es correr otro programa.
+console.log('\n1b) Las banderas con que se llama a cada script');
+const banderasDe = (txt) => {
+  const m = new Map();
+  // el comando puede seguir en la linea siguiente con ` (ps1) o \\ (yaml)
+  const limpio = txt.replace(/[`\\]\s*\n\s*/g, ' ');
+  for (const x of limpio.matchAll(/node\s+((?:backfill|scripts)\/[\w.-]+\.js)([^\n]*)/g)) {
+    const flags = new Set([...x[2].matchAll(/--([\w-]+)/g)].map(f => f[1]));
+    const ya = m.get(x[1]);
+    if (ya) flags.forEach(f => ya.add(f)); else m.set(x[1], flags);
+  }
+  return m;
+};
+const bPs1 = banderasDe(ps1), bYml = banderasDe(yml);
+let difBanderas = 0;
+for (const [script, flags] of bPs1) {
+  const otras = bYml.get(script);
+  if (!otras) continue;                     // ya lo reporta el punto 1
+  const faltan = [...flags].filter(f => !otras.has(f)).sort();
+  if (faltan.length) {
+    mal(`${script}: el workflow NO le pasa ${faltan.map(f => '--' + f).join(', ')}`);
+    console.error('         (el script usa su valor por omision, que puede estar viejo y no avisa)');
+    difBanderas++;
+  }
+}
+if (!difBanderas) bien('cada script recibe en el workflow al menos las banderas que recibe en el .ps1');
+
 // --- 2. los archivos que commitea cada camino -------------------------------
 console.log('\n2) Lo que commitea cada camino');
 const salidasPs1 = new Set();

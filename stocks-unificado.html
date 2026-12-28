@@ -38,7 +38,7 @@
   }
   :root { --ov-bg:rgba(15,17,23,.82); --tt-bg:#1a2141; }
 
-  /* Accesibilidad: viven en la barra de controles, NUNCA en .topbar v2 28/12
+  /* Accesibilidad: viven en la barra de controles, NUNCA en .topbar
      (el workspace de pestañas oculta .topbar con display:none) */
   .acc-grp { display:inline-flex; gap:6px; align-items:center; }
   .acc-btn { background:var(--bg-input); border:1px solid var(--border-md); color:var(--text-secondary);
@@ -150,6 +150,11 @@
   .kpi { background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-md);padding:14px 16px;position:relative;overflow:hidden; }
   .kpi::before { content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--kc,var(--accent)); }
   .kpi-label { font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;font-weight:600;display:flex;align-items:center;gap:6px; }
+  /* El (i) tiene que verse CONSULTABLE: sin esto es un adorno que nadie toca.
+     cursor:help y el realce al pasar por encima son la única pista de que ahí
+     hay una explicación. tabindex lo hace alcanzable con el teclado. */
+  .kpi-i { cursor:help;opacity:.55;font-size:13px;transition:opacity .15s,color .15s; }
+  .kpi-i:hover, .kpi-i:focus { opacity:1;color:var(--accent);outline:none; }
   .kpi-val { font-size:26px;font-weight:700;font-family:'JetBrains Mono',monospace;margin-top:6px;letter-spacing:-.5px; }
   .kpi-sub { font-size:11px;color:var(--text-secondary);margin-top:3px;display:flex;align-items:center;gap:5px; }
   .delta-up { color:var(--accent); } .delta-down { color:var(--danger); }
@@ -1028,6 +1033,25 @@ function renderBodegas(){
   }
 }
 
+/*  QUE DICE EL (i) DE ENTRADAS Y SALIDAS, por universo.
+ *
+ *  Es un solo lugar a propósito: el mismo texto se usa en el tooltip y
+ *  decide el subtítulo, así que no pueden contradecirse. */
+function ayudaFlujos(u){
+  if(u==='redtec'){
+    return 'Son MOVIMIENTOS, no pallets distintos. Las bodegas de planta son una línea '+
+           '—inspección, reparación, pintura, disponible— y cada paso cuenta una entrada '+
+           'y una salida aunque se trate del mismo pallet. En 2026 el 27% de todo el '+
+           'movimiento fue entre bodegas de la propia planta. Por eso el flujo del mes es '+
+           'de cientos de miles mientras el stock es de miles: la planta no acumula, un '+
+           'pallet está menos de dos días y vuelve a salir.';
+  }
+  return 'Son MOVIMIENTOS del período, no pallets distintos: un mismo pallet que entra y '+
+         'vuelve a salir cuenta en los dos totales. El saldo final no es la resta de estos '+
+         'dos números, sino el nivel medido de la bodega.';
+}
+function subFlujos(u){ return u==='redtec' ? 'movimientos, no pallets distintos' : 'movimientos del período'; }
+
 function renderKPIs(){
   var s=serieActiva(); if(!s.length) return;
   var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
@@ -1050,8 +1074,10 @@ function renderKPIs(){
           + (universo==='redtec' ? ' · indicador de planta' : ''),
       color:'--accent' },
     { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
-    { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn, sub:'acumulado', color:'--in-reversa' },
-    { label:'Total salidas', ico:'ti-arrow-up-circle', val:totOut, sub:'acumulado', color:'--out-retiro' }
+    { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn,
+      sub:subFlujos(univDetalle()), color:'--in-reversa', ayuda:ayudaFlujos(univDetalle()) },
+    { label:'Total salidas', ico:'ti-arrow-up-circle', val:totOut,
+      sub:subFlujos(univDetalle()), color:'--out-retiro', ayuda:ayudaFlujos(univDetalle()) }
   ];
   var html='';
   kpis.forEach(function(k){
@@ -1059,7 +1085,9 @@ function renderKPIs(){
     var valTxt=(k.val===null||k.val===undefined) ? '—'
              : (k.signed&&k.val>=0?'+':'')+nfmt(k.val);
     html+='<div class="kpi" style="--kc:'+cvar(k.color)+'">'+
-      '<div class="kpi-label"><i class="ti '+k.ico+'"></i>'+k.label+'</div>'+
+      '<div class="kpi-label"><i class="ti '+k.ico+'"></i>'+k.label+
+        (k.ayuda ? '<i class="ti ti-info-circle kpi-i" tabindex="0" title="'+
+                   String(k.ayuda).replace(/"/g,'&quot;')+'"></i>' : '')+'</div>'+
       '<div class="kpi-val" style="color:'+cvar(k.color)+'">'+valTxt+'</div>'+
       '<div class="kpi-sub">'+k.sub+'</div></div>';
   });

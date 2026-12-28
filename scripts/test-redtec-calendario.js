@@ -17,8 +17,8 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 const F = new Function(
-  ['esDelIndicador', 'diaAnteriorISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec'].map(sacar).join('\n') +
-  '\nreturn {esDelIndicador,diaAnteriorISO,saldoBodegaEn,coberturaPlanta,diaRedtec};')();
+  ['esDelIndicador', 'plantaDe', 'porPlantaEn', 'diaAnteriorISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec'].map(sacar).join('\n') +
+  '\nreturn {esDelIndicador,plantaDe,porPlantaEn,diaAnteriorISO,saldoBodegaEn,coberturaPlanta,diaRedtec};')();
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
 const IND = (p.bodegas || []).filter(b => b && b.indicador);
@@ -114,6 +114,21 @@ console.log('\n4b) Huecos que encontro el arnes');
   d0.apertura !== 0
     ? ok('y esa apertura no es cero (' + d0.apertura + '), asi que la prueba muerde')
     : mal('la apertura de esa bodega es 0: la prueba no distingue');
+})();
+
+console.log('\n4c) El reparto por planta');
+(function () {
+  const rep = F.porPlantaEn(p, p.cierreFirme);
+  const suma = rep.reduce((a, x) => a + x.saldo, 0);
+  eq(suma, p.indicador, 'el reparto suma el indicador');
+  rep.length >= 2 ? ok('hay ' + rep.length + ' plantas: ' + rep.map(x => x.planta + ' ' + x.saldo).join(' · ')) : mal('una sola planta');
+  rep.every((x, i) => i === 0 || rep[i - 1].saldo >= x.saldo) ? ok('de mayor a menor') : mal('sin ordenar');
+  const d = F.diaRedtec(p, p.cierreFirme);
+  Array.isArray(d.porPlanta) ? ok('el dia lleva el reparto') : mal('el dia no trae porPlanta');
+  eq(d.porPlanta.reduce((a, x) => a + x.saldo, 0), d.saldoFinal, 'y suma el saldo del dia');
+  eq(F.plantaDe({ nombre: 'TALCA PINTURA', whs: 'RT07-123' }), 'TALCA', 'plantaDe con nombre');
+  eq(F.plantaDe({ whs: 'RT13-105' }), 'RT13', 'plantaDe sin nombre cae al prefijo');
+  eq(F.plantaDe(null), 'Sin planta', 'plantaDe con nada no inventa');
 })();
 
 console.log('\n5) Bordes');

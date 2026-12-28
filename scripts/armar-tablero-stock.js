@@ -36,7 +36,7 @@
 //      --salida=stock-flujos-pallets.html
 // ───────────────────────────────────────────────────────────────────────────────
 
-const OPCIONES = ['bodegas', 'retail', 'clientes', 'extra', 'planta', 'datos', 'salida'];
+const OPCIONES = ['bodegas', 'retail', 'clientes', 'extra', 'planta', 'sistema', 'datos', 'salida'];
 
 // ── las nueve bodegas del indicador de planta ────────────────────────────────
 // Enrique definio nueve estaciones como "planta" para el indicador. MERMA,
@@ -481,7 +481,40 @@ function diasDeBodega(b) {
   return out.length ? out : null;
 }
 
-function datos(bod, ret, cli, extra, planta) {
+/*  EL SALDO DE LA UBICACION DE SISTEMA, medido en vez de escrito a mano.
+ *
+ *  Lo escribe scripts/saldo-sistema-retail.js encadenando el movimiento de
+ *  binmov/ desde una semilla, porque el saldo por ubicacion (OIBQ) no es
+ *  accesible para REDTEC. Si el archivo no esta, o no trae un nivel, se
+ *  devuelve null y el tablero sigue con el valor de tablero-extra.json: una
+ *  cifra vieja DECLARADA COMO VIEJA es mejor que ninguna cifra. */
+function sistemaMedido(js) {
+  if (!js || !esNumero(js.nivelFinal)) return null;
+  const dias = Array.isArray(js.dias) ? js.dias : [];
+  let al = null;
+  for (const d of dias) if (d && d.nivel !== null && d.nivel !== undefined && d.dia) al = d.dia;
+  return { cantidad: Number(js.nivelFinal), medido: al || (js.generado || '').slice(0, 10) || null,
+           bodega: js.bodega || null };
+}
+
+/*  Pone el valor medido en el desglose del residuo, reemplazando la partida
+ *  escrita a mano que habla de la ubicacion de sistema.
+ *
+ *  SI NO ENCUENTRA ESA PARTIDA NO INVENTA UNA: devuelve el desglose intacto y
+ *  avisa. Agregar una linea nueva dejaria la ubicacion de sistema contada dos
+ *  veces, y la suma del desglose dejaria de cuadrar con el residuo sin que
+ *  nadie entienda por que. */
+function desgloseConMedido(detalle, med) {
+  if (!Array.isArray(detalle) || !med) return { detalle: detalle, cambio: false };
+  const i = detalle.findIndex(x => x && typeof x.que === 'string' &&
+                                   /ubicaci[oó]n de sistema/i.test(x.que));
+  if (i < 0) return { detalle: detalle, cambio: false };
+  const copia = detalle.slice();
+  copia[i] = Object.assign({}, detalle[i], { cantidad: med.cantidad, medido: med.medido });
+  return { detalle: copia, cambio: true };
+}
+
+function datos(bod, ret, cli, extra, planta, sistema) {
   const fl = clasificarPool(bod && bod.bodegas);
   const sr = cortarSocios(ret && ret.socios);
   const sc = cortarSocios(cli && cli.socios);
@@ -513,7 +546,11 @@ function datos(bod, ret, cli, extra, planta) {
     // Pallet que existe en SAP sólo como instrumento de recuperación. No
     // vuelve a rotar, así que no es pool en circulación. Se declara en el archivo de extras porque la bodega no
     // lo distingue, es una regla de negocio.
-    sistemico: (extra && esNumero(extra.sistemico)) ? Number(extra.sistemico) : null,
+    // El valor MEDIDO manda sobre el escrito a mano; si no hay medicion se
+    // usa el de extras, que es viejo pero esta declarado con su fecha.
+    sistemico: (sistema && esNumero(sistema.cantidad)) ? Number(sistema.cantidad)
+             : ((extra && esNumero(extra.sistemico)) ? Number(extra.sistemico) : null),
+    sistemico_medido: (sistema && sistema.medido) ? sistema.medido : null,
     bodegas: {
       CLIENTES: { nivel: fl.clientes, socios: Number(nc.socios) || 0,
                   residuo: Number(nc.residuo) || 0, n: sc.conSaldo,
@@ -545,8 +582,12 @@ function datos(bod, ret, cli, extra, planta) {
     planta_transito_dias: (planta && planta.transito_dias) || null,
     aviso_nota: (extra && typeof extra.aviso_nota === 'string' && extra.aviso_nota.trim())
                   ? extra.aviso_nota.trim() : null,
-    residuo_detalle: (extra && Array.isArray(extra.residuo_detalle))
-                  ? extra.residuo_detalle.filter(x => x && x.que && esNumero(x.cantidad)) : null,
+    residuo_detalle: (function () {
+      const base = (extra && Array.isArray(extra.residuo_detalle))
+                 ? extra.residuo_detalle.filter(x => x && x.que && esNumero(x.cantidad)) : null;
+      if (!base) return null;
+      return desgloseConMedido(base, sistema).detalle;
+    })(),
     // Un bloque en verificacion se marca donde esta, no en una nota al pie:
     // quien mira el grafico tiene que ver la advertencia sin bajar la vista.
     mensual_nota: (extra && typeof extra.mensual_nota === 'string' && extra.mensual_nota.trim())
@@ -1703,6 +1744,7 @@ function main() {
   const rCli = opcion('clientes', 'data/stock-clientes.json');
   const rExt = opcion('extra', 'data/tablero-extra.json');
   const rPla = opcion('planta', 'data/planta.json');
+  const rSis = opcion('sistema', 'data/sistema-retail.json');
   const rDat = opcion('datos', 'data/datos-stock.json');
   const rSal = opcion('salida', 'stock-flujos-pallets.html');
 
@@ -1723,7 +1765,27 @@ function main() {
     }
   }
 
-  const d = datos(bod, ret, cli, ext, pla);
+  /*  La ubicacion de sistema es OPCIONAL: si no esta, el tablero sale con el
+      valor viejo de extras y se dice en la consola, no en silencio. */
+  const jsSis = leerJson(rSis, false);
+  const sis = sistemaMedido(jsSis);
+  if (!sis) {
+    console.error('Aviso: sin medicion de la ubicacion de sistema (' + rSis + '). Se usa el valor ' +
+                  'escrito en ' + rExt + ', que no se recalcula solo.');
+  } else {
+    const prev = (ext && esNumero(ext.sistemico)) ? Number(ext.sistemico) : null;
+    console.error('Ubicacion de sistema: ' + sis.cantidad + (sis.medido ? ' al ' + sis.medido : '') +
+                  (prev !== null && prev !== sis.cantidad
+                     ? '   (el valor escrito en extras decia ' + prev + ')' : ''));
+    const dg = desgloseConMedido((ext && ext.residuo_detalle) || null, sis);
+    if ((ext && Array.isArray(ext.residuo_detalle)) && !dg.cambio) {
+      console.error('Aviso: ninguna partida del desglose del residuo habla de la ubicacion de ' +
+                    'sistema, asi que el desglose queda con el valor viejo y la suma puede no ' +
+                    'cuadrar con el residuo. Revisar residuo_detalle en ' + rExt + '.');
+    }
+  }
+
+  const d = datos(bod, ret, cli, ext, pla, sis);
   const fs = require('fs');
   fs.writeFileSync(rDat, JSON.stringify(d, null, 1) + '\n', { encoding: 'utf8' });
   fs.writeFileSync(rSal, pagina(d), { encoding: 'utf8' });
@@ -1756,6 +1818,7 @@ module.exports = { esNumero, mil, conSigno, clasePos, pct, pct1, esc, sinBom,
                    serieCompacta, rehidratar, jsonSeguro, sinCierreDeScript, jsDePlanta,
                    NUEVE, GRUPOS, MESES, OPCIONES,
                    clasificarPool, cortarSocios, porGrupo, mesesPareados, datos,
+                   sistemaMedido, desgloseConMedido,
                    antiguedad, svgPool, svgMeses, tablaDePlanta, filaSocio, tablaSocios, notaImposibles, pagina,
                    opcion, opcionesRaras, leerJson, CSS };
 

@@ -43,12 +43,18 @@ on:
 
   workflow_dispatch:
     inputs:
+      # NO son obligatorios A PROPOSITO. Dejandolos VACIOS, una corrida a mano
+      # toma el mismo camino que el cron: el host sale de la variable
+      # SAP_HOST_SONDA. Con `required: true` ese camino no se podia probar
+      # desde la interfaz y solo se sabria si funciona cuando el cron fallara
+      # de madrugada — y un rojo por una variable que falta se lee igual que
+      # un rojo porque volvio el filtro, que es justo lo que se esta midiendo.
       host:
-        description: 'Host del Service Layer, sin https:// ni puerto'
-        required: true
+        description: 'Host del Service Layer, sin https:// ni puerto. VACIO = usa la variable SAP_HOST_SONDA, igual que el cron'
+        required: false
       puerto:
-        description: 'Puerto'
-        required: true
+        description: 'Puerto (vacio = 50000)'
+        required: false
         default: '50000'
 
 permissions:

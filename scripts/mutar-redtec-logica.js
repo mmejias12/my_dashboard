@@ -26,6 +26,17 @@ if (!corre()) { console.error('  NO. El arnes no mide nada si el test ya esta ca
 console.log('  si.\n');
 
 const MUTACIONES = [
+  ['el titular vuelve a contar TODAS las bodegas RT*',
+   '(bodegas||[]).filter(esDelIndicador).forEach(function(bo){', '(bodegas||[]).forEach(function(bo){'],
+  ['esDelIndicador deja pasar las referenciales',
+   'function esDelIndicador(bo){ return !!(bo && bo.indicador); }',
+   'function esDelIndicador(bo){ return !!bo; }'],
+  ['no informa el referencial aparte',
+   "(bodegas||[]).forEach(function(bo){ if(!esDelIndicador(bo)) fuera += saldoBodegaEn(bo, b.hasta); });",
+   "(bodegas||[]).forEach(function(bo){ fuera += 0; });"],
+  ['el referencial informado incluye tambien el indicador',
+   'if(!esDelIndicador(bo)) fuera += saldoBodegaEn(bo, b.hasta);',
+   'fuera += saldoBodegaEn(bo, b.hasta);'],
   ['antes del primer dia devuelve 0 en vez de la apertura',
    'if(fecha < dias[0].dia){ var ap=Number(dias[0].apertura); return isFinite(ap)?ap:0; }',
    'if(fecha < dias[0].dia){ return 0; }'],

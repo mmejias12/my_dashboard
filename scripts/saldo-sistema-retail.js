@@ -124,6 +124,28 @@ function serie(porDia, semilla, al) {
   return { dias: out, nivelFinal: nFinal, motivo: null };
 }
 
+/*  ¿LA SEMILLA PEGA CON LO QUE SE LEYO?
+ *
+ *  EL HUECO QUE ESTO TAPA. La semilla vale 17.890 al 26-10-2026. Si alguien
+ *  corre esto con --meses=2026-12 solamente, el script sumaría al 17.890 nada
+ *  más que diciembre y daría un número que parece bueno: entre el 26-10 y el
+ *  1-12 hubo movimiento que NADIE contó. Un día de hueco es un día de
+ *  movimientos que nadie sumó, y el resultado no avisa solo.
+ *
+ *  Por eso la fecha de la semilla tiene que caer DENTRO de lo cubierto por
+ *  los blobs leídos, o a lo sumo el mismo día en que empiezan. */
+function semillaPega(mesesLeidos, al) {
+  if (!al) return { ok: true, motivo: null };
+  const ms = (mesesLeidos || []).filter(m => /^\d{4}-\d{2}$/.test(String(m))).sort();
+  if (!ms.length) return { ok: false, motivo: 'no se leyó ningún blob: no hay con qué encadenar' };
+  const primero = ms[0] + '-01';
+  if (al < primero) {
+    return { ok: false, motivo: 'la semilla es del ' + al + ' y los blobs leídos empiezan el ' +
+             primero + ': entremedio hay movimiento que nadie contó' };
+  }
+  return { ok: true, motivo: null };
+}
+
 /** Cuánto se movió desde la fecha de la semilla: si es ~0 el número viejo
  *  sigue sirviendo; si no, estaba mintiendo y hay que decir cuánto. */
 function derivaDesde(porDia, al) {
@@ -132,7 +154,7 @@ function derivaDesde(porDia, al) {
   return { neto: n, dias: d };
 }
 
-module.exports = { binsDeSistema, movimientoPorDia, serie, derivaDesde };
+module.exports = { binsDeSistema, movimientoPorDia, serie, derivaDesde, semillaPega };
 
 /* ── la corrida ───────────────────────────────────────────────────────────── */
 if (require.main === module) (async () => {
@@ -185,6 +207,16 @@ if (require.main === module) (async () => {
   console.log('Movimiento : ' + mil(mv.usadas) + ' filas son de ubicación de sistema, en ' + mv.binsConMovimiento + ' ubicación(es)' +
               (mv.sinFecha ? '   ·  ' + mil(mv.sinFecha) + ' sin fecha usable' : ''));
   if (!mv.usadas) { console.log('\nNINGUNA fila del período toca una ubicación de sistema: el saldo no se movió, y el número que haya vale igual que ayer.'); }
+
+  /*  LA GUARDA VA ANTES DE CALCULAR NADA: un nivel mal encadenado publicado
+      es peor que no publicar ninguno, porque nadie lo va a cuestionar. */
+  const pega = semillaPega(con, al);
+  if (!pega.ok) {
+    console.error('\nLA SEMILLA NO PEGA CON LO LEIDO: ' + pega.motivo + '.');
+    console.error('Agrega los meses que faltan a --meses, o mueve la semilla a una fecha');
+    console.error('que caiga dentro de ellos. No se calcula ningún nivel.');
+    process.exit(1);
+  }
 
   const s = serie(mv.porDia, semilla, al);
   console.log('');

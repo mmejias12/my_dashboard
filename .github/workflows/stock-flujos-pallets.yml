@@ -35,11 +35,15 @@ name: Stock y Flujos de pallets
 # del .ps1 del mismo dia, y (3) recien ahi apagar la tarea de Windows. Encender
 # los dos a la vez es pedir dos commits del mismo cierre pisandose.
 #
-# El cierre diario corre hoy en una maquina de REDTEC
-# (backfill/cierre-diario.ps1, Programador de tareas) y empuja el resultado.
-# ESA TAREA SE CAYO EL 17-12-2026 Y ESTUVO OCHO DIAS SIN CORRER SIN AVISARLE A
-# NADIE. El hueco se tapo a mano el 24. Ese es el motivo real para mover esto a
-# la nube: no es velocidad, es que un equipo de escritorio falla callado.
+# HOY NO HAY NINGUNA AUTOMATIZACION, y conviene decirlo sin rodeos porque es
+# el motivo entero de este archivo. El cierre diario es backfill/
+# cierre-diario.ps1 corrido A MANO en un equipo de REDTEC. Nunca hubo tarea en
+# el Programador de Windows: lo del "Programador de tareas" que decia este
+# comentario antes era un supuesto, no un hecho. Entonces el tablero muestra
+# el dato del ultimo dia en que alguien se acordo de correrlo — entre el 17 y
+# el 24-12-2026 estuvo ocho dias detenido, no por una falla sino porque eran
+# fiestas. Mover esto a la nube no es ganar velocidad: es dejar de depender de
+# que una persona este frente a un computador encendido.
 #
 # ESTE WORKFLOW SE DEJA, a mano, por dos razones: sirve de prueba para el dia
 # en que se abra el acceso —una corrida y se sabe—, y documenta la cadena

@@ -124,6 +124,23 @@ const ok  = (m) => console.log('  ok: ' + m);
   /iNDICADOR DE PLANTA/i.test(kpiTxt) ? ok('el KPI dice que es el indicador de planta')
                                       : mal('el KPI no declara que habla del indicador');
 
+  console.log('\n=== el (i) explica que son movimientos y no pallets ===');
+  /*  LA CONFUSION QUE ESTO EVITA: 326.480 entradas al lado de un stock de
+   *  12.511 se lee como "entraron 326 mil pallets distintos". */
+  const kpiHtml = await pagina.locator('#kpis').innerHTML();
+  const conI = (kpiHtml.match(/kpi-i/g) || []).length;
+  conI >= 2 ? ok(`hay (i) en los dos KPI de flujos (${conI})`) : mal(`faltan los (i): hay ${conI}`);
+  const titulos = [...kpiHtml.matchAll(/class="ti ti-info-circle kpi-i"[^>]*title="([^"]*)"/g)].map(m => m[1]);
+  titulos.length ? ok('el (i) lleva su explicacion en el title') : mal('el (i) no lleva texto');
+  titulos.some(t => /MOVIMIENTOS/.test(t)) ? ok('dice que son MOVIMIENTOS') : mal('no dice que son movimientos');
+  titulos.some(t => /no pallets distintos/i.test(t)) ? ok('y que no son pallets distintos') : mal('no aclara lo de pallets distintos');
+  titulos.some(t => /inspecci|pintura|l[ií]nea/i.test(t)) ? ok('explica el recorrido por la linea de planta') : mal('no explica por que se multiplica');
+  const kpiTexto = (await pagina.locator('#kpis').innerText()).replace(/\s+/g, ' ');
+  /acumulado/.test(kpiTexto) ? mal('el subtitulo sigue diciendo "acumulado", que no dice de que')
+                             : ok('el subtitulo ya no dice "acumulado"');
+  /movimientos, no pallets distintos/.test(kpiTexto)
+    ? ok('el subtitulo lo dice sin tener que pasar el mouse') : mal('el subtitulo no lo aclara');
+
   console.log('\n=== se declara que el referencial no suma ===');
   const notaRef = await pagina.locator('#nota-bodegas').innerText().catch(() => '');
   /INDICADOR DE PLANTA/.test(notaRef) && notaRef.includes(fmt(ref))

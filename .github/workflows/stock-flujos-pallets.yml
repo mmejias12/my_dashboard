@@ -10,6 +10,16 @@ name: Stock y Flujos de pallets
 # mueven pallets, y restar hacia atras se los comeria en silencio.
 #   extraccion -> sonda (ancla) -> saldo-pool -> comparacion -> commit
 #
+# MEDIDO DE NUEVO EL 28-12-2026: EL FILTRO YA NO ESTA. Cuatro corridas de la
+# sonda .github/workflows/llega-a-sap-desde-github.yml, en dos dias distintos,
+# abrieron el socket contra el Service Layer en 0 s. Eso contradice lo de
+# octubre que esta mas abajo y que se deja porque explica por que este archivo
+# estuvo dormido. Lo que NO esta medido todavia es la ESTABILIDAD: las IPs de
+# los runners rotan, y cuatro aperturas seguidas prueban un momento, no una
+# costumbre. Por eso la sonda quedo programada cada tres horas: el historial
+# de Actions es el que responde si pasa SIEMPRE o pasa A VECES. Un cierre que
+# falla dia por medio es peor que el de hoy, porque falla sin que nadie mire.
+#
 # RESPONDIDO Y MEDIDO · 25-10-2026 · corrida #2
 #   El Service Layer de SAP NO contesta desde un runner de GitHub.
 #   Tres rutas, 120 s de timeout cada una. No hubo ECONNREFUSED ni ENOTFOUND:
@@ -19,10 +29,17 @@ name: Stock y Flujos de pallets
 #   hizo login contra ESE MISMO host y puerto en 1,6 s. Conclusion: filtro por
 #   IP. Las de Azure estan permitidas, las de GitHub no.
 #
-# POR ESO EL BLOQUE 'schedule' SIGUE COMENTADO, y no por precaucion: con el
-# acceso como esta hoy, una corrida programada solo gastaría seis minutos de
-# timeout todas las mañanas. El cierre diario corre en una maquina de REDTEC
+# EL BLOQUE 'schedule' SIGUE COMENTADO, pero ya no por el filtro: ahora es por
+# el orden de los pasos. Antes de encenderlo hay que (1) ver varios dias de
+# sonda en verde, (2) correr ESTE workflow a mano y comparar su salida con la
+# del .ps1 del mismo dia, y (3) recien ahi apagar la tarea de Windows. Encender
+# los dos a la vez es pedir dos commits del mismo cierre pisandose.
+#
+# El cierre diario corre hoy en una maquina de REDTEC
 # (backfill/cierre-diario.ps1, Programador de tareas) y empuja el resultado.
+# ESA TAREA SE CAYO EL 17-12-2026 Y ESTUVO OCHO DIAS SIN CORRER SIN AVISARLE A
+# NADIE. El hueco se tapo a mano el 24. Ese es el motivo real para mover esto a
+# la nube: no es velocidad, es que un equipo de escritorio falla callado.
 #
 # ESTE WORKFLOW SE DEJA, a mano, por dos razones: sirve de prueba para el dia
 # en que se abra el acceso —una corrida y se sabe—, y documenta la cadena
@@ -37,9 +54,11 @@ name: Stock y Flujos de pallets
 #
 # SECRETS que tienen que existir (Settings -> Secrets and variables -> Actions):
 #   SAP_LOGIN_URL · SAP_USER · SAP_PASS · SAP_DB · OS_STORAGE_CONN
-# Los cuatro primeros son NUEVOS en este repo. Agregarlos amplia la superficie:
-# hoy las credenciales de SAP no viven en GitHub. Conviene que el usuario de
-# SAP sea de SOLO LECTURA — todo lo que corre aca solo lee.
+# VERIFICADO EL 28-12-2026: los cinco YA ESTAN cargados en el repositorio.
+# Queda pendiente una sola cosa, y conviene hacerla antes de encender el
+# schedule: confirmar que ese usuario de SAP es de SOLO LECTURA. Todo lo que
+# corre aca solo lee, asi que no pierde nada, y deja de ser una credencial de
+# escritura guardada en un sistema de terceros.
 
 on:
   workflow_dispatch:
@@ -98,7 +117,11 @@ jobs:
             backfill/sonda-sap-ubicacion.js \
             backfill/s0-semilla-2025-12-31.json \
             backfill/s0-semilla-retail-2025-12-31.json \
+            backfill/armar-cuadre-rojos.js \
+            backfill/sonda-cuadre-rojos.js \
             scripts/saldo-pool.js \
+            scripts/saldo-planta.js \
+            scripts/armar-cockpit-pool.js \
             scripts/comparar-cierres.js \
             scripts/armar-tablero-stock.js \
             scripts/medir-emisiones.js \
@@ -124,7 +147,7 @@ jobs:
               process.exit(1);
             }
           ' || exit 1
-          echo "Los 14 archivos estan y backfill-sap.js exporta lo que hace falta."
+          echo "Los 18 archivos estan y backfill-sap.js exporta lo que hace falta."
 
       # PASO 0 · ¿llegamos a SAP desde aca? Es la pregunta que decide todo lo
       # demas, asi que se responde primero y sola. La sonda SOLO LEE.
@@ -171,6 +194,11 @@ jobs:
           echo "hoy=$(TZ=America/Santiago date +%F)"     >> "$GITHUB_OUTPUT"
           echo "ventana=$(TZ=America/Santiago date -d '3 days ago' +%F)" >> "$GITHUB_OUTPUT"
           echo "mesv=$(TZ=America/Santiago date -d '3 days ago' +%Y-%m)" >> "$GITHUB_OUTPUT"
+          # La ventana del consolidado del cuadre son 12 meses MOVILES y no el
+          # anio calendario: en enero un --desde anclado al anio en curso
+          # dejaria la serie con un solo mes.
+          echo "cuadredesde=$(TZ=America/Santiago date -d '11 months ago' +%Y-%m)" >> "$GITHUB_OUTPUT"
+          echo "mesprev=$(TZ=America/Santiago date -d "$(TZ=America/Santiago date +%Y-%m-01) -1 day" +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       # 1 · los documentos nuevos, en una ventana de tres dias y no el mes
       #     entero: rehacer el mes son ~16.000 documentos y casi una hora.
@@ -199,41 +227,146 @@ jobs:
             --bodegas=data/bodegas-hoy.json \
             --json=data/stock-clientes.json
 
-      # 3c · el tablero. Se arma aca, en el runner, y se commitea armado: la
+      # 3c · la distribucion diaria de planta. Si falla, el tablero se arma
+      #      igual pero sin esa seccion: una seccion nueva no puede dejar a
+      #      gerencia sin el tablero. Se reintenta con ventanas cada vez mas
+      #      cortas porque lo que suele faltar es el blob de un mes viejo.
+      - name: 3c) Distribucion diaria de planta
+        env:
+          MES:     ${{ steps.f.outputs.mes }}
+          MESPREV: ${{ steps.f.outputs.mesprev }}
+        run: |
+          set -uo pipefail
+          lista=""
+          a=2026; m=1
+          while :; do
+            mm=$(printf '%02d' "$m")
+            [ "$a-$mm" \> "$MES" ] && break
+            lista="${lista:+$lista,}$a-$mm"
+            [ "$a-$mm" = "$MES" ] && break
+            m=$((m+1)); [ "$m" -gt 12 ] && { m=1; a=$((a+1)); }
+          done
+          node scripts/saldo-planta.js --meses="$lista" --json=data/planta.json && exit 0
+          echo "::warning::no se pudo con $lista (falta el blob de algun mes?): se reintenta con $MESPREV,$MES"
+          node scripts/saldo-planta.js --meses="$MESPREV,$MES" --json=data/planta.json && exit 0
+          echo "::warning::tampoco con $MESPREV (falta su blob de lineas?): se reintenta solo con $MES"
+          node scripts/saldo-planta.js --meses="$MES" --json=data/planta.json && exit 0
+          echo "::warning::fallo la distribucion diaria de planta: el tablero se arma sin esa seccion"
+          rm -f data/planta.json
+          exit 0
+
+      # 3d · el cuadre del pool (los conceptos del informe, y el saldo que los
+      #      contrasta). Son TRES llamadas porque son tres cosas distintas:
+      #        · el mes en curso cambia todos los dias y hay que rearmarlo
+      #        · el ancla y los saldos NO pertenecen a ningun mes: son el punto
+      #          de partida de todos, y los saldos se COPIAN de saldo-pool, que
+      #          es su unico dueño. Derivarlos de los flujos daba 216.543 donde
+      #          el tablero decia 215.148, porque los conceptos del informe no
+      #          son el movimiento de la bodega
+      #        · el consolidado se lee de los BLOBS ya escritos, no de lo
+      #          calculado recien, asi que incluye los meses de corridas
+      #          anteriores
+      #      Ninguna de las tres mata la corrida: si fallan, queda el blob de
+      #      la corrida anterior, que es viejo pero no esta mal.
+      - name: 3d) Armar el cuadre del pool
+        env:
+          MES:         ${{ steps.f.outputs.mes }}
+          CUADREDESDE: ${{ steps.f.outputs.cuadredesde }}
+        run: |
+          set -uo pipefail
+          node backfill/armar-cuadre-rojos.js --mes="$MES" --escribir \
+            || echo "::warning::fallo el armado del cuadre del mes: queda el blob anterior"
+          node backfill/armar-cuadre-rojos.js \
+            --ancla=data/bodegas-hoy.json \
+            --saldos=data/stock-clientes.json,data/stock-retail.json --escribir \
+            || echo "::warning::fallo el ancla o los saldos: Stock Sistema mostrara los saldos en raya"
+          node backfill/armar-cuadre-rojos.js \
+            --desde="$CUADREDESDE" --hasta="$MES" --consolidar=data/cuadre-rojos.json \
+            || echo "::warning::fallo el consolidado del cuadre"
+          exit 0
+
+      # 3e · el tablero. Se arma aca, en el runner, y se commitea armado: la
       # pagina que abre gerencia es un archivo estatico que no depende de nada
       # en tiempo de lectura. Si este paso falla, el tablero queda con el dato
       # de ayer en vez de quedar en blanco.
-      - name: 3c) Armar el tablero
+      - name: 3e) Armar el tablero
         run: |
           node scripts/armar-tablero-stock.js \
             --bodegas=data/bodegas-hoy.json \
             --retail=data/stock-retail.json \
             --clientes=data/stock-clientes.json \
             --extra=data/tablero-extra.json \
+            --planta=data/planta.json \
             --datos=data/datos-stock.json \
             --salida=stock-flujos-pallets.html
+
+      # 3f · el cockpit. Lee datos-stock.json, que el paso anterior acaba de
+      #      escribir: no vuelve a SAP ni recalcula nada, solo cuenta lo mismo
+      #      de otra forma. Por eso va DESPUES y por eso no puede matar la
+      #      corrida: si falla, el tablero de detalle ya quedo bien y
+      #      publicado, que es lo que no se puede perder.
+      #      El desglose por bodega de cada socio es una ENTRADA OPCIONAL: es
+      #      un corte que entrega TI (ver scripts/importar-oibq.js), no algo
+      #      que esta corrida calcule. Si no esta, el cockpit sale sin ese
+      #      bloque; nunca al reves.
+      - name: 3f) Armar el cockpit del pool
+        run: |
+          set -uo pipefail
+          if [ -f data/ubicaciones-socio.json ]; then
+            node scripts/armar-cockpit-pool.js \
+              --datos=data/datos-stock.json \
+              --ubicaciones=data/ubicaciones-socio.json \
+              --salida=cockpit-pool.html
+          else
+            node scripts/armar-cockpit-pool.js \
+              --datos=data/datos-stock.json \
+              --salida=cockpit-pool.html
+          fi
+          [ $? -eq 0 ] || echo "::warning::fallo el armado del cockpit: queda el de la corrida anterior"
+          exit 0
 
       # 4 · la copia fechada. Sin memoria no hay con que comparar mañana, y la
       # comparacion es lo unico que una lectura en vivo de SAP no puede dar.
       - name: 4) Guardar la copia del dia y comparar con la anterior
+        env:
+          HOY: ${{ steps.f.outputs.hoy }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p data/historico
-          for f in bodegas-hoy stock-retail stock-clientes; do
-            cp "data/$f.json" "data/historico/${{ steps.f.outputs.hoy }}-$f.json"
+          # planta.json puede no existir: su paso no mata la corrida, asi que
+          # la copia tampoco puede. Los otros tres SI tienen que estar: si
+          # falta uno, la corrida ya habria muerto antes.
+          for f in bodegas-hoy stock-retail stock-clientes planta; do
+            if [ -f "data/$f.json" ]; then
+              cp "data/$f.json" "data/historico/$HOY-$f.json"
+            elif [ "$f" != planta ]; then
+              echo "::error::falta data/$f.json y deberia estar"; exit 1
+            fi
           done
-          node scripts/comparar-cierres.js --dir=data/historico --hasta=${{ steps.f.outputs.hoy }}
-          # 60 dias alcanzan de sobra para investigar y evitan que el repo se
-          # llene: la comparacion solo necesita la copia anterior.
-          ls -1 data/historico/*.json | sort | head -n -180 | xargs -r rm --
+          node scripts/comparar-cierres.js --dir=data/historico --hasta="$HOY" \
+            || echo "::warning::no se pudo comparar con la copia anterior"
+          # SE CUENTAN DIAS, NO ARCHIVOS. El tope de antes eran 180 archivos,
+          # que con tres familias por dia daban 60 dias; al agregar planta
+          # serian 45 sin que nadie lo note. Contando por la fecha del nombre,
+          # agregar una familia no mueve la ventana.
+          DIAS_COPIA=60
+          ls -1 data/historico/*.json 2>/dev/null \
+            | sed 's#.*/##' | cut -c1-10 | sort -u | head -n -$DIAS_COPIA \
+            | while read -r d; do rm -f "data/historico/$d"-*.json; done
+          exit 0
 
       - name: 5) Commit (solo si cambio algo)
         run: |
           set -euo pipefail
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/stock-retail.json data/stock-clientes.json data/bodegas-hoy.json \
-                  data/datos-stock.json stock-flujos-pallets.html data/historico
+          # Se agrega solo lo que existe: un git add con una ruta inexistente
+          # aborta TODO el add, y planta.json puede faltar legitimamente.
+          for f in data/stock-retail.json data/stock-clientes.json data/bodegas-hoy.json \
+                   data/planta.json data/datos-stock.json data/cuadre-rojos.json \
+                   stock-flujos-pallets.html cockpit-pool.html data/historico ; do
+            [ -e "$f" ] && git add -- "$f"
+          done
           if git diff --staged --quiet; then
             echo "Sin cambios: no hay nada que commitear."
           else

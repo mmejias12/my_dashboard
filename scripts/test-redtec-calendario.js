@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+/*  La aritmetica del universo "Bodegas REDTEC" del calendario diario.
+ *  Las funciones se sacan DE LA PAGINA, no de una copia.
+ *  Uso:  node scripts/test-redtec-calendario.js [raiz]
+ */
+const fs = require('fs'); const path = require('path');
+const raiz = process.argv[2] || '.';
+const PAG = path.join(raiz, 'stock-calendario.html');
+const DAT = path.join(raiz, 'data/planta.json');
+for (const f of [PAG, DAT]) if (!fs.existsSync(f)) { console.error('No esta ' + f); process.exit(2); }
+const html = fs.readFileSync(PAG, 'utf8');
+function sacar(nombre) {
+  const i = html.indexOf('function ' + nombre + '(');
+  if (i < 0) { console.error(`FALLA: la pagina ya no tiene function ${nombre}().`); process.exit(2); }
+  let j = html.indexOf('{', i), prof = 0, k = j;
+  for (; k < html.length; k++) { if (html[k] === '{') prof++; else if (html[k] === '}') { prof--; if (!prof) break; } }
+  return html.slice(i, k + 1);
+}
+const F = new Function(
+  ['esDelIndicador', 'diaAnteriorISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec'].map(sacar).join('\n') +
+  '\nreturn {esDelIndicador,diaAnteriorISO,saldoBodegaEn,coberturaPlanta,diaRedtec};')();
+
+const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
+const IND = (p.bodegas || []).filter(b => b && b.indicador);
+const REF = (p.bodegas || []).filter(b => b && !b.indicador);
+let fallas = 0;
+const mal = m => { console.log('  FALLA: ' + m); fallas++; };
+const ok  = m => console.log('  ok: ' + m);
+const eq  = (a, b, m) => (a === b ? ok(m + ' = ' + JSON.stringify(a)) : mal(m + ': da ' + JSON.stringify(a) + ' y deberia ' + JSON.stringify(b)));
+
+console.log('1) La cobertura de la serie');
+const cob = F.coberturaPlanta(p);
+ok('cubre de ' + cob.desde + ' a ' + cob.hasta);
+eq(cob.hasta, p.cierreFirme, 'el borde es el cierre FIRME, no el último día con movimiento');
+F.diaRedtec(p, '2020-01-01') === null ? ok('un día anterior a la cobertura es hueco, no cero') : mal('inventa un día anterior a la cobertura');
+F.diaRedtec(p, '2099-01-01') === null ? ok('un día posterior al cierre firme es hueco') : mal('devuelve datos más allá del cierre firme');
+
+console.log('\n2) El día cuadra y es del INDICADOR');
+const d = F.diaRedtec(p, p.cierreFirme);
+d ? ok('el cierre firme devuelve datos') : mal('el cierre firme no devuelve datos');
+if (d) {
+  const esperado = IND.reduce((a, b) => a + F.saldoBodegaEn(b, p.cierreFirme), 0);
+  const conRef = esperado + REF.reduce((a, b) => a + F.saldoBodegaEn(b, p.cierreFirme), 0);
+  eq(d.saldoFinal, esperado, 'el saldo final es el indicador');
+  eq(d.saldoFinal, p.indicador, 'y es el mismo número que publica el cockpit');
+  d.saldoFinal === conRef ? mal('incluye el referencial: da el total en SAP') : ok('no incluye el referencial (' + conRef + ')');
+  eq(d.saldoInicial + d.entradas - d.salidas, d.saldoFinal, 'inicial + entradas - salidas');
+  eq(d.diferencia, d.saldoFinal - d.saldoInicial, 'la diferencia del día');
+}
+
+console.log('\n3) Un día SIN MOVIMIENTO no es un día sin dato');
+/* busco un día hábil dentro de la cobertura que ninguna bodega del indicador mueva */
+const conMov = new Set();
+IND.forEach(b => (b.dias || []).forEach(x => conMov.add(x.dia)));
+let quieto = null;
+for (let t = new Date(cob.desde + 'T00:00:00Z'); t.toISOString().slice(0, 10) <= cob.hasta; t.setUTCDate(t.getUTCDate() + 1)) {
+  const iso = t.toISOString().slice(0, 10);
+  if (!conMov.has(iso)) { quieto = iso; break; }
+}
+if (quieto) {
+  const q = F.diaRedtec(p, quieto);
+  q !== null ? ok(`${quieto} no mueve nada y aun asi trae dato (saldo ${q.saldoFinal})`)
+             : mal(`${quieto} esta dentro de la cobertura y lo devuelve como hueco`);
+  if (q) { eq(q.entradas, 0, 'sus entradas'); eq(q.salidas, 0, 'sus salidas');
+           eq(q.saldoInicial, q.saldoFinal, 'y el saldo se arrastra igual'); }
+} else ok('(todos los días de la cobertura tienen movimiento)');
+
+console.log('\n4) Los días encadenan');
+(function () {
+  const dd = [];
+  for (let t = new Date(cob.hasta + 'T00:00:00Z'), i = 0; i < 20; i++, t.setUTCDate(t.getUTCDate() - 1)) dd.unshift(t.toISOString().slice(0, 10));
+  let rotos = 0, prev = null;
+  dd.forEach(iso => { const x = F.diaRedtec(p, iso); if (!x) return;
+    if (prev !== null && x.saldoInicial !== prev) rotos++;
+    prev = x.saldoFinal; });
+  rotos ? mal(rotos + ' día(s) donde el inicial no es el final del anterior') : ok('los últimos 20 días encadenan sin saltos');
+})();
+
+console.log('\n4b) Huecos que encontro el arnes');
+/*  (a) LA DIFERENCIA. Arriba se probaba contra el cierre firme, que ese dia
+    tenia diferencia 0: fin-ini e ini-fin daban lo mismo y la mutacion
+    sobrevivia. Hace falta un dia que SI se mueva. */
+(function () {
+  let conDif = null;
+  for (let t = new Date(cob.hasta + 'T00:00:00Z'), i = 0; i < 60 && !conDif; i++, t.setUTCDate(t.getUTCDate() - 1)) {
+    const x = F.diaRedtec(p, t.toISOString().slice(0, 10));
+    if (x && x.saldoFinal !== x.saldoInicial) conDif = x;
+  }
+  if (!conDif) { ok('(no hay dia con movimiento neto en los ultimos 60)'); return; }
+  eq(conDif.diferencia, conDif.saldoFinal - conDif.saldoInicial, 'la diferencia de un dia que SI se movio');
+  conDif.diferencia === conDif.saldoInicial - conDif.saldoFinal
+    ? mal('la diferencia esta al reves') : ok('y no es la resta al reves');
+})();
+
+/*  (b) LA COBERTURA SOLO MIRA EL INDICADOR. Las referenciales tienen dias
+    propios; si entraran, el tramo se estiraria y un dia que el indicador no
+    cubre se pintaria como dato. */
+(function () {
+  const soloRef = { bodegas: REF, cierreFirme: '2099-12-31' };
+  const c = F.coberturaPlanta(soloRef);
+  c.desde === null
+    ? ok('una serie con SOLO referenciales no da cobertura: el filtro del indicador manda')
+    : mal('la cobertura sale de las referenciales: va de ' + c.desde + ' a ' + c.hasta);
+})();
+
+/*  (c) ANTES DEL PRIMER DIA de una bodega vale su apertura, no cero: devolver
+    cero ahi haria aparecer y desaparecer miles de pallets. */
+(function () {
+  const hueca = IND.slice().sort((a, b) => (a.dias || []).length - (b.dias || []).length).find(b => (b.dias || []).length);
+  if (!hueca) { ok('(no hay bodega del indicador con dias)'); return; }
+  const d0 = hueca.dias[0];
+  eq(F.saldoBodegaEn(hueca, F.diaAnteriorISO(d0.dia)), d0.apertura,
+     'el dia anterior al primero de ' + hueca.whs + ' vale su apertura');
+  d0.apertura !== 0
+    ? ok('y esa apertura no es cero (' + d0.apertura + '), asi que la prueba muerde')
+    : mal('la apertura de esa bodega es 0: la prueba no distingue');
+})();
+
+console.log('\n5) Bordes');
+eq(F.saldoBodegaEn({dias:[]}, '2026-06-15'), 0, 'una bodega sin días');
+eq(F.saldoBodegaEn(null, '2026-06-15'), 0, 'una bodega nula');
+eq(F.coberturaPlanta(null).desde, null, 'un planta.json nulo no tiene cobertura');
+eq(F.diaRedtec({bodegas:[]}, '2026-06-15'), null, 'sin bodegas no hay día');
+F.esDelIndicador({indicador:true}) && !F.esDelIndicador({indicador:false}) && !F.esDelIndicador(null)
+  ? ok('esDelIndicador separa bien') : mal('esDelIndicador no separa bien');
+
+console.log('\n' + (fallas ? fallas + ' falla(s).' : 'La aritmetica de REDTEC en el calendario esta en orden.'));
+process.exit(fallas ? 1 : 0);

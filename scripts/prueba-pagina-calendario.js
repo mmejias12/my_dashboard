@@ -31,12 +31,15 @@ const PLANTA = (() => {
   const dd = (d) => y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   const firme = dd(Math.max(1, hoy.getDate() - 1));
   return {
-    cierreFirme: firme, indicador: 9000, fueraDelIndicador: 500,
+    cierreFirme: firme, indicador: 11000, fueraDelIndicador: 500,
     bodegas: [
       { whs: 'RT13-100', nombre: 'SANTIAGO INSPECCION', indicador: true, nivel: 5000,
         dias: [{ dia: dd(1), apertura: 4000, entradas: 1200, salidas: 200, neto: 1000, cierre: 5000, firme: true }] },
       { whs: 'RT13-105', nombre: 'SANTIAGO DISPONIBLE', indicador: true, nivel: 4000,
         dias: [{ dia: dd(1), apertura: 3500, entradas: 800, salidas: 300, neto: 500, cierre: 4000, firme: true }] },
+      /* una de TALCA, para que el reparto por planta tenga dos grupos */
+      { whs: 'RT07-120', nombre: 'TALCA INSPECCION', indicador: true, nivel: 2000,
+        dias: [{ dia: dd(1), apertura: 1800, entradas: 400, salidas: 200, neto: 200, cierre: 2000, firme: true }] },
       { whs: 'RT13-266', nombre: 'SANTIAGO MERMA', indicador: false, nivel: 500,
         dias: [{ dia: dd(1), apertura: 500, entradas: 0, salidas: 0, neto: 0, cierre: 500, firme: true }] },
     ],
@@ -131,6 +134,22 @@ const PLANTA = (() => {
     txt.includes(fmt(conRef))
       ? mal(`muestra el total con las referenciales (${fmt(conRef)}) en vez del indicador`)
       : ok(`no muestra el total con referenciales (${fmt(conRef)})`);
+  }
+
+  console.log('\n4b) El reparto por planta en pantalla');
+  if (hayBoton) {
+    const ind = PLANTA.bodegas.filter(b => b && b.indicador);
+    const porP = ind.reduce((m, b) => { const k = (b.nombre || '').split(/\s+/)[0];
+      m[k] = (m[k] || 0) + (b.dias[b.dias.length - 1].cierre || 0); return m; }, {});
+    const nombres = Object.keys(porP);
+    const resumen = (await pagina.locator('#resumen').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    nombres.length >= 2 ? ok('el dato de prueba trae ' + nombres.length + ' plantas') : mal('el dato de prueba no sirve para esto');
+    let ok1 = 0;
+    nombres.forEach(k => { if (resumen.includes(k) && resumen.includes(fmt(porP[k]))) ok1++;
+      else mal(`el resumen del mes no muestra ${k} con ${fmt(porP[k])}`); });
+    ok1 === nombres.length ? ok('el resumen del mes muestra cada planta con su saldo') : null;
+    const total = Object.values(porP).reduce((a, b) => a + b, 0);
+    resumen.includes(fmt(total)) ? ok(`y el total (${fmt(total)}) sigue estando`) : mal('el total desaparecio del resumen');
   }
 
   console.log('\n5) Errores de JavaScript');

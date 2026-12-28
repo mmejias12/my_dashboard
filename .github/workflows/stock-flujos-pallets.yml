@@ -227,6 +227,21 @@ jobs:
           # anio calendario: en enero un --desde anclado al anio en curso
           # dejaria la serie con un solo mes.
           echo "cuadredesde=$(TZ=America/Santiago date -d '11 months ago' +%Y-%m)" >> "$GITHUB_OUTPUT"
+          # LAS LISTAS DE MESES, una sola vez y compartidas. saldo-pool.js y
+          # saldo-planta.js tienen un valor por omision escrito a mano que se
+          # queda viejo; pasarselo SIEMPRE es lo que evita que una corrida
+          # publique una serie corta sin avisar.
+          mes="$(TZ=America/Santiago date +%Y-%m)"
+          lista() { local a=$1 m=$2 out=""; while :; do
+              local mm; mm=$(printf '%02d' "$m")
+              [ "$a-$mm" \> "$mes" ] && break
+              out="${out:+$out,}$a-$mm"
+              [ "$a-$mm" = "$mes" ] && break
+              m=$((m+1)); [ "$m" -gt 12 ] && { m=1; a=$((a+1)); }
+            done; printf '%s' "$out"; }
+          echo "mesespool=$(lista 2026 1)"    >> "$GITHUB_OUTPUT"
+          echo "mesesplanta=$(lista 2026 1)"  >> "$GITHUB_OUTPUT"
+          echo "mesessistema=$(lista 2026 10)" >> "$GITHUB_OUTPUT"
           echo "mesprev=$(TZ=America/Santiago date -d "$(TZ=America/Santiago date +%Y-%m-01) -1 day" +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       # 1 · los documentos nuevos, en una ventana de tres dias y no el mes
@@ -244,14 +259,14 @@ jobs:
 
       - name: 3) Nivel por socio · RETAIL
         run: |
-          node scripts/saldo-pool.js --bodega=RETAIL \
+          node scripts/saldo-pool.js --bodega=RETAIL --meses="${{ steps.f.outputs.mesespool }}" \
             --semilla=backfill/s0-semilla-retail-2025-12-31.json \
             --bodegas=data/bodegas-hoy.json \
             --json=data/stock-retail.json
 
       - name: 3b) Nivel por socio · CLIENTES
         run: |
-          node scripts/saldo-pool.js --bodega=CLIENTES \
+          node scripts/saldo-pool.js --bodega=CLIENTES --meses="${{ steps.f.outputs.mesespool }}" \
             --semilla=backfill/s0-semilla-2025-12-31.json \
             --bodegas=data/bodegas-hoy.json \
             --json=data/stock-clientes.json
@@ -264,17 +279,10 @@ jobs:
         env:
           MES:     ${{ steps.f.outputs.mes }}
           MESPREV: ${{ steps.f.outputs.mesprev }}
+          LISTA:   ${{ steps.f.outputs.mesesplanta }}
         run: |
           set -uo pipefail
-          lista=""
-          a=2026; m=1
-          while :; do
-            mm=$(printf '%02d' "$m")
-            [ "$a-$mm" \> "$MES" ] && break
-            lista="${lista:+$lista,}$a-$mm"
-            [ "$a-$mm" = "$MES" ] && break
-            m=$((m+1)); [ "$m" -gt 12 ] && { m=1; a=$((a+1)); }
-          done
+          lista="$LISTA"
           node scripts/saldo-planta.js --meses="$lista" --json=data/planta.json && exit 0
           echo "::warning::no se pudo con $lista (falta el blob de algun mes?): se reintenta con $MESPREV,$MES"
           node scripts/saldo-planta.js --meses="$MESPREV,$MES" --json=data/planta.json && exit 0
@@ -328,18 +336,10 @@ jobs:
       #      de la ventana hay que mover la semilla a una fecha ya verificada.
       - name: 3d-bis) Ubicacion de sistema de retail
         env:
-          MES: ${{ steps.f.outputs.mes }}
+          LISTA: ${{ steps.f.outputs.mesessistema }}
         run: |
           set -uo pipefail
-          lista=""
-          a=2026; m=10
-          while :; do
-            mm=$(printf '%02d' "$m")
-            [ "$a-$mm" \> "$MES" ] && break
-            lista="${lista:+$lista,}$a-$mm"
-            [ "$a-$mm" = "$MES" ] && break
-            m=$((m+1)); [ "$m" -gt 12 ] && { m=1; a=$((a+1)); }
-          done
+          lista="$LISTA"
           node scripts/saldo-sistema-retail.js --bodega=RETAIL --meses="$lista" \
             --semilla=17890 --al=2026-10-26 --json=data/sistema-retail.json \
             || echo "::warning::fallo la medicion de la ubicacion de sistema: queda el archivo anterior"

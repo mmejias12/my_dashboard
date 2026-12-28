@@ -23,14 +23,16 @@
 #  REDTEC — y empuja el resultado al repositorio. El workflow de GitHub queda
 #  solo para corridas manuales, por si algun dia se abre el acceso.
 #
-#  QUE HACE, en siete pasos:
+#  QUE HACE, en nueve pasos:
 #    1. re-extrae el mes en curso de SAP          (los documentos del dia)
 #    2. lee el saldo vivo por bodega de SAP       (el ancla, sin semilla)
 #    3. arma el json de RETAIL y el de CLIENTES   (nivel por socio + cierres)
 #    4. arma la distribucion diaria de planta     (bodega por bodega, dia a dia)
-#    5. arma el tablero                            (la pagina que ve gerencia)
-#    6. guarda una copia fechada                  (la memoria del dia)
-#    7. commitea y empuja                          (para que el sitio lo vea)
+#    5. arma el cuadre del pool                   (conceptos, ancla y saldos)
+#    6. arma el tablero                            (la pagina que ve gerencia)
+#    7. arma el cockpit del pool
+#    8. guarda una copia fechada                  (la memoria del dia)
+#    9. commitea y empuja                          (para que el sitio lo vea)
 #
 #  POR QUE LA COPIA FECHADA. El nivel a una fecha medido hoy y medido ayer
 #  tienen que dar lo mismo: el cierre del 23 es la apertura del 24, por
@@ -109,14 +111,14 @@ Write-Host "── cierre diario $hoy ──────────────
 $ventana = (Get-Date).AddDays(-3)
 $desde   = $ventana.ToString('yyyy-MM-dd')
 $mesIni  = $ventana.ToString('yyyy-MM')
-Paso '1/8' "extrayendo desde $desde (meses $mesIni..$mes)"
+Paso '1/9' "extrayendo desde $desde (meses $mesIni..$mes)"
 node backfill/backfill-sap-bin.js $mesIni $mes --desde=$desde --forzar
 if ($LASTEXITCODE -ne 0) { Muere "fallo la extraccion desde $desde" }
 
 # 2 · el ancla. Va DESPUES de la extraccion para que la cobertura la alcance.
 #     Al reves, el ancla queda adelante de los movimientos y saldo-pool se
 #     niega a cuadrar: entre una lectura y otra se mueven pallets.
-Paso '2/8' 'leyendo el saldo por bodega'
+Paso '2/9' 'leyendo el saldo por bodega'
 node backfill/sonda-oinm-bodega.js --salida="$dir/bodegas-hoy.json"
 if ($LASTEXITCODE -ne 0) { Muere 'fallo la sonda de bodegas' }
 
@@ -131,7 +133,7 @@ if ($LASTEXITCODE -ne 0) { Muere 'fallo la sonda de bodegas' }
 #     Enero es el piso porque la semilla es el cierre 2025; un mes sin blob
 #     saldo-pool lo tolera y lo declara, asi que la lista puede ir adelantada.
 $mesesPool = ListaDeMeses '2026-01' $mes
-Paso '3/8' "calculando el nivel por socio (2026-01..$mes)"
+Paso '3/9' "calculando el nivel por socio (2026-01..$mes)"
 node scripts/saldo-pool.js --bodega=RETAIL --meses="$mesesPool" `
   --semilla=backfill/s0-semilla-retail-2025-12-31.json `
   --bodegas="$dir/bodegas-hoy.json" --json="$dir/stock-retail.json"
@@ -173,7 +175,7 @@ $mesPrev  = (Get-Date -Day 1).AddDays(-1).ToString('yyyy-MM')
 
 $lista = ListaDeMeses $mesDesde $mes
 
-Paso '4/8' "calculando la distribucion diaria de planta ($mesDesde..$mes)"
+Paso '4/9' "calculando la distribucion diaria de planta ($mesDesde..$mes)"
 node scripts/saldo-planta.js --meses="$lista" --json="$dir/planta.json"
 if ($LASTEXITCODE -ne 0) {
   # Falta el blob de algun mes viejo —o $mesDesde quedo adelantado al mes en
@@ -195,7 +197,29 @@ if ($LASTEXITCODE -ne 0) {
 
 # 5 · la pagina. Se arma aca y se commitea armada: lo que abre gerencia es un
 #     archivo estatico que no depende de nada en tiempo de lectura.
-Paso '5/8' 'armando el tablero'
+# 5 · el cuadre del pool (los conceptos del informe, y el saldo que los
+#     contrasta). Son TRES llamadas porque son tres cosas distintas:
+#       · el mes en curso cambia todos los dias y hay que rearmarlo
+#       · el ancla y los saldos NO pertenecen a ningun mes: son el punto de
+#         partida de todos, y los saldos se copian de saldo-pool, que es su
+#         unico dueño. Derivarlos de los flujos daba 216.543 donde el tablero
+#         decia 215.148, porque los conceptos del informe no son el
+#         movimiento de la bodega
+#       · el consolidado se lee de los BLOBS ya escritos, no de lo calculado
+#         recien, asi que incluye los meses de corridas anteriores
+#     La ventana del consolidado son 12 meses moviles y no el año calendario:
+#     en enero un `--desde` anclado al año en curso dejaria la serie con un
+#     solo mes.
+Paso '5/9' 'armando el cuadre del pool'
+$cuadreDesde = (Get-Date).AddMonths(-11).ToString('yyyy-MM')
+node backfill/armar-cuadre-rojos.js --mes=$mes --escribir
+if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el armado del cuadre del mes: queda el blob anterior' }
+node backfill/armar-cuadre-rojos.js --ancla="$dir/bodegas-hoy.json" --saldos="$dir/stock-clientes.json,$dir/stock-retail.json" --escribir
+if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el ancla o los saldos: Stock Sistema mostrara los saldos en raya' }
+node backfill/armar-cuadre-rojos.js --desde=$cuadreDesde --hasta=$mes --consolidar="$dir/cuadre-rojos.json"
+if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el consolidado del cuadre' }
+
+Paso '6/9' 'armando el tablero'
 node scripts/armar-tablero-stock.js `
   --bodegas="$dir/bodegas-hoy.json" `
   --retail="$dir/stock-retail.json" `
@@ -211,7 +235,7 @@ if ($LASTEXITCODE -ne 0) { Muere 'fallo el armado del tablero' }
 #     Por eso va DESPUES y por eso no puede matar la corrida: si falla, el
 #     tablero de detalle ya quedo bien y publicado, que es lo que no se puede
 #     perder. El cockpit se queda con el de ayer y se avisa.
-Paso '6/8' 'armando el cockpit del pool'
+Paso '7/9' 'armando el cockpit del pool'
 # El desglose por bodega de cada socio es una ENTRADA OPCIONAL: es un corte
 # de saldo por ubicacion que entrega TI (ver scripts/importar-oibq.js), no algo
 # que esta corrida calcule. Si el archivo no esta, el cockpit sale igual sin ese
@@ -231,7 +255,7 @@ if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el armado del cockpit: queda el 
 
 # 7 · la memoria. Sin esto no hay con que comparar mañana, y la comparacion
 #     es lo unico que una lectura en vivo de SAP no puede dar.
-Paso '7/8' 'guardando la copia del dia'
+Paso '8/9' 'guardando la copia del dia'
 # planta.json puede no existir: su paso no mata la corrida, asi que la copia
 # tampoco puede. Los otros tres SI tienen que estar — si falta uno, el cierre
 # ya habria muerto antes.
@@ -263,11 +287,12 @@ if ($porDia.Count -gt $DIAS_COPIA) {
 #     mostrando el de ayer. Si el push falla, el dato YA esta calculado: se
 #     avisa y se sale con error para que el Programador lo marque, pero no se
 #     deshace nada.
-Paso '8/8' 'commiteando y empujando'
+Paso '9/9' 'commiteando y empujando'
 # Se commitea solo lo que existe: un git add con una ruta inexistente aborta
 # todo el add, y planta.json puede faltar legitimamente.
 $archivos = @("$dir/stock-retail.json", "$dir/stock-clientes.json", "$dir/bodegas-hoy.json",
-              "$dir/planta.json", "$dir/datos-stock.json", 'stock-flujos-pallets.html',
+              "$dir/planta.json", "$dir/datos-stock.json", "$dir/cuadre-rojos.json",
+              'stock-flujos-pallets.html',
               'cockpit-pool.html', $hist) |
             Where-Object { Test-Path $_ }
 git add -- $archivos

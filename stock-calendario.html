@@ -108,6 +108,8 @@
   .res-item{display:flex;flex-direction:column;gap:2px;}
   .res-lbl{font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px;font-weight:600;}
   .res-val{font-size:18px;font-weight:700;font-family:'JetBrains Mono',monospace;}
+  .res-sub{font-size:10.5px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;letter-spacing:-.2px;}
+  .mrow.mrow-sub{padding:5px 0 5px 18px;border-bottom:none;font-size:12.5px;color:var(--text-secondary);}
 
   .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:7px;}
   .cal-dow{text-align:center;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-muted);padding:4px 0;}
@@ -324,7 +326,7 @@
 
   <div class="resumen" id="resumen">
     <div class="res-item"><span class="res-lbl">Saldo inicial</span><span class="res-val" id="r-ini">—</span></div>
-    <div class="res-item"><span class="res-lbl">Saldo final</span><span class="res-val" id="r-fin" style="color:var(--accent)">—</span></div>
+    <div class="res-item"><span class="res-lbl">Saldo final</span><span class="res-val" id="r-fin" style="color:var(--accent)">—</span><span class="res-sub" id="r-fin-plantas"></span></div>
     <div class="res-item"><span class="res-lbl">Variación mes</span><span class="res-val" id="r-delta">—</span></div>
     <div class="res-item"><span class="res-lbl">Días con dato</span><span class="res-val" id="r-dias">—</span></div>
     <div class="res-item"><span class="res-lbl">Días que cuadran</span><span class="res-val" id="r-cuadre">—</span></div>
@@ -560,6 +562,27 @@ function fetchPlanta(){
 /*  Sólo las del indicador: el cockpit, el tablero y el informe diario
  *  publican ese número, y las referenciales suman 5.468 que no entran. */
 function esDelIndicador(bo){ return !!(bo && bo.indicador); }
+/*  LA PLANTA DE UNA BODEGA: primera palabra del nombre (SANTIAGO INSPECCION
+ *  → SANTIAGO); sin nombre, el prefijo del código (RT13-105 → RT13), que es
+ *  la misma partición. Si no hay ninguno de los dos, lo dice. */
+function plantaDe(bo){
+  var nom=String((bo && bo.nombre) || '').trim();
+  if(nom){ var q=nom.split(/\s+/)[0]; if(q) return q; }
+  var w=String((bo && bo.whs) || '').trim();
+  if(w && w.indexOf('-')>0) return w.split('-')[0];
+  return 'Sin planta';
+}
+function porPlantaEn(j, fecha){
+  var m={};
+  (((j&&j.bodegas)||[])).filter(esDelIndicador).forEach(function(bo){
+    var k=plantaDe(bo); m[k]=(m[k]||0)+saldoBodegaEn(bo, fecha);
+  });
+  return Object.keys(m).map(function(k){ return {planta:k, saldo:m[k]}; })
+                       .sort(function(a,b){ return b.saldo-a.saldo; });
+}
+/* El nombre de la planta sale del dato: va escapado. */
+function escP(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function diaAnteriorISO(x){
   var d=new Date(x+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()-1);
   return d.toISOString().slice(0,10);
@@ -610,7 +633,8 @@ function diaRedtec(j, fechaIso){
     });
   });
   return { saldoInicial:ini, saldoFinal:fin, diferencia:fin-ini,
-           totalEntradas:ent, totalSalida:sal, entradas:ent, salidas:sal };
+           totalEntradas:ent, totalSalida:sal, entradas:ent, salidas:sal,
+           porPlanta: porPlantaEn(j, fechaIso) };
 }
 
 /* fetch de un día (rango desde=hasta=día) */
@@ -847,6 +871,17 @@ function render(){
     document.getElementById('resumen').style.display='flex';
     document.getElementById('r-ini').textContent=nfmt(ini);
     document.getElementById('r-fin').textContent=nfmt(fin);
+    /*  EL REPARTO POR PLANTA del cierre del mes. Va debajo del número y más
+        chico: es el desglose de ese número, no un dato aparte. */
+    var rfp=document.getElementById('r-fin-plantas');
+    if(rfp){
+      var ultimoConSaldo=null;
+      for(var qq=dias.length-1; qq>=0; qq--){ if(diasData[dias[qq]] && diasData[dias[qq]].saldoFinal!==null){ ultimoConSaldo=diasData[dias[qq]]; break; } }
+      var repM=ultimoConSaldo && ultimoConSaldo.porPlanta;
+      rfp.innerHTML = (repM && repM.length>1)
+        ? repM.map(function(x){ return escP(x.planta)+' '+nfmt(x.saldo); }).join(' · ')
+        : '';
+    }
     var delta=(ini===null||fin===null) ? null : (fin-ini);
     var re=document.getElementById('r-delta');
     /*  null>=0 da true en JS y el signo quedaba pegado a la raya. */
@@ -876,6 +911,14 @@ function abrirDia(key){
   html+='<div class="mrow tot"><div class="mico" style="background:var(--accent-dim);color:var(--accent)"><i class="ti ti-flag-check"></i></div>'+
         '<div class="mname">Saldo final</div><div class="mbar-wrap"></div>'+
         '<div class="mval" style="color:var(--accent)">'+nfmt(o.saldoFinal)+'</div></div>';
+  /*  El reparto del día entre plantas, si lo trae (sólo el universo REDTEC). */
+  if(o.porPlanta && o.porPlanta.length>1){
+    html+='<div class="mrow mrow-sub"><div class="mname" style="color:var(--text-muted)">de los cuales</div><div class="mval"></div></div>';
+    o.porPlanta.forEach(function(x){
+      html+='<div class="mrow mrow-sub"><div class="mname">'+escP(x.planta)+'</div>'+
+            '<div class="mval">'+nfmt(x.saldo)+'</div></div>';
+    });
+  }
   // diferencia
   var difCls=o.diferencia>=0?'sign-in':'sign-out';
   html+='<div class="mrow"><div class="mico" style="background:var(--bg-input);color:var(--text-secondary)"><i class="ti ti-equal"></i></div>'+

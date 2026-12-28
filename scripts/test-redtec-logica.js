@@ -32,12 +32,12 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 
-const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'esDelIndicador', 'normRedtec'].map(sacar).join('\n');
+const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec'].map(sacar).join('\n');
 /* normRedtec toca plantaParcial, que en la pagina es global. */
 const ctx = { plantaParcial: false };
 const fab = new Function('ctx', 'var plantaParcial=false;' + fuente +
   '\nreturn { saldoBodegaEn:saldoBodegaEn, diaAnteriorISO:diaAnteriorISO, normRedtec:normRedtec,' +
-  ' esDelIndicador:esDelIndicador, parcial:function(){ return plantaParcial; } };');
+  ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn, parcial:function(){ return plantaParcial; } };');
 const F = fab(ctx);
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
@@ -46,6 +46,7 @@ const B = p.bodegas || [];
 let fallas = 0;
 const mal = (m) => { console.log('  FALLA: ' + m); fallas++; };
 const ok = (m) => console.log('  ok: ' + m);
+const eq = (a, b, m) => (a === b ? ok(m + ' = ' + JSON.stringify(a)) : mal(m + ': da ' + JSON.stringify(a) + ' y deberia dar ' + JSON.stringify(b)));
 const bloque = (ym) => {
   const [y, m] = ym.split('-').map(Number);
   return { label: ym, y: y, m: m - 1, desde: ym + '-01',
@@ -110,6 +111,32 @@ ind === p.indicador ? ok(`el indicador da ${ind}, igual que el declarado`)
                     : mal(`el indicador da ${ind} y el json declara ${p.indicador}`);
 (tot - ind) === p.fueraDelIndicador ? ok(`el referencial da ${tot - ind}, igual que el declarado`)
                                     : mal(`el referencial da ${tot - ind} y el json declara ${p.fueraDelIndicador}`);
+
+console.log('\n2b) El reparto por planta');
+(function () {
+  const firme = p.cierreFirme;
+  const rep = F.porPlantaEn(B, firme);
+  const suma = rep.reduce((a, x) => a + x.saldo, 0);
+  eq(suma, p.indicador, 'el reparto suma exactamente el indicador');
+  rep.length >= 2 ? ok('hay mas de una planta: ' + rep.map(x => x.planta + ' ' + x.saldo).join(' · '))
+                  : mal('el reparto trajo una sola planta');
+  rep.every((x, i) => i === 0 || rep[i - 1].saldo >= x.saldo) ? ok('vienen de mayor a menor') : mal('no vienen ordenadas');
+  rep.some(x => /^RT\d/.test(x.planta)) ? mal('alguna planta quedo con el codigo crudo') : ok('todas con nombre legible');
+  const conRef = B.reduce((a, b) => a + F.saldoBodegaEn(b, firme), 0);
+  suma === conRef ? mal('el reparto incluye las referenciales') : ok('el reparto es solo del indicador');
+  const fila = F.normRedtec(B, { label: 'x', y: 2026, m: 0, desde: '2026-01-01', hasta: firme });
+  Array.isArray(fila.porPlanta) && fila.porPlanta.length
+    ? ok('normRedtec lleva el reparto en la fila') : mal('la fila no trae porPlanta');
+  eq(fila.porPlanta.reduce((a, x) => a + x.saldo, 0), fila.saldoFinal, 'y suma el saldo final de la fila');
+})();
+
+console.log('\n2c) plantaDe no inventa');
+eq(F.plantaDe({ nombre: 'SANTIAGO DISPONIBLE', whs: 'RT13-105' }), 'SANTIAGO', 'con nombre, la primera palabra');
+eq(F.plantaDe({ nombre: '', whs: 'RT07-120' }), 'RT07', 'sin nombre, el prefijo del codigo');
+eq(F.plantaDe({ nombre: '   ', whs: 'RT07-120' }), 'RT07', 'un nombre en blanco no cuenta');
+eq(F.plantaDe({}), 'Sin planta', 'sin nada, lo dice en vez de inventar');
+eq(F.plantaDe(null), 'Sin planta', 'una bodega nula no revienta');
+eq(F.plantaDe({ nombre: 'TALCA PINTURA' }), 'TALCA', 'sin whs pero con nombre');
 
 console.log('\n3) Los bordes de saldoBodegaEn');
 const hueca = B.slice().sort((a, b) => (a.dias || []).length - (b.dias || []).length).find(b => (b.dias || []).length);

@@ -38,6 +38,13 @@ const M = [
   ['derivaDesde incluye el día de la semilla',
    'for (const [dia, v] of porDia) if (dia > al) { n += v; d++; }',
    'for (const [dia, v] of porDia) if (dia >= al) { n += v; d++; }'],
+  ['acepta una semilla anterior a los blobs leidos',
+   "if (al < primero) {", "if (false) {"],
+  ['la guarda compara contra el ultimo mes y no el primero',
+   'const primero = ms[0] + \'-01\';', 'const primero = ms[ms.length-1] + \'-01\';'],
+  ['sin blobs igual encadena',
+   "if (!ms.length) return { ok: false, motivo: 'no se leyó ningún blob: no hay con qué encadenar' };",
+   'if (!ms.length) return { ok: true, motivo: null };'],
   ['una ubicación sin AbsEntry entra igual',
    'if (!u || u.AbsEntry == null) continue;', 'if (!u) continue;'],
 ];

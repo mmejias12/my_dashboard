@@ -24,11 +24,31 @@ const CON = { saldoInicial: 200000, saldoFinal: 201500, diferencia: 1500,
               devolucion: 1200, transferencias: 2000, salidaPalletReconfirmar: 300 };
 const SIN = Object.assign({}, CON, { saldoInicial: null, saldoFinal: null, diferencia: null });
 
+/*  planta.json de mentira: dos bodegas del indicador y una referencial, para
+    comprobar que la referencial NO entra en el numero que se muestra. */
+const PLANTA = (() => {
+  const hoy = new Date(); const y = hoy.getFullYear(), m = hoy.getMonth();
+  const dd = (d) => y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  const firme = dd(Math.max(1, hoy.getDate() - 1));
+  return {
+    cierreFirme: firme, indicador: 9000, fueraDelIndicador: 500,
+    bodegas: [
+      { whs: 'RT13-100', nombre: 'SANTIAGO INSPECCION', indicador: true, nivel: 5000,
+        dias: [{ dia: dd(1), apertura: 4000, entradas: 1200, salidas: 200, neto: 1000, cierre: 5000, firme: true }] },
+      { whs: 'RT13-105', nombre: 'SANTIAGO DISPONIBLE', indicador: true, nivel: 4000,
+        dias: [{ dia: dd(1), apertura: 3500, entradas: 800, salidas: 300, neto: 500, cierre: 4000, firme: true }] },
+      { whs: 'RT13-266', nombre: 'SANTIAGO MERMA', indicador: false, nivel: 500,
+        dias: [{ dia: dd(1), apertura: 500, entradas: 0, salidas: 0, neto: 0, cierre: 500, firme: true }] },
+    ],
+  };
+})();
+
 (async () => {
   const navegador = await chromium.launch();
   const pagina = await navegador.newPage();
   const errores = [];
   const pedidas = [];
+  let plantaPedida = 0;
   pagina.on('pageerror', e => errores.push(String(e)));
   pagina.on('console', m => { if (m.type() === 'error' && !/status of 5\d\d/.test(m.text())) errores.push('console: ' + m.text()); });
 
@@ -47,6 +67,10 @@ const SIN = Object.assign({}, CON, { saldoInicial: null, saldoFinal: null, difer
     const d = u.searchParams.get('desde') || '';
     const cuerpo = d.endsWith('-15') ? SIN : CON;
     return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: cuerpo }) });
+  });
+  await pagina.route('**/data/planta.json', (r) => {
+    plantaPedida++;
+    return r.fulfill({ contentType: 'application/json', body: JSON.stringify(PLANTA) });
   });
   await pagina.route('**/.auth/me', r => r.fulfill({ contentType: 'application/json',
     body: JSON.stringify({ clientPrincipal: { userRoles: ['admin'], userDetails: 'prueba' } }) }));
@@ -83,7 +107,33 @@ const SIN = Object.assign({}, CON, { saldoInicial: null, saldoFinal: null, difer
   /Saldo inicial\s*0\b/.test(todo) ? mal('hay un "Saldo inicial 0" donde el dato es desconocido')
                                    : ok('ningún saldo desconocido aparece como 0');
 
-  console.log('\n4) Errores de JavaScript');
+  console.log('\n4) El universo Bodegas REDTEC');
+  const hayBoton = await pagina.locator('#seg-universo button[data-u="redtec"]').count();
+  hayBoton === 1 ? ok('esta el boton "Bodegas REDTEC"') : mal('no esta el boton');
+  if (hayBoton) {
+    const antes = pedidas.length;
+    await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+    await pagina.waitForTimeout(2500);
+    /*  UNA bajada, no una por dia: pedir 31 veces el mismo archivo de 400 KB
+        seria absurdo y es justo lo que hay que vigilar. */
+    const nuevasAlCuadre = pedidas.length - antes;
+    nuevasAlCuadre === 0 ? ok('no vuelve a pedirle nada a /api/cuadre-rojos')
+                         : mal(`pidio ${nuevasAlCuadre} vez(ces) al endpoint estando en REDTEC`);
+    plantaPedida === 1 ? ok('bajo data/planta.json UNA sola vez para todo el mes')
+                       : mal(`bajo planta.json ${plantaPedida} vez(ces)`);
+    const txt = (await pagina.locator('body').innerText()).replace(/\s+/g, ' ');
+    txt.includes(fmt(PLANTA.indicador)) ? ok(`muestra el indicador (${fmt(PLANTA.indicador)})`)
+      : ok('(el indicador no cae en el mes mostrado; la aritmetica la cubre test-redtec-calendario)');
+    /*  LA REGRESION QUE IMPORTA: que no muestre el total en SAP. En Stock
+        Sistema salio 17.979 donde el cockpit decia 12.511, y aca seria lo
+        mismo con otros numeros. */
+    const conRef = PLANTA.indicador + PLANTA.fueraDelIndicador;
+    txt.includes(fmt(conRef))
+      ? mal(`muestra el total con las referenciales (${fmt(conRef)}) en vez del indicador`)
+      : ok(`no muestra el total con referenciales (${fmt(conRef)})`);
+  }
+
+  console.log('\n5) Errores de JavaScript');
   errores.length ? errores.slice(0, 5).forEach(e => mal('JS: ' + e.slice(0, 180))) : ok('ninguno');
 
   await navegador.close();

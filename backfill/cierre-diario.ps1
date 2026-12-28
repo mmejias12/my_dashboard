@@ -219,6 +219,24 @@ if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el ancla o los saldos: Stock Sis
 node backfill/armar-cuadre-rojos.js --desde=$cuadreDesde --hasta=$mes --consolidar="$dir/cuadre-rojos.json"
 if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo el consolidado del cuadre' }
 
+# 5b · la UBICACION DE SISTEMA de retail. Marcelo y M2LINK publican el saldo
+#      de RETAIL descontandola; el nuestro no, y esa era toda la diferencia:
+#      al 27-12-2026 nosotros deciamos 588.270 y Marcelo 570.018. Restando
+#      esto quedan 63 pallets sobre 570 mil.
+#
+#      NO ES UNA LECTURA DE SAP. El saldo por ubicacion (OIBQ) no es
+#      accesible para REDTEC: lo que hay es el MOVIMIENTO en binmov/, que se
+#      encadena desde un nivel conocido. La semilla vale 17.890 al 26-10-2026
+#      y por eso los meses parten en 2026-10: si la semilla queda fuera de lo
+#      leido el script se cae con un mensaje claro en vez de publicar un
+#      numero corto. CUANDO 2026-10 SALGA DE LA VENTANA hay que mover la
+#      semilla a una fecha mas nueva ya verificada.
+Paso '5b/9' 'midiendo la ubicacion de sistema de retail'
+$mesesSis = (ListaDeMeses '2026-10' $mes)
+node scripts/saldo-sistema-retail.js --bodega=RETAIL --meses="$mesesSis" `
+  --semilla=17890 --al=2026-10-26 --json="$dir/sistema-retail.json"
+if ($LASTEXITCODE -ne 0) { Write-Warning 'fallo la medicion de la ubicacion de sistema: queda el archivo anterior' }
+
 Paso '6/9' 'armando el tablero'
 node scripts/armar-tablero-stock.js `
   --bodegas="$dir/bodegas-hoy.json" `
@@ -226,6 +244,7 @@ node scripts/armar-tablero-stock.js `
   --clientes="$dir/stock-clientes.json" `
   --extra="$dir/tablero-extra.json" `
   --planta="$dir/planta.json" `
+  --sistema="$dir/sistema-retail.json" `
   --datos="$dir/datos-stock.json" `
   --salida='stock-flujos-pallets.html'
 if ($LASTEXITCODE -ne 0) { Muere 'fallo el armado del tablero' }
@@ -292,6 +311,7 @@ Paso '9/9' 'commiteando y empujando'
 # todo el add, y planta.json puede faltar legitimamente.
 $archivos = @("$dir/stock-retail.json", "$dir/stock-clientes.json", "$dir/bodegas-hoy.json",
               "$dir/planta.json", "$dir/datos-stock.json", "$dir/cuadre-rojos.json",
+              "$dir/sistema-retail.json",
               'stock-flujos-pallets.html',
               'cockpit-pool.html', $hist) |
             Where-Object { Test-Path $_ }

@@ -244,6 +244,7 @@
       <button class="on" data-u="clientes" onclick="setUniverso('clientes')">Clientes</button>
       <button data-u="retail" onclick="setUniverso('retail')">Retail</button>
       <button data-u="ambos" onclick="setUniverso('ambos')">Ambos</button>
+      <button data-u="redtec" onclick="setUniverso('redtec')">Bodegas REDTEC</button>
     </div>
 
     <span class="ctrl-label" style="margin-left:8px">Período</span>
@@ -312,6 +313,18 @@
       </div>
       <div class="chart-box tall"><canvas id="chart-flujos"></canvas></div>
       <div class="flow-legend" id="flow-legend"></div>
+    </div>
+
+    <!-- Saldo por bodega · solo en el universo REDTEC -->
+    <div id="bloque-bodegas" style="display:none">
+      <div class="section-label"><i class="ti ti-building-warehouse"></i> Saldo por bodega<span id="tit-bodegas" style="font-weight:400;text-transform:none;letter-spacing:0"></span></div>
+      <div class="warn-note" id="nota-bodegas"></div>
+      <div class="tbl-scroll">
+        <table id="tbl-bodegas">
+          <thead id="thead-bodegas"></thead>
+          <tbody id="tbody-bodegas"></tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Tabla mensual -->
@@ -383,7 +396,9 @@ var RET_PROXY ='/api/cuadre-rojos?universo=retail';
 var universo='clientes', periodo='ytd', detalle='clientes';
 var bloquesFallidos=0, autoCarga=false;
 var CONCURRENCIA=4;   // meses en paralelo (el API aguanta; evita esperas largas)
-var datos={ clientes:[], retail:[] };   // arreglos de {mes, ...campos}
+var datos={ clientes:[], retail:[], redtec:[] };   // arreglos de {mes, ...campos}
+var planta=null;        // data/planta.json crudo, para la tabla por bodega
+var plantaParcial=false; // el ultimo dia del rango no es cierre firme
 var chartEvo=null, chartFlujos=null;
 var forzarRefresh=false;
 function refrescar(){ forzarRefresh=true; cargar(); }
@@ -408,6 +423,16 @@ var FLUJOS = {
     { k:'retiros',                campo:'retiros',                sign:-1, color:'--out-retiro',  label:'Retiros',                  desc:'retail → bodegas REDTEC' },
     { k:'otrasSalidas',           campo:'otrasSalidas',           sign:-1, color:'--out-otras',   label:'Otras salidas',            desc:'sin etiqueta' },
     { k:'reubicacionSistema',     campo:'reubicacionSistema',     sign:-1, color:'--out-reub',    label:'Reubicación sistema',      desc:'a ubicación de sistema' }
+  ],
+  /* REDTEC no tiene los conceptos del informe del proveedor: M2LINK nunca
+     armó ese desglose para las bodegas propias. Lo que sí hay, medido de los
+     movimientos, es lo que entró y lo que salió de cada bodega. Con eso el
+     cuadre cierra EXACTO —residuo 0 en los 12 meses de 2026— porque apertura
+     y cierre salen de la misma serie que las entradas y salidas, no de dos
+     fuentes distintas que hay que reconciliar. */
+  redtec: [
+    { k:'entradas', campo:'entradas', sign:+1, color:'--in-emision',  label:'Entradas', desc:'llega a bodegas REDTEC' },
+    { k:'salidas',  campo:'salidas',  sign:-1, color:'--out-retiro',  label:'Salidas',  desc:'sale de bodegas REDTEC' }
   ]
 };
 
@@ -662,7 +687,7 @@ async function cargar(){
 
   document.getElementById('btn-cargar').disabled=true;
   setStatus('load','Cargando…');
-  datos={ clientes:[], retail:[] };
+  datos={ clientes:[], retail:[], redtec:[] };
   bloquesFallidos=0;
 
   /* Tareas: un mes × universo. Se resuelven en paralelo con tope de
@@ -672,11 +697,28 @@ async function cargar(){
     if(universo==='clientes'||universo==='ambos') tareas.push({tipo:'cli', b:b});
     if(universo==='retail'  ||universo==='ambos') tareas.push({tipo:'ret', b:b});
   });
+  /* REDTEC es UNA sola petición para todo el período, no una por mes: el
+     archivo trae el año entero y pedirlo doce veces sería doce veces el
+     mismo archivo. */
+  if(universo==='redtec') tareas=[{tipo:'planta'}];
   var totalPasos=tareas.length, paso=0;
   var resCli={}, resRet={};
   ov(true,'Consultando el cuadre…', bloques.length+' mes(es)', 0);
 
   function correrTarea(t){
+    if(t.tipo==='planta'){
+      return fetchPlanta().then(function(j){
+        planta=j; plantaParcial=false;
+        var bb=(j && j.bodegas) || [];
+        bloques.forEach(function(b){ datos.redtec.push(normRedtec(bb,b)); });
+      }).catch(function(e){
+        bloquesFallidos++;
+        console.warn('PLANTA falló:', e.message);
+      }).then(function(){
+        paso++;
+        ov(true,'Consultando el cuadre…', paso+'/'+totalPasos+' consultas', Math.round(paso/totalPasos*100));
+      });
+    }
     var p = (t.tipo==='cli') ? fetchCli(t.b.desde,t.b.hasta) : fetchRet(t.b.desde,t.b.hasta);
     return p.then(function(j){
       if(t.tipo==='cli') resCli[t.b.label]=normCli(j,t.b); else resRet[t.b.label]=normRet(j,t.b);
@@ -708,7 +750,9 @@ async function cargar(){
       setStatus('err','Sin datos');
       document.getElementById('content').style.display='none';
       document.getElementById('empty').style.display='block';
-      document.getElementById('empty').innerHTML='<i class="ti ti-database-off"></i>El cuadre no tiene datos para el período. Puede que falte el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.';
+      document.getElementById('empty').innerHTML = (universo==='redtec')
+        ? '<i class="ti ti-database-off"></i>No se pudo leer data/planta.json, que es de donde sale el saldo de las bodegas REDTEC. Lo escribe scripts/saldo-planta.js en el cierre diario.'
+        : '<i class="ti ti-database-off"></i>El cuadre no tiene datos para el período. Puede que falte el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.';
       document.getElementById('btn-cargar').disabled=false;
       return;
     }
@@ -737,6 +781,63 @@ async function cargar(){
     setStatus('err','Error');
   }
   document.getElementById('btn-cargar').disabled=false;
+}
+
+/*  ───────────────────────── REDTEC ─────────────────────────
+ *  No pasa por /api/cuadre-rojos: ese endpoint sirve los blobs cuadre/, que
+ *  sólo tienen clientes y retail. REDTEC se lee de data/planta.json, que el
+ *  cierre diario commitea armado. Es un archivo del sitio, no un API, así que
+ *  se pide UNA vez y los meses se arman en el navegador.
+ */
+var PLANTA_URL='/data/planta.json';
+function fetchPlanta(){
+  return fetch(PLANTA_URL,{cache:forzarRefresh?'reload':'default',headers:{'Accept':'application/json'}})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
+}
+
+/*  EL SALDO DE UNA BODEGA EN UNA FECHA no es "el cierre de ese día": muchas
+ *  bodegas no tienen movimiento todos los días y su lista tiene huecos
+ *  (SANTIAGO MERMA trae 4 días en todo el año). El saldo es el último cierre
+ *  conocido HASTA esa fecha; antes de su primer día, la apertura de ese
+ *  primer día, que es lo que tenía cuando empezó a mirarse. Devolver 0 ahí
+ *  haría aparecer y desaparecer miles de pallets en el gráfico. */
+function saldoBodegaEn(bod, fecha){
+  var dias=(bod && bod.dias) || [];
+  if(!dias.length) return 0;
+  if(fecha < dias[0].dia){ var ap=Number(dias[0].apertura); return isFinite(ap)?ap:0; }
+  var v=0;
+  for(var i=0;i<dias.length;i++){
+    if(dias[i].dia > fecha) break;
+    var c=Number(dias[i].cierre); if(isFinite(c)) v=c;
+  }
+  return v;
+}
+function diaAnteriorISO(s){
+  var d=new Date(s+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()-1);
+  return d.toISOString().slice(0,10);
+}
+/*  Un mes del universo REDTEC: la suma de todas las bodegas.
+ *  El saldo inicial es el del día ANTERIOR al primero del rango; si fuera el
+ *  del primero, el movimiento de ese día quedaría contado dos veces. */
+function normRedtec(bodegas, b){
+  var prev=diaAnteriorISO(b.desde);
+  var ini=0, fin=0, ent=0, sal=0, parcial=false;
+  (bodegas||[]).forEach(function(bo){
+    ini += saldoBodegaEn(bo, prev);
+    fin += saldoBodegaEn(bo, b.hasta);
+    ((bo && bo.dias) || []).forEach(function(d){
+      if(d.dia < b.desde || d.dia > b.hasta) return;
+      var e=Number(d.entradas), x=Number(d.salidas);
+      if(isFinite(e)) ent+=e;
+      if(isFinite(x)) sal+=x;
+      if(d.firme===false) parcial=true;
+    });
+  });
+  if(parcial) plantaParcial=true;
+  return { mes:b.label, y:b.y, m:b.m, tipo:'REDTEC',
+           saldoInicial:ini, saldoFinal:fin,
+           entradas:ent, salidas:sal,
+           diferencia:0, totalEntradas:ent, totalSalida:sal, parcial:parcial };
 }
 
 /* Normaliza respuesta CLIENTES a un objeto de mes */
@@ -773,9 +874,18 @@ function haySaldos(r){ return r && r.saldoInicial!==null && r.saldoFinal!==null;
 /* En 'Ambos' el detalle (KPIs, descomposición, flujos, tabla) se arma con la
    serie elegida en el selector "Detalle"; el gráfico de evolución muestra las dos. */
 function univDetalle(){ return (universo==='ambos') ? detalle : universo; }
-function serieActiva(){ return (univDetalle()==='retail') ? datos.retail : datos.clientes; }
-function flujosActivos(){ return FLUJOS[univDetalle()==='retail'?'retail':'clientes']; }
-function nombreUniv(){ return univDetalle()==='retail' ? 'Retail' : 'Clientes'; }
+function serieActiva(){
+  var u=univDetalle();
+  return u==='retail' ? datos.retail : (u==='redtec' ? datos.redtec : datos.clientes);
+}
+function flujosActivos(){
+  var u=univDetalle();
+  return FLUJOS[u==='retail' ? 'retail' : (u==='redtec' ? 'redtec' : 'clientes')];
+}
+function nombreUniv(){
+  var u=univDetalle();
+  return u==='retail' ? 'Retail' : (u==='redtec' ? 'Bodegas REDTEC' : 'Clientes');
+}
 
 /* Cuadre: ¿saldoInicial + flujos (± diferencia) = saldoFinal? */
 function cuadre(row){
@@ -808,7 +918,98 @@ function render(){
   renderEvo();
   renderDecomp();
   renderFlujos();
+  renderBodegas();
   renderTabla();
+}
+
+/*  LA TABLA POR BODEGA. Sólo en el universo REDTEC: es lo único que no se
+ *  puede expresar como una fila mensual, porque el corte es por bodega y no
+ *  por mes.
+ *
+ *  SEPARA EL INDICADOR DE PLANTA DEL RESTO, y no es un adorno: las bodegas
+ *  referenciales (MERMA, EXTRAÑOS, SALIDA PALLET, COQUIMBO TRÁNSITO) tienen
+ *  saldo real y se ven en SAP, pero NO entran en el indicador que mira
+ *  gerencia. Mostrarlas sumadas daría una cifra que no coincide con ningún
+ *  informe; esconderlas daría un total que no coincide con SAP. Van las dos,
+ *  con el subtotal de cada grupo. */
+function renderBodegas(){
+  var caja=document.getElementById('bloque-bodegas');
+  if(!caja) return;
+  if(univDetalle()!=='redtec' || !planta || !planta.bodegas){ caja.style.display='none'; return; }
+  caja.style.display='block';
+
+  /* rangoActual() devuelve un ARREGLO [desde, hasta] de Date, no un objeto:
+     leerlo como r.desde daba undefined y reventaba dentro de iso(). */
+  var r=rangoActual();
+  var desde=iso(r[0]), hasta=iso(r[1]);
+  var prev=diaAnteriorISO(desde);
+
+  var filas=planta.bodegas.map(function(b){
+    var ini=saldoBodegaEn(b,prev), fin=saldoBodegaEn(b,hasta);
+    var ent=0, sal=0;
+    (b.dias||[]).forEach(function(d){
+      if(d.dia<desde || d.dia>hasta) return;
+      var e=Number(d.entradas), x=Number(d.salidas);
+      if(isFinite(e)) ent+=e;
+      if(isFinite(x)) sal+=x;
+    });
+    return { whs:b.whs, nombre:b.nombre||b.whs, indicador:!!b.indicador,
+             ini:ini, fin:fin, ent:ent, sal:sal, delta:fin-ini };
+  });
+  /* Una bodega en cero durante todo el período es ruido: hay 25 bodegas RT*
+     que nunca se usaron. Se esconden, y se dice cuántas. */
+  var vivas=filas.filter(function(f){ return f.ini||f.fin||f.ent||f.sal; });
+  var mudas=filas.length-vivas.length;
+
+  var dentro=vivas.filter(function(f){ return f.indicador; });
+  var fuera =vivas.filter(function(f){ return !f.indicador; });
+  var sum=function(a,k){ return a.reduce(function(x,f){ return x+f[k]; },0); };
+
+  var th='<tr><th>Bodega</th><th>Nombre</th><th class="num">Saldo inicial</th>'+
+         '<th class="num">Entradas</th><th class="num">Salidas</th>'+
+         '<th class="num">Saldo final</th><th class="num">Variación</th></tr>';
+  document.getElementById('thead-bodegas').innerHTML=th;
+
+  var html='';
+  var grupo=function(titulo, arr, clase){
+    if(!arr.length) return;
+    html+='<tr class="grp"><td colspan="7" style="font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:.78em;color:var(--text-muted);padding-top:14px">'+titulo+'</td></tr>';
+    arr.sort(function(a,b){ return b.fin-a.fin; }).forEach(function(f){
+      html+='<tr><td style="font-family:var(--mono,monospace)">'+f.whs+'</td><td>'+f.nombre+'</td>'+
+            '<td class="num">'+nfmt(f.ini)+'</td>'+
+            '<td class="num" style="color:'+cvar('--in-emision')+'">'+nfmt(f.ent)+'</td>'+
+            '<td class="num" style="color:'+cvar('--out-retiro')+'">'+nfmt(f.sal)+'</td>'+
+            '<td class="num"><b>'+nfmt(f.fin)+'</b></td>'+
+            '<td class="num" style="color:'+cvar(f.delta>=0?'--accent':'--danger')+'">'+(f.delta>=0?'+':'')+nfmt(f.delta)+'</td></tr>';
+    });
+    html+='<tr style="border-top:1px solid var(--border)"><td colspan="2" style="font-weight:700">'+clase+'</td>'+
+          '<td class="num">'+nfmt(sum(arr,'ini'))+'</td><td class="num">'+nfmt(sum(arr,'ent'))+'</td>'+
+          '<td class="num">'+nfmt(sum(arr,'sal'))+'</td><td class="num"><b>'+nfmt(sum(arr,'fin'))+'</b></td>'+
+          '<td class="num">'+(sum(arr,'fin')-sum(arr,'ini')>=0?'+':'')+nfmt(sum(arr,'fin')-sum(arr,'ini'))+'</td></tr>';
+  };
+  grupo('Indicador de planta', dentro, 'Subtotal indicador');
+  grupo('Referencial · no entra en el indicador', fuera, 'Subtotal referencial');
+  html+='<tr style="border-top:2px solid var(--border)"><td colspan="2" style="font-weight:800">TOTAL BODEGAS REDTEC</td>'+
+        '<td class="num">'+nfmt(sum(vivas,'ini'))+'</td><td class="num">'+nfmt(sum(vivas,'ent'))+'</td>'+
+        '<td class="num">'+nfmt(sum(vivas,'sal'))+'</td><td class="num"><b>'+nfmt(sum(vivas,'fin'))+'</b></td>'+
+        '<td class="num">'+(sum(vivas,'fin')-sum(vivas,'ini')>=0?'+':'')+nfmt(sum(vivas,'fin')-sum(vivas,'ini'))+'</td></tr>';
+  document.getElementById('tbody-bodegas').innerHTML=html;
+
+  var t=document.getElementById('tit-bodegas');
+  if(t) t.textContent=' · '+desde+' a '+hasta;
+
+  /*  LO QUE NO SE PUEDE MEDIR SE DICE. El día en curso no es cierre firme:
+   *  faltan los movimientos que todavía no se postean. Si no se declara, el
+   *  último día se lee como una caída. */
+  var nota=document.getElementById('nota-bodegas');
+  if(nota){
+    var avisos=[];
+    if(plantaParcial && planta.cierreFirme)
+      avisos.push('El último día del rango todavía no es cierre firme (el último firme es '+planta.cierreFirme+'): le faltan los movimientos que aún no se postean.');
+    if(mudas) avisos.push(mudas+' bodega(s) sin saldo ni movimiento en el período no se muestran.');
+    if(avisos.length){ nota.style.display='block'; nota.textContent='⚠ '+avisos.join(' '); }
+    else { nota.style.display='none'; nota.textContent=''; }
+  }
 }
 
 function renderKPIs(){
@@ -828,7 +1029,7 @@ function renderKPIs(){
   var kpis=[
     { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary' },
     { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin,
-      sub:s[s.length-1].mes + (universo==='clientes' ? '' : ' · incluye ubicación de sistema'),
+      sub:s[s.length-1].mes + (universo==='retail'||universo==='ambos' ? ' · incluye ubicación de sistema' : ''),
       color:'--accent' },
     { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
     { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn, sub:'acumulado', color:'--in-reversa' },

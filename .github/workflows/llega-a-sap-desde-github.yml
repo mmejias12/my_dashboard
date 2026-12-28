@@ -69,13 +69,20 @@ jobs:
       # ${{ }} suelto en un `run` es inyeccion de comandos, y aca el valor lo
       # escribe una persona a mano al disparar.
       # EN LAS CORRIDAS PROGRAMADAS NO HAY INPUTS: un cron no los trae. Por eso
+      # ACEPTA LAS DOS FUENTES A PROPOSITO. Lo correcto es la VARIABLE: un
+      # nombre de host no es una credencial y conviene poder leerlo sin pedir
+      # permisos. Pero variables y secrets viven en la misma pagina en
+      # pestanas distintas y equivocarse es facil, y un rojo por una variable
+      # mal puesta se lee igual que un rojo porque volvio el filtro, que es
+      # justo lo que se esta midiendo. OJO: puesto como secret, GitHub tapa
+      # el host en el log (sale ***) y no se puede revisar a donde apunto.
       # el host cae a la variable de repositorio SAP_HOST_SONDA si existe, y
       # el puerto a 50000. Es una VARIABLE, no un secret: un nombre de host no
       # es una credencial, y asi la sonda no toca secretos de ningun tipo.
       # Settings -> Secrets and variables -> Actions -> Variables -> New.
       - name: De donde sale esta corrida
         env:
-          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA }}'
+          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA || secrets.SAP_HOST_SONDA }}'
           PUERTO: '${{ inputs.puerto || ''50000'' }}'
         run: |
           echo "IP de salida de este runner: $(curl -s --max-time 10 https://api.ipify.org || echo '(no se pudo averiguar)')"
@@ -83,18 +90,19 @@ jobs:
 
       - name: 0) ¿Hay host que sondear?
         env:
-          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA }}'
+          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA || secrets.SAP_HOST_SONDA }}'
         run: |
           if [ -z "$HOST" ]; then
             echo "::error::No hay host. En una corrida programada sale de la variable"
-            echo "::error::SAP_HOST_SONDA (Settings -> Secrets and variables -> Actions ->"
+            echo "::error::SAP_HOST_SONDA, en Variables o en Secrets (Settings ->"
+            echo "::error::Secrets and variables -> Actions ->"
             echo "::error::Variables). Sin ella el cron no tiene a donde apuntar."
             exit 1
           fi
 
       - name: 1) ¿El DNS resuelve?
         env:
-          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA }}'
+          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA || secrets.SAP_HOST_SONDA }}'
         run: |
           if getent hosts "$HOST"; then
             echo "DNS ok."
@@ -108,7 +116,7 @@ jobs:
       # Son dos diagnosticos distintos y por eso se mide el TIEMPO.
       - name: 2) ¿Se abre el socket?
         env:
-          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA }}'
+          HOST: '${{ inputs.host || vars.SAP_HOST_SONDA || secrets.SAP_HOST_SONDA }}'
           PUERTO: '${{ inputs.puerto || ''50000'' }}'
         run: |
           set +e

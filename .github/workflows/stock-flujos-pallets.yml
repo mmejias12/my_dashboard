@@ -29,11 +29,17 @@ name: Stock y Flujos de pallets
 #   hizo login contra ESE MISMO host y puerto en 1,6 s. Conclusion: filtro por
 #   IP. Las de Azure estan permitidas, las de GitHub no.
 #
-# EL BLOQUE 'schedule' SIGUE COMENTADO, pero ya no por el filtro: ahora es por
-# el orden de los pasos. Antes de encenderlo hay que (1) ver varios dias de
-# sonda en verde, (2) correr ESTE workflow a mano y comparar su salida con la
-# del .ps1 del mismo dia, y (3) recien ahi apagar la tarea de Windows. Encender
-# los dos a la vez es pedir dos commits del mismo cierre pisandose.
+# EL SCHEDULE ESTA ENCENDIDO DESDE EL 28-12-2026, y se encendio con la prueba
+# hecha, no de confianza: ese dia este mismo workflow corrio entero a mano y
+# quedo verde en 12m 3s. El paso 0, que hace LOGIN REAL contra el Service
+# Layer, paso en 3 s. La extraccion se llevo 11m 28s y todo lo demas menos de
+# 30 s, asi que contra el timeout de 30 min sobra holgura.
+#
+# Y el resultado se contrasto contra el cierre a mano del dia anterior: el
+# pool total dio IDENTICO (819.609) y el reparto entre bodegas movio suma
+# cero. Eso es lo que tiene que pasar en un pool cerrado —los pallets cambian
+# de bodega, no aparecen ni desaparecen— y es la prueba de que el runner lee
+# el mismo universo que lee la maquina de REDTEC.
 #
 # HOY NO HAY NINGUNA AUTOMATIZACION, y conviene decirlo sin rodeos porque es
 # el motivo entero de este archivo. El cierre diario es backfill/
@@ -45,10 +51,20 @@ name: Stock y Flujos de pallets
 # fiestas. Mover esto a la nube no es ganar velocidad: es dejar de depender de
 # que una persona este frente a un computador encendido.
 #
-# ESTE WORKFLOW SE DEJA, a mano, por dos razones: sirve de prueba para el dia
-# en que se abra el acceso —una corrida y se sabe—, y documenta la cadena
-# completa en un solo archivo. Si alguna vez pasa en verde, se descomenta el
-# schedule y el cierre se muda de vuelta aca.
+# LO QUE HAY QUE VIGILAR AHORA, que es distinto de lo que habia que vigilar
+# antes: que el cron EFECTIVAMENTE dispare. En este mismo repositorio, el
+# schedule de .github/workflows/llega-a-sap-desde-github.yml quedo bien
+# formado en main y no disparo ni una vez en cuatro ventanas seguidas,
+# mientras otros programados del repo corrian puntuales. No se sabe por que.
+# Asi que al dia siguiente de encender esto hay que confirmar que existe el
+# data/historico/<fecha>-bodegas-hoy.json del dia; si no esta, el cron no
+# arranco y el cierre hay que correrlo a mano mientras se resuelve.
+#
+# El .ps1 sigue sirviendo y no se borra: es el respaldo para el dia que este
+# workflow falle, y la referencia contra la cual scripts/
+# test-cierre-equivalente.js verifica que los dos caminos hagan lo mismo.
+# Pero NO conviene correr los dos el mismo dia: serian dos commits del mismo
+# cierre pisandose.
 #
 # LAS SALIDAS, SI SE QUIERE MOVER A LA NUBE: un runner self-hosted dentro de
 # REDTEC; pedirle al admin de SAP que habilite las IPs del runner (son muchas
@@ -67,14 +83,22 @@ name: Stock y Flujos de pallets
 on:
   workflow_dispatch:
 
-  # Descomentar recien despues de que una corrida manual termine en verde.
+  # TODOS LOS DIAS, domingos incluidos. El cierre solo lee de SAP y publica:
+  # un domingo sin movimiento da un commit vacio y el paso 5 no commitea nada.
+  # Barato, y evita el lunes con el dato del viernes.
   #
   # El minuto impar y el horario adelantado NO son capricho: esta medido en
   # este mismo repo que Actions encola y descarta cuando esta congestionado, y
-  # que los minutos redondos son los peores. Declarado 05:17 de Chile para que
-  # el atraso tipico de 1 a 3 horas lo deje igual antes de la reunion.
-  # schedule:
-  #   - cron: '17 8 * * 1-6'
+  # que los minutos redondos son los peores.
+  #
+  # OJO, EL CRON ES SIEMPRE UTC y Chile cambia de huso dos veces al año:
+  # 08:17 UTC son las 05:17 en Chile de septiembre a abril, y las 04:17 el
+  # resto del año. Las dos horas sirven —lo que importa es que este listo
+  # antes de que alguien abra el tablero— asi que no hay que tocar nada en el
+  # cambio de hora. Se deja dicho para que nadie lo "corrija" pensando que se
+  # desconfiguro.
+  schedule:
+    - cron: '17 8 * * *'
 
 concurrency:
   group: stock-flujos-pallets

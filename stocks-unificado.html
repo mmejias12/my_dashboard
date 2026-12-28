@@ -153,6 +153,12 @@
   /* El (i) tiene que verse CONSULTABLE: sin esto es un adorno que nadie toca.
      cursor:help y el realce al pasar por encima son la única pista de que ahí
      hay una explicación. tabindex lo hace alcanzable con el teclado. */
+  /* El reparto por planta va SANGRADO y más tenue: son partes del total de
+     arriba, no renglones nuevos del cuadre. */
+  .decomp-sub-rotulo { font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);padding:10px 0 2px 46px; }
+  .decomp-row.decomp-sub { padding-left:34px;opacity:.9; }
+  .decomp-row.decomp-sub .decomp-val { font-weight:600; }
+  .decomp-ico-sub { background:var(--bg-3,rgba(255,255,255,.04));color:var(--text-muted); }
   .kpi-i { cursor:help;opacity:.55;font-size:13px;transition:opacity .15s,color .15s; }
   .kpi-i:hover, .kpi-i:focus { opacity:1;color:var(--accent);outline:none; }
   .kpi-val { font-size:26px;font-weight:700;font-family:'JetBrains Mono',monospace;margin-top:6px;letter-spacing:-.5px; }
@@ -468,6 +474,9 @@ function bloquesMensuales(desde, hasta){
 }
 
 function nfmt(n){ if(n===null||n===undefined||isNaN(n))return '—'; return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
+/* El nombre de la planta sale del dato, no de una constante: va escapado. */
+function esc1(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function cvar(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
 /* ---------- Fetch ---------- */
@@ -831,6 +840,28 @@ function diaAnteriorISO(s){
  *  Siguen a la vista en la tabla de abajo, con su subtotal aparte. */
 function esDelIndicador(bo){ return !!(bo && bo.indicador); }
 
+/*  LA PLANTA DE UNA BODEGA. Primera palabra del nombre (SANTIAGO INSPECCION
+ *  → SANTIAGO); si no tiene nombre, el prefijo del código (RT13-105 → RT13),
+ *  que es la misma partición pero menos legible. Nunca se inventa: si no hay
+ *  ni nombre ni código, va a "Sin planta" y se ve en pantalla. */
+function plantaDe(bo){
+  var nom=String((bo && bo.nombre) || '').trim();
+  if(nom){ var p=nom.split(/\s+/)[0]; if(p) return p; }
+  var w=String((bo && bo.whs) || '').trim();
+  if(w && w.indexOf('-')>0) return w.split('-')[0];
+  return 'Sin planta';
+}
+/*  El reparto del saldo de una fecha entre las plantas, de mayor a menor. */
+function porPlantaEn(bodegas, fecha){
+  var m={};
+  (bodegas||[]).filter(esDelIndicador).forEach(function(bo){
+    var k=plantaDe(bo);
+    m[k]=(m[k]||0)+saldoBodegaEn(bo, fecha);
+  });
+  return Object.keys(m).map(function(k){ return {planta:k, saldo:m[k]}; })
+                       .sort(function(a,b){ return b.saldo-a.saldo; });
+}
+
 function normRedtec(bodegas, b){
   var prev=diaAnteriorISO(b.desde);
   var ini=0, fin=0, ent=0, sal=0, parcial=false, fuera=0;
@@ -851,6 +882,8 @@ function normRedtec(bodegas, b){
   return { mes:b.label, y:b.y, m:b.m, tipo:'REDTEC',
            saldoInicial:ini, saldoFinal:fin,
            entradas:ent, salidas:sal, referencial:fuera,
+           /* el reparto del CIERRE del mes, para la descomposición */
+           porPlanta: porPlantaEn(bodegas, b.hasta),
            diferencia:0, totalEntradas:ent, totalSalida:sal, parcial:parcial };
 }
 
@@ -1100,12 +1133,9 @@ function renderEvo(){
   /* La librería llegó (quizá tarde): se saca el aviso y vuelve el canvas. */
   var avLib=cv&&document.getElementById(cv.id+'-aviso-libreria');
   if(avLib){ avLib.remove(); cv.style.display=''; }
-  /*  Se pregunta por lo que se va a DIBUJAR, no por una lista escrita a mano:
-      en 'ambos' son clientes y retail, y en cualquier otro universo es ese. */
-  var aGraficar = (universo==='ambos') ? ['clientes','retail'] : [universo];
-  var hayAlgunSaldo=aGraficar.some(function(u){
+  var hayAlgunSaldo=['clientes','retail'].some(function(u){
     return (datos[u]||[]).some(function(r){ return r.saldoFinal!==null && r.saldoFinal!==undefined; }); });
-  if(!avisoSaldos(cv, hayAlgunSaldo, universo)) return;
+  if(!avisoSaldos(cv, hayAlgunSaldo)) return;
   var ctx=cv.getContext('2d');
   if(chartEvo) chartEvo.destroy();
 
@@ -1126,9 +1156,6 @@ function renderEvo(){
   } else if(universo==='retail'){
     pack(datos.retail,'Retail',cvar('--out-retiro'));
     document.getElementById('evo-hint').textContent='saldo final por mes · retail';
-  } else if(universo==='redtec'){
-    pack(datos.redtec,'Bodegas REDTEC',cvar('--in-emision'));
-    document.getElementById('evo-hint').textContent='saldo final por mes · indicador de planta';
   } else {
     pack(datos.clientes,'Clientes',cvar('--accent'));
     document.getElementById('evo-hint').textContent='saldo final por mes · clientes';
@@ -1161,6 +1188,21 @@ function renderDecomp(){
     '<div class="decomp-ico" style="background:var(--accent-dim);color:var(--accent)"><i class="ti ti-flag-check"></i></div>'+
     '<div class="decomp-name">Saldo final<small>'+s[s.length-1].mes+'</small></div>'+
     '<div class="decomp-val" style="color:var(--accent)">'+nfmt(fin)+'</div></div>';
+
+  /*  EL REPARTO POR PLANTA, debajo del total y sangrado: son las PARTES de
+      ese número, no renglones nuevos del cuadre. Sin la sangría y el rótulo
+      alguien los suma al saldo final y le da el doble. */
+  var rep=s[s.length-1].porPlanta;
+  if(rep && rep.length>1){
+    html+='<div class="decomp-sub-rotulo">de los cuales</div>';
+    rep.forEach(function(x){
+      var pct=fin ? Math.round(x.saldo/fin*1000)/10 : 0;
+      html+='<div class="decomp-row decomp-sub">'+
+        '<div class="decomp-ico decomp-ico-sub"><i class="ti ti-building-factory-2"></i></div>'+
+        '<div class="decomp-name">'+esc1(x.planta)+'<small>'+(fin?pct+'% del cierre':'')+'</small></div>'+
+        '<div class="decomp-val">'+nfmt(x.saldo)+'</div></div>';
+    });
+  }
   document.getElementById('decomp').innerHTML=html;
 }
 function decRow(ico,name,desc,val,colVar,pct,signCls,sign){
@@ -1288,24 +1330,19 @@ document.addEventListener('click', function(e){
 /*  Pone o quita el aviso de "sin saldos" sobre un canvas SIN sacarlo del
  *  DOM, para que el gráfico vuelva solo cuando los saldos aparezcan.
  *  Devuelve true si se puede dibujar. */
-/*  El aviso tiene que nombrar el archivo QUE DE VERDAD FALTA. REDTEC no sale
- *  de los blobs del cuadre ni del ancla: sale de data/planta.json. Mandar a
- *  revisar cuadre/ancla.json cuando el universo es REDTEC es mandar a buscar
- *  donde no es, y se pierde media tarde. */
-function avisoSaldos(cv, hay, u){
+function avisoSaldos(cv, hay){
   if(!cv) return false;
   var id=cv.id+'-aviso-saldos';
   var v=document.getElementById(id);
   if(hay){ if(v) v.remove(); cv.style.display=''; return true; }
   cv.style.display='none';
-  var porque = (u==='redtec')
-    ? 'la serie de planta no cubre el período. La escribe scripts/saldo-planta.js en el cierre diario (data/planta.json).'
-    : 'falta el ancla (cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.';
-  if(v) v.remove();
-  v=document.createElement('div'); v.id=id; v.className='empty';
-  v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: ' + porque +
-    '<br>Los flujos y la tabla de abajo sí son válidos.';
-  cv.parentNode.insertBefore(v, cv);
+  if(!v){
+    v=document.createElement('div'); v.id=id; v.className='empty';
+    v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: falta el ancla ' +
+      '(cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.' +
+      '<br>Los flujos y la tabla de abajo sí son válidos.';
+    cv.parentNode.insertBefore(v, cv);
+  }
   return false;
 }
 

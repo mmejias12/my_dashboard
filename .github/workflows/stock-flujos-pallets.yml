@@ -149,6 +149,7 @@ jobs:
             backfill/sonda-cuadre-rojos.js \
             scripts/saldo-pool.js \
             scripts/saldo-planta.js \
+            scripts/saldo-sistema-retail.js \
             scripts/armar-cockpit-pool.js \
             scripts/comparar-cierres.js \
             scripts/armar-tablero-stock.js \
@@ -175,7 +176,7 @@ jobs:
               process.exit(1);
             }
           ' || exit 1
-          echo "Los 18 archivos estan y backfill-sap.js exporta lo que hace falta."
+          echo "Los 19 archivos estan y backfill-sap.js exporta lo que hace falta."
 
       # PASO 0 · ¿llegamos a SAP desde aca? Es la pregunta que decide todo lo
       # demas, asi que se responde primero y sola. La sonda SOLO LEE.
@@ -313,6 +314,37 @@ jobs:
             || echo "::warning::fallo el consolidado del cuadre"
           exit 0
 
+      # 3d-bis · la UBICACION DE SISTEMA de retail. Marcelo y M2LINK publican
+      #      el saldo de RETAIL descontandola; el nuestro no, y esa era toda
+      #      la diferencia: al 27-12-2026 nosotros deciamos 588.270 y Marcelo
+      #      570.018. Restando esto quedan 63 pallets sobre 570 mil.
+      #
+      #      NO ES UNA LECTURA DE SAP. El saldo por ubicacion (OIBQ) no es
+      #      accesible para REDTEC: lo que hay es el MOVIMIENTO en binmov/,
+      #      que se encadena desde un nivel conocido. La semilla vale 17.890
+      #      al 26-10-2026 y por eso los meses parten en 2026-10; si la
+      #      semilla queda fuera de lo leido el script se cae con un mensaje
+      #      claro en vez de publicar un numero corto. CUANDO 2026-10 SALGA
+      #      de la ventana hay que mover la semilla a una fecha ya verificada.
+      - name: 3d-bis) Ubicacion de sistema de retail
+        env:
+          MES: ${{ steps.f.outputs.mes }}
+        run: |
+          set -uo pipefail
+          lista=""
+          a=2026; m=10
+          while :; do
+            mm=$(printf '%02d' "$m")
+            [ "$a-$mm" \> "$MES" ] && break
+            lista="${lista:+$lista,}$a-$mm"
+            [ "$a-$mm" = "$MES" ] && break
+            m=$((m+1)); [ "$m" -gt 12 ] && { m=1; a=$((a+1)); }
+          done
+          node scripts/saldo-sistema-retail.js --bodega=RETAIL --meses="$lista" \
+            --semilla=17890 --al=2026-10-26 --json=data/sistema-retail.json \
+            || echo "::warning::fallo la medicion de la ubicacion de sistema: queda el archivo anterior"
+          exit 0
+
       # 3e · el tablero. Se arma aca, en el runner, y se commitea armado: la
       # pagina que abre gerencia es un archivo estatico que no depende de nada
       # en tiempo de lectura. Si este paso falla, el tablero queda con el dato
@@ -325,6 +357,7 @@ jobs:
             --clientes=data/stock-clientes.json \
             --extra=data/tablero-extra.json \
             --planta=data/planta.json \
+            --sistema=data/sistema-retail.json \
             --datos=data/datos-stock.json \
             --salida=stock-flujos-pallets.html
 
@@ -392,6 +425,7 @@ jobs:
           # aborta TODO el add, y planta.json puede faltar legitimamente.
           for f in data/stock-retail.json data/stock-clientes.json data/bodegas-hoy.json \
                    data/planta.json data/datos-stock.json data/cuadre-rojos.json \
+                   data/sistema-retail.json \
                    stock-flujos-pallets.html cockpit-pool.html data/historico ; do
             [ -e "$f" ] && git add -- "$f"
           done

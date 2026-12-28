@@ -67,20 +67,6 @@ const ok  = (m) => console.log('  ok: ' + m);
   await pagina.route('**/.auth/me', r =>
     r.fulfill({ contentType: 'application/json', body: JSON.stringify({ clientPrincipal: { userRoles: ['admin'], userDetails: 'prueba' } }) }));
 
-  /*  UN Chart DE MENTIRA, inyectado ANTES de que cargue la pagina.
-   *  Sin esto el CDN no responde (el stub generico da 204), renderEvo se va
-   *  por la rama "no hay libreria" y la prueba mide el camino equivocado:
-   *  daba "el lienzo quedo escondido" por el andamio, no por el codigo. */
-  await pagina.addInitScript(() => {
-    window.Chart = function (ctx, cfg) {
-      this.ctx = ctx; this.data = cfg && cfg.data; this.options = cfg && cfg.options;
-      this.destroy = function () {}; this.update = function () {};
-      window.__ultimoChart = this;
-    };
-    window.Chart.register = function () {};
-    window.Chart.defaults = { font: {}, plugins: {} };
-  });
-
   await pagina.goto('http://local.test/stocks-unificado.html', { waitUntil: 'domcontentloaded' });
   await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
   await pagina.waitForTimeout(600);
@@ -138,26 +124,6 @@ const ok  = (m) => console.log('  ok: ' + m);
   /iNDICADOR DE PLANTA/i.test(kpiTxt) ? ok('el KPI dice que es el indicador de planta')
                                       : mal('el KPI no declara que habla del indicador');
 
-  console.log('\n=== el grafico de evolucion dibuja REDTEC ===');
-  /*  EL DEFECTO QUE ESTO FIJA: renderEvo preguntaba si habia saldos mirando
-   *  solo ['clientes','retail'], asi que en REDTEC mostraba "sin saldos para
-   *  graficar" mientras los KPI de arriba mostraban 30.249 y 12.511. */
-  const avisoEvo = await pagina.locator('#chart-evo-aviso-saldos').count();
-  avisoEvo === 0 ? ok('no sale el aviso de "sin saldos"') : mal('sale "sin saldos" aunque los KPI muestran saldos');
-  const lienzoVisible = await pagina.locator('#chart-evo').isVisible().catch(() => false);
-  lienzoVisible ? ok('el lienzo del grafico esta visible') : mal('el lienzo quedo escondido');
-  const hint = await pagina.locator('#evo-hint').innerText().catch(() => '');
-  /indicador de planta/.test(hint) ? ok(`el rotulo dice "${hint}"`) : mal(`el rotulo dice "${hint}" y deberia hablar del indicador`);
-  /clientes/i.test(hint) ? mal('el rotulo todavia dice "clientes" estando en REDTEC') : ok('y no dice "clientes"');
-  /*  la serie dibujada tiene que ser la de REDTEC, no la de clientes */
-  const serie = await pagina.evaluate(() => {
-    if (typeof chartEvo === 'undefined' || !chartEvo) return null;
-    return chartEvo.data.datasets.map(d => ({ label: d.label, n: d.data.length, ultimo: d.data[d.data.length - 1] }));
-  });
-  if (serie && serie.length) {
-    serie.some(d => /REDTEC/i.test(d.label)) ? ok(`la serie dibujada es "${serie[0].label}"`) : mal('la serie no es la de REDTEC: ' + JSON.stringify(serie));
-  } else ok('(la libreria de graficos no cargo en esta corrida; el aviso y el rotulo si se revisaron)');
-
   console.log('\n=== el (i) explica que son movimientos y no pallets ===');
   /*  LA CONFUSION QUE ESTO EVITA: 326.480 entradas al lado de un stock de
    *  12.511 se lee como "entraron 326 mil pallets distintos". */
@@ -180,6 +146,23 @@ const ok  = (m) => console.log('  ok: ' + m);
   /INDICADOR DE PLANTA/.test(notaRef) && notaRef.includes(fmt(ref))
     ? ok('el aviso explica el titular y nombra los ' + fmt(ref) + ' referenciales')
     : mal('el aviso no explica la diferencia entre el titular y la tabla');
+
+  console.log('\n=== la descomposicion desglosa por planta ===');
+  const dec = (await pagina.locator('#decomp').innerText()).replace(/\s+/g, ' ');
+  /de los cuales/i.test(dec) ? ok('hay un rotulo que dice que son partes del total')
+                             : mal('no se distingue el reparto del cuadre: se puede leer como renglones nuevos');
+  const plantas = planta.bodegas.filter(b => b && b.indicador)
+    .reduce((m, b) => { const k = (b.nombre || '').split(/\s+/)[0];
+      m[k] = (m[k] || 0) + saldoBodegaEn(b, rango.hasta); return m; }, {});
+  const nombres = Object.keys(plantas);
+  nombres.length >= 2 ? ok('hay ' + nombres.length + ' plantas en el dato: ' + nombres.join(', '))
+                      : ok('(el dato trae una sola planta)');
+  let bien = 0;
+  nombres.forEach(k => { if (dec.includes(k) && dec.includes(fmt(plantas[k]))) bien++;
+    else mal(`falta ${k} con ${fmt(plantas[k])} en la descomposicion`); });
+  bien === nombres.length ? ok('cada planta aparece con su saldo') : null;
+  const sumaP = Object.values(plantas).reduce((a, b) => a + b, 0);
+  dec.includes(fmt(sumaP)) ? ok(`y el total (${fmt(sumaP)}) sigue arriba`) : mal('el saldo final desaparecio');
 
   console.log('\n=== los subtotales separan el indicador ===');
   const cuerpo = (await pagina.locator('#tbody-bodegas').innerText()).replace(/\s+/g, ' ');

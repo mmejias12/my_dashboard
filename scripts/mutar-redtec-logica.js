@@ -26,8 +26,25 @@ if (!corre()) { console.error('  NO. El arnes no mide nada si el test ya esta ca
 console.log('  si.\n');
 
 const MUTACIONES = [
+  ['el reparto por planta incluye las referenciales',
+   '(bodegas||[]).filter(esDelIndicador).forEach(function(bo){\n    var k=plantaDe(bo);',
+   '(bodegas||[]).forEach(function(bo){\n    var k=plantaDe(bo);'],
+  ['plantaDe devuelve el codigo en vez del nombre',
+   "var nom=String((bo && bo.nombre) || '').trim();\n  if(nom){ var p=nom.split(/\\s+/)[0]; if(p) return p; }",
+   "var nom='';"],
+  ['plantaDe inventa una planta cuando no hay dato',
+   "return 'Sin planta';", "return 'SANTIAGO';"],
+  ['el reparto no se ordena de mayor a menor',
+   '.sort(function(a,b){ return b.saldo-a.saldo; });', '.sort(function(a,b){ return a.saldo-b.saldo; });'],
+  ['la fila del mes no lleva el reparto',
+   'porPlanta: porPlantaEn(bodegas, b.hasta),', 'porPlanta: [],'],
+  ['el reparto se mide en otra fecha que el cierre',
+   'porPlanta: porPlantaEn(bodegas, b.hasta),', 'porPlanta: porPlantaEn(bodegas, b.desde),'],
+  /* el mismo filtro aparece en normRedtec y en porPlantaEn: el ancla lleva la
+     linea siguiente, que solo esta en normRedtec. */
   ['el titular vuelve a contar TODAS las bodegas RT*',
-   '(bodegas||[]).filter(esDelIndicador).forEach(function(bo){', '(bodegas||[]).forEach(function(bo){'],
+   '(bodegas||[]).filter(esDelIndicador).forEach(function(bo){\n    ini += saldoBodegaEn(bo, prev);',
+   '(bodegas||[]).forEach(function(bo){\n    ini += saldoBodegaEn(bo, prev);'],
   ['esDelIndicador deja pasar las referenciales',
    'function esDelIndicador(bo){ return !!(bo && bo.indicador); }',
    'function esDelIndicador(bo){ return !!bo; }'],

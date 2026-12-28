@@ -457,14 +457,16 @@ document.addEventListener('keydown', function(e) {
 
 /* =====================================================================
    CALENDARIO DIARIO DE STOCK — detalle día por día de un mes
-   Consulta cada día como rango (desde=hasta=día) a los APIs RDTOut.
+   Consulta cada día como rango (desde=hasta=día) a NUESTRO /api/cuadre-rojos,
+   que lee los blobs cuadre/ que arma backfill/armar-cuadre-rojos.js desde SAP.
+   Ya no pasa por M2LINK.
    Universo Clientes / Retail. Clic en un día → desglose completo de flujos.
    ===================================================================== */
-var isDev=(location.hostname==='localhost'||location.hostname==='127.0.0.1');
-var CLI_DIRECT='https://apirdt1.azurewebsites.net/api/RDTOut/cuadrerojosclientesxrangofechas';
-var RET_DIRECT='https://apirdt1.azurewebsites.net/api/RDTOut/cuadrerojosretailxrangofechas';
-var CLI_PROXY='/api/stock-clientes-proxy';
-var RET_PROXY='/api/stock-retail-proxy';
+/*  UNA SOLA FUENTE, y sin bifurcacion por entorno: el endpoint propio vive en
+ *  el mismo sitio, asi que en local y en produccion es la misma URL. Antes
+ *  habia cuatro constantes porque en local se iba directo a M2LINK saltandose
+ *  el proxy; eso ya no existe. */
+function urlCuadre(u){ return '/api/cuadre-rojos?universo=' + u; }
 
 var universo='clientes';
 var anio, mes;              // mes 0-11
@@ -499,6 +501,12 @@ function iso(y,m,d){return y+'-'+pad(m+1)+'-'+pad(d);}
 function nfmt(n){if(n===null||n===undefined||isNaN(n))return '—';return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.');}
 function cvar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
 function num(v){var n=Number(v);return isNaN(n)?0:n;}
+/*  PARA LOS SALDOS, ausente es DESCONOCIDO y no cero. num() los aplastaria a
+ *  0 y el calendario mostraria un saldo de cero, que parece un dato. nfmt(null)
+ *  ya pinta una raya. */
+function sal(v){ if(v===null||v===undefined||v==='') return null;
+                 var n=Number(v); return isNaN(n)?null:n; }
+function haySaldos(o){ return !!o && o.saldoInicial!==null && o.saldoFinal!==null; }
 
 function setUniverso(u){
   universo=u;
@@ -530,14 +538,14 @@ function actualizarTituloMes(){
 
 /* fetch de un día (rango desde=hasta=día) */
 function fetchDia(fechaIso){
-  var base = universo==='retail' ? (isDev?RET_DIRECT:RET_PROXY) : (isDev?CLI_DIRECT:CLI_PROXY);
-  var url=base+'?desde='+fechaIso+'&hasta='+fechaIso+'&_='+Date.now();
+  var base = urlCuadre(universo==='retail' ? 'retail' : 'clientes');
+  var url=base+'&desde='+fechaIso+'&hasta='+fechaIso+'&_='+Date.now();
   return fetch(url,{cache:'no-cache',headers:{'Accept':'application/json'}})
     .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();});
 }
 function norm(j){
   var o=(j&&j.data)?j.data:j; if(!o)return null;
-  var base={saldoInicial:num(o.saldoInicial),saldoFinal:num(o.saldoFinal),diferencia:num(o.diferencia),
+  var base={saldoInicial:sal(o.saldoInicial),saldoFinal:sal(o.saldoFinal),diferencia:sal(o.diferencia),
             totalEntradas:num(o.totalEntradas),totalSalida:num(o.totalSalida)};
   FLUJOS[universo].forEach(function(f){base[f.campo]=num(o[f.campo]);});
   return base;
@@ -626,10 +634,19 @@ async function cargar(){
 function cuadreDia(o){
   var flujos=FLUJOS[universo], ent=0, sal=0;
   flujos.forEach(function(f){ var v=o[f.campo]||0; if(f.sign>0) ent+=v; else sal+=v; });
-  var calc=o.saldoInicial+ent-sal;
   var difEnt=Math.round(ent-(o.totalEntradas||0)), difSal=Math.round(sal-(o.totalSalida||0));
+  /*  SIN SALDOS NO HAY NADA QUE CUADRAR, y decirlo es mejor que declarar un
+      descuadre del porte del saldo: null+ent-sal daria el neto y la resta
+      contra null daria el neto cambiado de signo. Las dos cifras parecen
+      medidas y ninguna lo es. */
+  if(!haySaldos(o)){
+    return { ent:ent, sal:sal, calc:null, resSaldo:null, sinSaldos:true,
+             difEnt:difEnt, difSal:difSal, ok:null,
+             cubre:(difEnt===0 && difSal===0) };
+  }
+  var calc=o.saldoInicial+ent-sal;
   return { ent:ent, sal:sal, calc:calc,
-           resSaldo:Math.round(o.saldoFinal-calc),
+           resSaldo:Math.round(o.saldoFinal-calc), sinSaldos:false,
            difEnt:difEnt, difSal:difSal,
            ok:Math.round(o.saldoFinal-calc)===0,          // integridad del saldo
            cubre:(difEnt===0 && difSal===0) };            // ¿el tablero muestra TODAS las categorías?
@@ -652,7 +669,10 @@ function render(){
   for(var e=0;e<primerDiaSem;e++) html+='<div class="cal-cell empty"></div>';
 
   // valores min/max para colorear el saldo final
-  var saldos=[]; Object.keys(diasData).forEach(function(k){if(diasData[k])saldos.push(diasData[k].saldoFinal);});
+  /*  Un saldo desconocido no entra en la escala de color: Math.min con null
+      lo trata como 0 y hundiria toda la escala del mes. */
+  var saldos=[]; Object.keys(diasData).forEach(function(k){
+    if(diasData[k] && diasData[k].saldoFinal!==null) saldos.push(diasData[k].saldoFinal); });
   var minS=Math.min.apply(null,saldos.concat([0])), maxS=Math.max.apply(null,saldos.concat([1]));
 
   var hoy=hoyLocal(), isoHoy=iso(hoy.getFullYear(),hoy.getMonth(),hoy.getDate());
@@ -666,7 +686,7 @@ function render(){
       var err=!!diasError[key];
       var txt = err ? 'sin respuesta' : (key>=isoHoy ? 'aún no cierra' : '—');
       html+='<div class="cal-cell '+(esFinde?'finde':'')+' nodata'+(err?' err':'')+'"'+
-            (err?' title="La consulta a RDTOut falló para este día"':'')+'>'+
+            (err?' title="La consulta al cuadre falló para este día"':'')+'>'+
             '<div class="cal-num">'+d+'</div>'+marcaHoy+
             '<div class="cal-empty-txt">'+txt+'</div></div>';
       continue;
@@ -674,7 +694,7 @@ function render(){
     conDato++;
     var c=cuadreDia(o); if(!c.ok) descuadres++; if(!c.cubre) sinCubrir++;
     // intensidad relativa para barra
-    var rel=maxS>minS?((o.saldoFinal-minS)/(maxS-minS)):0.5;
+    var rel=(o.saldoFinal===null) ? 0.5 : (maxS>minS?((o.saldoFinal-minS)/(maxS-minS)):0.5);
     var difCls=o.diferencia>0?'up':(o.diferencia<0?'down':'');
     var difTxt=(o.diferencia>0?'+':'')+nfmt(o.diferencia);
     var flag=marcaHoy;
@@ -691,7 +711,7 @@ function render(){
     var t=mesTope(), esFuturo=(anio>t.y||(anio===t.y&&mes>t.m));
     html='<div class="cal-vacio"><i class="ti ti-calendar-off"></i>'+
       (esFuturo ? 'Todavía no hay días cerrados en '+NOMBRE_MES[mes]+' '+anio+'.'
-                : 'RDTOut no devolvió datos para '+NOMBRE_MES[mes]+' '+anio+'.')+
+                : 'El cuadre no tiene datos para '+NOMBRE_MES[mes]+' '+anio+'. Puede faltar el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.')+
       '</div>';
   }
   grid.innerHTML=html;
@@ -718,14 +738,20 @@ function render(){
   // resumen del mes
   var dias=Object.keys(diasData).filter(function(k){return diasData[k];}).sort();
   if(dias.length){
-    var ini=diasData[dias[0]].saldoInicial, fin=diasData[dias[dias.length-1]].saldoFinal;
+    /*  Para el resumen del mes se toma el primer dia que SI tiene saldo
+        inicial y el ultimo que SI tiene final; si no hay ninguno, queda en
+        raya en vez de restar contra un cero inventado. */
+    var ini=null, fin=null;
+    for(var qi=0; qi<dias.length; qi++){ var v=diasData[dias[qi]].saldoInicial; if(v!==null){ ini=v; break; } }
+    for(var qf=dias.length-1; qf>=0; qf--){ var w=diasData[dias[qf]].saldoFinal; if(w!==null){ fin=w; break; } }
     document.getElementById('resumen').style.display='flex';
     document.getElementById('r-ini').textContent=nfmt(ini);
     document.getElementById('r-fin').textContent=nfmt(fin);
-    var delta=fin-ini;
+    var delta=(ini===null||fin===null) ? null : (fin-ini);
     var re=document.getElementById('r-delta');
-    re.textContent=(delta>=0?'+':'')+nfmt(delta);
-    re.style.color=delta>=0?cvar('--accent'):cvar('--out-devol');
+    /*  null>=0 da true en JS y el signo quedaba pegado a la raya. */
+    re.textContent=(delta===null) ? '—' : ((delta>=0?'+':'')+nfmt(delta));
+    re.style.color=(delta===null) ? cvar('--text-muted') : (delta>=0?cvar('--accent'):cvar('--out-devol'));
     document.getElementById('r-dias').textContent=dias.length;
   } else {
     document.getElementById('resumen').style.display='none';

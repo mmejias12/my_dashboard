@@ -301,6 +301,7 @@
     <div class="seg" id="seg-universo">
       <button class="on" data-u="clientes" onclick="setUniverso('clientes')">Clientes</button>
       <button data-u="retail" onclick="setUniverso('retail')">Retail</button>
+      <button data-u="redtec" onclick="setUniverso('redtec')">Bodegas REDTEC</button>
     </div>
     <span class="acc-grp">
       <button class="acc-btn" id="btn-fs" onclick="ciclarFs()" title="Tamaño de texto" aria-label="Cambiar tamaño de texto">
@@ -491,6 +492,14 @@ var FLUJOS={
     {campo:'retiros',sign:-1,color:'--out-retiro',label:'Retiros'},
     {campo:'otrasSalidas',sign:-1,color:'--out-otras',label:'Otras salidas'},
     {campo:'reubicacionSistema',sign:-1,color:'--out-reub',label:'Reubicación sistema'}
+  ],
+  /* REDTEC no tiene los conceptos del informe del proveedor: lo que hay,
+     medido de los movimientos, es lo que entró y lo que salió de cada bodega.
+     Con eso el día cierra exacto, porque apertura y cierre salen de la misma
+     serie que las entradas y salidas. */
+  redtec:[
+    {campo:'entradas',sign:+1,color:'--in-emision',label:'Entradas'},
+    {campo:'salidas', sign:-1,color:'--out-retiro',label:'Salidas'}
   ]
 };
 var NOMBRE_MES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
@@ -534,6 +543,74 @@ function actualizarTituloMes(){
   var tope=enTope();
   var n=document.getElementById('btn-next'); if(n){ n.classList.toggle('nav-off',tope); n.title=tope?'Ya estás en el último mes con datos':'Mes siguiente'; }
   var b=document.getElementById('btn-hoy'); if(b) b.disabled=tope;
+}
+
+/*  ───────────────────────── REDTEC ─────────────────────────
+ *  Una sola bajada de data/planta.json para todo el mes. El archivo lo
+ *  commitea el cierre diario y trae, por bodega, un registro por día con
+ *  apertura, entradas, salidas y cierre. */
+var PLANTA_URL='/data/planta.json';
+var planta=null;
+function fetchPlanta(){
+  if(planta && !forzarRefresh) return Promise.resolve(planta);
+  return fetch(PLANTA_URL,{cache:forzarRefresh?'reload':'default',headers:{'Accept':'application/json'}})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(j){ planta=j; return j; });
+}
+/*  Sólo las del indicador: el cockpit, el tablero y el informe diario
+ *  publican ese número, y las referenciales suman 5.468 que no entran. */
+function esDelIndicador(bo){ return !!(bo && bo.indicador); }
+function diaAnteriorISO(x){
+  var d=new Date(x+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()-1);
+  return d.toISOString().slice(0,10);
+}
+/*  El saldo de una bodega en una fecha es el último cierre conocido HASTA esa
+ *  fecha, no "el cierre de ese día": muchas bodegas tienen huecos de semanas.
+ *  Antes de su primer día, la apertura de ese primer día. */
+function saldoBodegaEn(bod, fecha){
+  var dias=(bod && bod.dias) || [];
+  if(!dias.length) return 0;
+  if(fecha < dias[0].dia){ var ap=Number(dias[0].apertura); return isFinite(ap)?ap:0; }
+  var v=0;
+  for(var i=0;i<dias.length;i++){
+    if(dias[i].dia > fecha) break;
+    var c=Number(dias[i].cierre); if(isFinite(c)) v=c;
+  }
+  return v;
+}
+/*  El tramo que la serie cubre de verdad. Fuera de él un día es un HUECO;
+ *  dentro, un día sin movimiento es cero movimiento y hay que pintarlo. */
+function coberturaPlanta(j){
+  var ini=null, fin=null;
+  ((j&&j.bodegas)||[]).filter(esDelIndicador).forEach(function(b){
+    var d=(b&&b.dias)||[]; if(!d.length) return;
+    if(ini===null || d[0].dia < ini) ini=d[0].dia;
+    var u=d[d.length-1].dia;
+    if(fin===null || u > fin) fin=u;
+  });
+  /* el cierre firme manda sobre el último día con movimiento: más allá de él
+     el dato está incompleto aunque exista */
+  if(j && j.cierreFirme && (fin===null || j.cierreFirme < fin)) fin=j.cierreFirme;
+  return { desde:ini, hasta:fin };
+}
+/*  Un día del universo REDTEC, con la misma forma que devuelve norm(). */
+function diaRedtec(j, fechaIso){
+  var cob=coberturaPlanta(j);
+  if(!cob.desde || fechaIso < cob.desde || fechaIso > cob.hasta) return null;  // hueco de verdad
+  var prev=diaAnteriorISO(fechaIso);
+  var ini=0, fin=0, ent=0, sal=0;
+  ((j&&j.bodegas)||[]).filter(esDelIndicador).forEach(function(b){
+    ini += saldoBodegaEn(b, prev);
+    fin += saldoBodegaEn(b, fechaIso);
+    ((b&&b.dias)||[]).forEach(function(d){
+      if(d.dia!==fechaIso) return;
+      var e=Number(d.entradas), x=Number(d.salidas);
+      if(isFinite(e)) ent+=e;
+      if(isFinite(x)) sal+=x;
+    });
+  });
+  return { saldoInicial:ini, saldoFinal:fin, diferencia:fin-ini,
+           totalEntradas:ent, totalSalida:sal, entradas:ent, salidas:sal };
 }
 
 /* fetch de un día (rango desde=hasta=día) */
@@ -601,6 +678,27 @@ async function cargar(){
 
   var fechas=[];
   for(var d=1; d<=limite; d++) fechas.push({d:d,iso:iso(anio,mes,d)});
+
+  /*  REDTEC: UNA bajada y el mes entero se arma acá. Pedir 31 veces el mismo
+      archivo de 400 KB sería absurdo. */
+  if(universo==='redtec'){
+    try {
+      var jp=await fetchPlanta();
+      fechas.forEach(function(g){ diasData[g.iso]=diaRedtec(jp,g.iso); });
+    } catch(e){
+      console.warn('[Calendario] planta.json falló:', e.message);
+      fechas.forEach(function(g){ diasData[g.iso]=null; diasError[g.iso]=true; });
+    }
+    ov(false);
+    document.getElementById('btn-prev').disabled=false;
+    document.getElementById('btn-next').disabled=false;
+    if(!Object.keys(diasError).length){
+      try { sessionStorage.setItem(cacheKey, JSON.stringify({dias:diasData, limite:limite, guardado:new Date().toISOString()})); } catch(e){}
+    }
+    setCacheBadge(false);
+    render();
+    return;
+  }
 
   // consultar en lotes de 4 para no saturar
   var lote=4;
@@ -711,7 +809,9 @@ function render(){
     var t=mesTope(), esFuturo=(anio>t.y||(anio===t.y&&mes>t.m));
     html='<div class="cal-vacio"><i class="ti ti-calendar-off"></i>'+
       (esFuturo ? 'Todavía no hay días cerrados en '+NOMBRE_MES[mes]+' '+anio+'.'
-                : 'El cuadre no tiene datos para '+NOMBRE_MES[mes]+' '+anio+'. Puede faltar el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.')+
+                : (universo==='redtec'
+   ? 'La serie de planta no cubre '+NOMBRE_MES[mes]+' '+anio+'. La escribe scripts/saldo-planta.js en el cierre diario (data/planta.json).'
+   : 'El cuadre no tiene datos para '+NOMBRE_MES[mes]+' '+anio+'. Puede faltar el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.'))+
       '</div>';
   }
   grid.innerHTML=html;

@@ -819,10 +819,17 @@ function diaAnteriorISO(s){
 /*  Un mes del universo REDTEC: la suma de todas las bodegas.
  *  El saldo inicial es el del día ANTERIOR al primero del rango; si fuera el
  *  del primero, el movimiento de ese día quedaría contado dos veces. */
+/*  SOLO LAS DEL INDICADOR. Las referenciales (MERMA, EXTRAÑOS, SALIDA
+ *  PALLET, COQUIMBO TRÁNSITO) tienen saldo real pero no entran en el
+ *  indicador que publican el cockpit, el tablero y el informe diario. Si
+ *  sumaran acá, esta vista diría 17.979 donde las otras tres dicen 12.511.
+ *  Siguen a la vista en la tabla de abajo, con su subtotal aparte. */
+function esDelIndicador(bo){ return !!(bo && bo.indicador); }
+
 function normRedtec(bodegas, b){
   var prev=diaAnteriorISO(b.desde);
-  var ini=0, fin=0, ent=0, sal=0, parcial=false;
-  (bodegas||[]).forEach(function(bo){
+  var ini=0, fin=0, ent=0, sal=0, parcial=false, fuera=0;
+  (bodegas||[]).filter(esDelIndicador).forEach(function(bo){
     ini += saldoBodegaEn(bo, prev);
     fin += saldoBodegaEn(bo, b.hasta);
     ((bo && bo.dias) || []).forEach(function(d){
@@ -833,10 +840,12 @@ function normRedtec(bodegas, b){
       if(d.firme===false) parcial=true;
     });
   });
+  /* lo que queda fuera del titular se mide igual, para poder declararlo */
+  (bodegas||[]).forEach(function(bo){ if(!esDelIndicador(bo)) fuera += saldoBodegaEn(bo, b.hasta); });
   if(parcial) plantaParcial=true;
   return { mes:b.label, y:b.y, m:b.m, tipo:'REDTEC',
            saldoInicial:ini, saldoFinal:fin,
-           entradas:ent, salidas:sal,
+           entradas:ent, salidas:sal, referencial:fuera,
            diferencia:0, totalEntradas:ent, totalSalida:sal, parcial:parcial };
 }
 
@@ -987,9 +996,9 @@ function renderBodegas(){
           '<td class="num">'+nfmt(sum(arr,'sal'))+'</td><td class="num"><b>'+nfmt(sum(arr,'fin'))+'</b></td>'+
           '<td class="num">'+(sum(arr,'fin')-sum(arr,'ini')>=0?'+':'')+nfmt(sum(arr,'fin')-sum(arr,'ini'))+'</td></tr>';
   };
-  grupo('Indicador de planta', dentro, 'Subtotal indicador');
-  grupo('Referencial · no entra en el indicador', fuera, 'Subtotal referencial');
-  html+='<tr style="border-top:2px solid var(--border)"><td colspan="2" style="font-weight:800">TOTAL BODEGAS REDTEC</td>'+
+  grupo('Indicador de planta · es el total de arriba', dentro, 'Subtotal indicador');
+  grupo('Referencial · NO suma en el indicador', fuera, 'Subtotal referencial');
+  html+='<tr style="border-top:2px solid var(--border)"><td colspan="2" style="font-weight:800">TOTAL EN SAP · indicador + referencial</td>'+
         '<td class="num">'+nfmt(sum(vivas,'ini'))+'</td><td class="num">'+nfmt(sum(vivas,'ent'))+'</td>'+
         '<td class="num">'+nfmt(sum(vivas,'sal'))+'</td><td class="num"><b>'+nfmt(sum(vivas,'fin'))+'</b></td>'+
         '<td class="num">'+(sum(vivas,'fin')-sum(vivas,'ini')>=0?'+':'')+nfmt(sum(vivas,'fin')-sum(vivas,'ini'))+'</td></tr>';
@@ -1004,6 +1013,13 @@ function renderBodegas(){
   var nota=document.getElementById('nota-bodegas');
   if(nota){
     var avisos=[];
+    /*  LA FRASE QUE EVITA LA PREGUNTA. Sin esto alguien compara el titular
+        con la última fila de la tabla, ve dos números distintos y no sabe
+        cuál creer. */
+    var sumaRef=fuera.reduce(function(a,f){ return a+f.fin; },0);
+    if(sumaRef) avisos.push('Los KPIs, la evolución y los flujos de arriba son del INDICADOR DE PLANTA, ' +
+      'que es lo que publican el cockpit, el tablero y el informe diario. Las ' + fuera.length +
+      ' bodega(s) referenciales suman ' + nfmt(sumaRef) + ' más en SAP y se muestran abajo, pero no entran en el indicador.');
     if(plantaParcial && planta.cierreFirme)
       avisos.push('El último día del rango todavía no es cierre firme (el último firme es '+planta.cierreFirme+'): le faltan los movimientos que aún no se postean.');
     if(mudas) avisos.push(mudas+' bodega(s) sin saldo ni movimiento en el período no se muestran.');
@@ -1029,7 +1045,9 @@ function renderKPIs(){
   var kpis=[
     { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary' },
     { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin,
-      sub:s[s.length-1].mes + (universo==='retail'||universo==='ambos' ? ' · incluye ubicación de sistema' : ''),
+      sub:s[s.length-1].mes
+          + (universo==='retail'||universo==='ambos' ? ' · incluye ubicación de sistema' : '')
+          + (universo==='redtec' ? ' · indicador de planta' : ''),
       color:'--accent' },
     { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
     { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn, sub:'acumulado', color:'--in-reversa' },

@@ -209,8 +209,29 @@ function serieDeCierres(json) {
     if (!isFinite(v)) continue;
     out[d.dia] = v; n++;
   }
+  /*  LA APERTURA DEL PRIMER DIA ES EL CIERRE DEL ANTERIOR, por construccion
+   *  —lo dice el propio archivo en su `_como_leerlo`—. Sin ella, pedir el
+   *  año completo deja el saldo inicial en raya, que es justo el caso mas
+   *  comun de la pantalla: la serie arranca el 1-ene y el saldo de apertura
+   *  es el cierre del 31-dic anterior. No se inventa nada: el numero ya
+   *  venia medido en el archivo. */
+  const pri = dias.find(d => d && /^\d{4}-\d{2}-\d{2}$/.test(String(d.dia || '')));
+  if (pri && isFinite(Number(pri.apertura))) {
+    const d0 = new Date(pri.dia + 'T00:00:00Z');
+    d0.setUTCDate(d0.getUTCDate() - 1);
+    const previo = d0.toISOString().slice(0, 10);
+    if (out[previo] === undefined) { out[previo] = Number(pri.apertura); n++; }
+  }
   return { cierres: out, dias: n, bodega: (json && json.bodega) || null,
            generado: (json && json.generado) || null };
+}
+
+/** Si se pide el consolidado y NO se pide escribir, no hay nada que armar:
+ *  el consolidado sale de los blobs ya escritos. Separada y pura porque la
+ *  decision se prueba sola; por la salida del proceso no se puede, ya que
+ *  el script valida la conexion al almacenamiento antes de llegar aca. */
+function soloConsolida(rutaConsolidar, escribir) {
+  return !!rutaConsolidar && !escribir;
 }
 
 /** El payload de un mes. Separado y puro para poder probarlo. */
@@ -277,8 +298,18 @@ async function main() {
     });
   };
 
+  /*  CONSOLIDAR SIN ESCRIBIR ES SOLO CONSOLIDAR.
+   *
+   *  El consolidado sale de los blobs `cuadre/` ya escritos, asi que armar
+   *  los meses antes en modo ensayo lee un `lineasbod` de varios MB por mes
+   *  para botar el resultado. En el cierre diario eso son ~36 MB y varios
+   *  minutos de nada. Con `--escribir` si se arma, porque ahi el armado es
+   *  el punto. */
+  const soloConsolidar = soloConsolida(opcion('consolidar', null), escribir);
+  if (soloConsolidar) console.log('  (solo consolidando: sin --escribir no se rearma ningún mes)\n');
+
   const resumen = [];
-  for (const mes of meses) {
+  for (const mes of (soloConsolidar ? [] : meses)) {
     const j = await leer('lineasbod/' + mes + '.json');
     if (!j) {
       console.log('  ' + mes + '  SIN BLOB de lineasbod · no se escribe' +
@@ -459,6 +490,7 @@ if (require.main === module) {
 
 module.exports = {
   esMes, rangoMeses, finDeMes, diasDelMes, veredicto, payload, consolidar, anclaDeBodegas,
+  soloConsolida,
   serieDeCierres,
   PREFIJO_CUADRE, PREFIJO_RESPALDO
 };

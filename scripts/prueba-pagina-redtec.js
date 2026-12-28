@@ -1,0 +1,161 @@
+/*  Abre stocks-unificado.html en un navegador de verdad, aprieta "Bodegas
+ *  REDTEC" y comprueba lo que queda EN PANTALLA contra lo que dice el dato.
+ *
+ *  DOS TRAMPAS YA PISADAS, por si alguien toca esto:
+ *   · la vista guarda el último cierre en sessionStorage: entre rondas hay
+ *     que vaciar el almacenamiento, o la segunda ronda lee los números de la
+ *     primera y "pasa" sin haber probado nada.
+ *   · en Playwright gana la ÚLTIMA ruta registrada: el stub genérico va
+ *     primero y los específicos después, nunca al revés.
+ */
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+
+const raiz   = process.argv[2] || '.';
+const PAG    = path.join(raiz, 'stocks-unificado.html');
+const DAT    = path.join(raiz, 'data/planta.json');
+for (const f of [PAG, DAT]) if (!fs.existsSync(f)) { console.error('No esta ' + f); process.exit(2); }
+const planta = JSON.parse(fs.readFileSync(DAT, 'utf8'));
+
+/*  saldoBodegaEn se saca DE LA PAGINA, no se vuelve a escribir aca: si la
+ *  prueba trajera su propia copia, podria pasar en verde comparando dos
+ *  versiones distintas de la misma idea. */
+const html = fs.readFileSync(PAG, 'utf8');
+const saldoBodegaEn = (function () {
+  const i = html.indexOf('function saldoBodegaEn(');
+  if (i < 0) { console.error('FALLA: la pagina ya no tiene function saldoBodegaEn()'); process.exit(2); }
+  let j = html.indexOf('{', i), prof = 0, k = j;
+  for (; k < html.length; k++) { if (html[k] === '{') prof++; else if (html[k] === '}') { prof--; if (!prof) break; } }
+  return new Function(html.slice(i, k + 1) + '; return saldoBodegaEn;')();
+})();
+
+let fallas = 0;
+const mal = (m) => { console.log('  FALLA: ' + m); fallas++; };
+const ok  = (m) => console.log('  ok: ' + m);
+
+(async () => {
+  const navegador = await chromium.launch();
+  const pagina = await navegador.newPage();
+  const errores = [];
+  pagina.on('pageerror', e => errores.push(String(e)));
+  /* El 500 de /api/cuadre-rojos lo pone esta misma prueba a proposito: el
+     universo clientes/retail no se prueba aca. Contarlo como falla seria
+     reprobar por el andamio. Cualquier OTRO error si cuenta. */
+  pagina.on('console', m => {
+    if (m.type() !== 'error') return;
+    const t = m.text();
+    if (/status of 500/.test(t)) return;
+    errores.push('console: ' + t);
+  });
+  pagina.on('requestfailed', r => errores.push('red: ' + r.url().slice(0, 90)));
+
+  // genérico primero
+  await pagina.route('**/*', async (ruta) => {
+    const u = ruta.request().url();
+    if (u.startsWith('http://local.test/')) {
+      const rel = path.join(raiz, u.replace('http://local.test/', '').split('?')[0] || 'stocks-unificado.html');
+      if (fs.existsSync(rel)) return ruta.fulfill({ path: path.resolve(rel) });
+    }
+    return ruta.fulfill({ status: 204, body: '' });   // CDN y demás: en blanco
+  });
+  // específicos después
+  await pagina.route('**/data/planta.json', r =>
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify(planta) }));
+  await pagina.route('**/api/cuadre-rojos**', r =>
+    r.fulfill({ status: 500, body: 'el universo clientes/retail no se prueba aca' }));
+  await pagina.route('**/.auth/me', r =>
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ clientPrincipal: { userRoles: ['admin'], userDetails: 'prueba' } }) }));
+
+  await pagina.goto('http://local.test/stocks-unificado.html', { waitUntil: 'domcontentloaded' });
+  await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
+  await pagina.waitForTimeout(600);
+
+  console.log('=== el botón existe ===');
+  const hayBoton = await pagina.locator('#seg-universo button[data-u="redtec"]').count();
+  hayBoton === 1 ? ok('está el botón "Bodegas REDTEC"') : mal('no está el botón');
+
+  console.log('\n=== se aprieta y carga ===');
+  await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+  await pagina.waitForTimeout(2500);
+
+  const visible = await pagina.locator('#bloque-bodegas').isVisible();
+  visible ? ok('la tabla por bodega quedó visible') : mal('la tabla por bodega NO se ve');
+
+  // el período por omisión, leído de la propia página
+  const rango = await pagina.evaluate(() => { const r = rangoActual();
+    return { desde: iso(r[0]), hasta: iso(r[1]) }; });
+  console.log('  período en pantalla: ' + rango.desde + ' a ' + rango.hasta);
+
+  console.log('\n=== los totales de pantalla contra el dato ===');
+  const filaTotal = (await pagina.locator('#tbody-bodegas tr').last().innerText()).replace(/\s+/g, ' ');
+  console.log('  fila TOTAL: ' + filaTotal);
+
+  const esperado = (() => {
+    let ini = 0, fin = 0, ent = 0, sal = 0;
+    const prev = (() => { const d = new Date(rango.desde + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })();
+    planta.bodegas.forEach(b => {
+      const i = saldoBodegaEn(b, prev), f = saldoBodegaEn(b, rango.hasta);
+      let e = 0, s = 0;
+      (b.dias || []).forEach(d => { if (d.dia >= rango.desde && d.dia <= rango.hasta) { e += Number(d.entradas) || 0; s += Number(d.salidas) || 0; } });
+      if (i || f || e || s) { ini += i; fin += f; ent += e; sal += s; }
+    });
+    return { ini, fin, ent, sal };
+  })();
+  const fmt = n => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  for (const [k, v] of Object.entries({ 'saldo inicial': esperado.ini, 'entradas': esperado.ent, 'salidas': esperado.sal, 'saldo final': esperado.fin })) {
+    filaTotal.includes(fmt(v)) ? ok(`el ${k} en pantalla es ${fmt(v)}`) : mal(`el ${k} deberia ser ${fmt(v)} y no aparece en la fila total`);
+  }
+
+  console.log('\n=== los subtotales separan el indicador ===');
+  const cuerpo = (await pagina.locator('#tbody-bodegas').innerText()).replace(/\s+/g, ' ');
+  cuerpo.includes('INDICADOR DE PLANTA') ? ok('hay grupo "Indicador de planta"') : mal('falta el grupo del indicador');
+  /REFERENCIAL/i.test(cuerpo) ? ok('hay grupo referencial, declarado como que no suma') : mal('falta el grupo referencial');
+
+  console.log('\n=== el cuadre del período en los KPIs ===');
+  const kpis = (await pagina.locator('#kpis').innerText()).replace(/\s+/g, ' ');
+  console.log('  ' + kpis.slice(0, 260));
+  kpis.includes('—') ? mal('algún KPI quedó en raya: falta un saldo') : ok('ningún KPI quedó en raya');
+  kpis.includes('ubicación de sistema') ? mal('el KPI dice "incluye ubicación de sistema", que es de retail, no de REDTEC') : ok('no habla de ubicación de sistema');
+
+  console.log('\n=== se declara lo que no es firme ===');
+  const nota = await pagina.locator('#nota-bodegas').innerText().catch(() => '');
+  if (planta.cierreFirme && rango.hasta > planta.cierreFirme) {
+    nota.includes('firme') ? ok('declara que el último día no es cierre firme') : mal('el rango pasa del cierre firme y no lo declara');
+  } else ok('(el rango no pasa del cierre firme: no corresponde el aviso)');
+
+  console.log('\n=== volver a Clientes no deja la tabla pegada ===');
+  await pagina.locator('#seg-universo button[data-u="clientes"]').click();
+  await pagina.waitForTimeout(1200);
+  (await pagina.locator('#bloque-bodegas').isVisible())
+    ? mal('la tabla de bodegas sigue visible en el universo Clientes')
+    : ok('la tabla de bodegas se esconde al volver a Clientes');
+
+  console.log('\n=== ronda 2: un rango que SI pasa del cierre firme ===');
+  /*  La vista guarda en sessionStorage: sin vaciarlo, la segunda ronda lee
+      los numeros de la primera y "pasa" sin haber probado nada. */
+  await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
+  await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+  await pagina.waitForTimeout(800);
+  const hoyISO = new Date().toISOString().slice(0, 10);
+  await pagina.evaluate((h) => { rgFijar(h.slice(0,8)+'01', h, true); }, hoyISO);
+  await pagina.waitForTimeout(2500);
+  const r2 = await pagina.evaluate(() => { const r = rangoActual(); return { desde: iso(r[0]), hasta: iso(r[1]) }; });
+  console.log('  período: ' + r2.desde + ' a ' + r2.hasta + ' · cierre firme: ' + planta.cierreFirme);
+  const nota2 = await pagina.locator('#nota-bodegas').innerText().catch(() => '');
+  console.log('  aviso: ' + (nota2 || '(ninguno)').slice(0, 170));
+  if (r2.hasta > planta.cierreFirme) {
+    /^.*firme/.test(nota2) ? ok('declara que el último día no es cierre firme') : mal('el rango pasa del cierre firme y NO lo declara');
+  } else {
+    ok('(el rango sigue sin pasar del cierre firme; el aviso no corresponde)');
+  }
+  const vis2 = await pagina.locator('#bloque-bodegas').isVisible();
+  vis2 ? ok('la tabla sigue visible tras cambiar el período') : mal('la tabla desapareció al cambiar el período');
+
+  console.log('\n=== errores de JavaScript ===');
+  errores.length ? errores.slice(0, 6).forEach(e => mal('JS: ' + e.slice(0, 200))) : ok('ninguno');
+
+  await navegador.close();
+  console.log('\n' + (fallas ? fallas + ' falla(s).' : 'La página hace lo que dice.'));
+  process.exit(fallas ? 1 : 0);
+})();

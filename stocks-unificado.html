@@ -1100,9 +1100,12 @@ function renderEvo(){
   /* La librería llegó (quizá tarde): se saca el aviso y vuelve el canvas. */
   var avLib=cv&&document.getElementById(cv.id+'-aviso-libreria');
   if(avLib){ avLib.remove(); cv.style.display=''; }
-  var hayAlgunSaldo=['clientes','retail'].some(function(u){
+  /*  Se pregunta por lo que se va a DIBUJAR, no por una lista escrita a mano:
+      en 'ambos' son clientes y retail, y en cualquier otro universo es ese. */
+  var aGraficar = (universo==='ambos') ? ['clientes','retail'] : [universo];
+  var hayAlgunSaldo=aGraficar.some(function(u){
     return (datos[u]||[]).some(function(r){ return r.saldoFinal!==null && r.saldoFinal!==undefined; }); });
-  if(!avisoSaldos(cv, hayAlgunSaldo)) return;
+  if(!avisoSaldos(cv, hayAlgunSaldo, universo)) return;
   var ctx=cv.getContext('2d');
   if(chartEvo) chartEvo.destroy();
 
@@ -1123,6 +1126,9 @@ function renderEvo(){
   } else if(universo==='retail'){
     pack(datos.retail,'Retail',cvar('--out-retiro'));
     document.getElementById('evo-hint').textContent='saldo final por mes · retail';
+  } else if(universo==='redtec'){
+    pack(datos.redtec,'Bodegas REDTEC',cvar('--in-emision'));
+    document.getElementById('evo-hint').textContent='saldo final por mes · indicador de planta';
   } else {
     pack(datos.clientes,'Clientes',cvar('--accent'));
     document.getElementById('evo-hint').textContent='saldo final por mes · clientes';
@@ -1282,19 +1288,24 @@ document.addEventListener('click', function(e){
 /*  Pone o quita el aviso de "sin saldos" sobre un canvas SIN sacarlo del
  *  DOM, para que el gráfico vuelva solo cuando los saldos aparezcan.
  *  Devuelve true si se puede dibujar. */
-function avisoSaldos(cv, hay){
+/*  El aviso tiene que nombrar el archivo QUE DE VERDAD FALTA. REDTEC no sale
+ *  de los blobs del cuadre ni del ancla: sale de data/planta.json. Mandar a
+ *  revisar cuadre/ancla.json cuando el universo es REDTEC es mandar a buscar
+ *  donde no es, y se pierde media tarde. */
+function avisoSaldos(cv, hay, u){
   if(!cv) return false;
   var id=cv.id+'-aviso-saldos';
   var v=document.getElementById(id);
   if(hay){ if(v) v.remove(); cv.style.display=''; return true; }
   cv.style.display='none';
-  if(!v){
-    v=document.createElement('div'); v.id=id; v.className='empty';
-    v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: falta el ancla ' +
-      '(cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.' +
-      '<br>Los flujos y la tabla de abajo sí son válidos.';
-    cv.parentNode.insertBefore(v, cv);
-  }
+  var porque = (u==='redtec')
+    ? 'la serie de planta no cubre el período. La escribe scripts/saldo-planta.js en el cierre diario (data/planta.json).'
+    : 'falta el ancla (cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.';
+  if(v) v.remove();
+  v=document.createElement('div'); v.id=id; v.className='empty';
+  v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: ' + porque +
+    '<br>Los flujos y la tabla de abajo sí son válidos.';
+  cv.parentNode.insertBefore(v, cv);
   return false;
 }
 

@@ -166,6 +166,11 @@
   .decomp-row.decomp-sub { padding-left:34px;opacity:.9; }
   .decomp-row.decomp-sub .decomp-val { font-weight:600; }
   .decomp-ico-sub { background:var(--bg-3,rgba(255,255,255,.04));color:var(--text-muted); }
+  /*  Un KPI que no está medido no puede verse igual que uno medido: va en
+      gris, con el triángulo y el motivo a un hover. El borde punteado lo
+      distingue aunque alguien lo lea en blanco y negro o impreso. */
+  .kpi.kpi-dudoso { border-style:dashed;opacity:.92; }
+  .kpi-i-warn { color:var(--warn,#d98324);opacity:.95; }
   .kpi-i { cursor:help;opacity:.55;font-size:13px;transition:opacity .15s,color .15s; }
   .kpi-i:hover, .kpi-i:focus { opacity:1;color:var(--accent);outline:none; }
   .kpi-val { font-size:26px;font-weight:700;font-family:'JetBrains Mono',monospace;margin-top:6px;letter-spacing:-.5px; }
@@ -252,7 +257,7 @@
       <div class="breadcrumb">Operaciones › Stock SAP › Vista unificada Clientes + Retail · fuente SAP (cuadre propio)</div>
       <div class="breadcrumb" style="opacity:.75">Los saldos los mide saldo-pool sobre la bodega entera; los flujos son los conceptos del informe. La columna CUADRE muestra el residuo entre ambos. En <b>retail</b> el saldo incluye la ubicación de sistema, que M2LINK excluye (~18.500 al 24-dic-2026).</div>
     </div>
-    <a href="stock-calendario.html" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;gap:7px"><i class="ti ti-calendar-month"></i> Calendario diario</a>
+    <a href="stock-calendario.html" id="ir-calendario" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;gap:7px"><i class="ti ti-calendar-month"></i> Calendario diario</a>
   </div>
 
   <!-- CONTROLES -->
@@ -1049,7 +1054,21 @@ function cuadre(row){
            residuo: (Math.abs(resCon)<=Math.abs(resSin)) ? resCon : resSin };
 }
 
+/*  EL ENLACE AL CALENDARIO LLEVA EL UNIVERSO Y EL MES QUE SE ESTA MIRANDO.
+ *  Sin esto cada vista abre en su propio período —el calendario en el mes,
+ *  ésta en el año— y comparar las dos da números distintos del mismo dato,
+ *  que es exactamente lo que confundió al área el 29-12-2026. */
+function sincronizarEnlace(){
+  var a=document.getElementById('ir-calendario');
+  if(!a) return;
+  var r=rangoActual();
+  if(!r){ a.href='stock-calendario.html'; return; }
+  var h=iso(r[1]);
+  a.href='stock-calendario.html?u='+encodeURIComponent(universo)+'&mes='+h.slice(0,7);
+}
+
 function render(){
+  sincronizarEnlace();
   var sufijo = (universo==='ambos') ? ' · '+nombreUniv() : '';
   ['tit-decomp','tit-flujos','tit-tabla'].forEach(function(id){
     var el=document.getElementById(id); if(el) el.textContent=sufijo;
@@ -1208,6 +1227,24 @@ function pintarAvisoSerie(){
 function escCorr(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(ch){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]; }); }
 
+/*  ¿ESTE SALDO CAE EN EL TRAMO QUE NO ESTA MEDIDO?
+ *  Se compara contra la cota dura de serieCorrida (el ultimo dia con saldo
+ *  negativo). Sólo aplica al universo REDTEC, que es el que sale de
+ *  planta.json; en clientes y retail no hay tramo declarado. */
+function noMedido(fechaISO){
+  if(universo!=='redtec') return null;
+  var c=serieCorrida(planta);
+  if(!c || !fechaISO) return null;
+  return (fechaISO<=c.hasta) ? c : null;
+}
+/*  Las fechas de los dos extremos del periodo: el saldo inicial es al dia
+ *  ANTERIOR al primer dia del rango —es la apertura—, y el final al ultimo. */
+function extremosISO(){
+  var r=rangoActual();
+  if(!r) return {ini:null, fin:null};
+  return { ini: diaAnteriorISO(iso(r[0])), fin: iso(r[1]) };
+}
+
 function renderKPIs(){
   var s=serieActiva(); if(!s.length) return;
   var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
@@ -1222,14 +1259,27 @@ function renderKPIs(){
     });
   });
 
+  /*  Qué extremos del período caen en el tramo no medido. El inicial casi
+      siempre cae cuando el rango arranca en enero: ES el número que el área
+      cuestionó. */
+  var ex=extremosISO();
+  var iniCorrido=noMedido(ex.ini), finCorrido=noMedido(ex.fin);
+  var porQue=function(c){ return 'Este saldo NO está medido: viene de una apertura despejada y la serie quedó corrida hasta el '+
+    fechaCorta(c.hasta)+'. Las entradas y salidas sí son válidas.'; };
+
   var kpis=[
-    { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary' },
+    { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary',
+      dudoso:!!iniCorrido, porQue:iniCorrido?porQue(iniCorrido):'' },
     { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin,
       sub:s[s.length-1].mes
           + (universo==='retail'||universo==='ambos' ? ' · incluye ubicación de sistema' : '')
           + (universo==='redtec' ? ' · indicador de planta' : ''),
-      color:'--accent' },
-    { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
+      color:'--accent', dudoso:!!finCorrido, porQue:finCorrido?porQue(finCorrido):'' },
+    /*  La variación hereda la duda del inicial: se calcula restándolo. Si el
+        inicial no está medido, el −68% tampoco significa nada. */
+    { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true,
+      dudoso:!!(iniCorrido||finCorrido),
+      porQue:(iniCorrido||finCorrido)?'Se calcula con un saldo que no está medido, así que el porcentaje no es comparable.':'' },
     { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn,
       sub:subFlujos(univDetalle()), color:'--in-reversa', ayuda:ayudaFlujos(univDetalle()) },
     { label:'Total salidas', ico:'ti-arrow-up-circle', val:totOut,
@@ -1240,12 +1290,14 @@ function renderKPIs(){
     /* null >= 0 da true en JS, y el signo quedaba pegado a la raya. */
     var valTxt=(k.val===null||k.val===undefined) ? '—'
              : (k.signed&&k.val>=0?'+':'')+nfmt(k.val);
-    html+='<div class="kpi" style="--kc:'+cvar(k.color)+'">'+
+    html+='<div class="kpi'+(k.dudoso?' kpi-dudoso':'')+'" style="--kc:'+cvar(k.color)+'">'+
       '<div class="kpi-label"><i class="ti '+k.ico+'"></i>'+k.label+
         (k.ayuda ? '<i class="ti ti-info-circle kpi-i" tabindex="0" title="'+
-                   String(k.ayuda).replace(/"/g,'&quot;')+'"></i>' : '')+'</div>'+
-      '<div class="kpi-val" style="color:'+cvar(k.color)+'">'+valTxt+'</div>'+
-      '<div class="kpi-sub">'+k.sub+'</div></div>';
+                   String(k.ayuda).replace(/"/g,'&quot;')+'"></i>' : '')+
+        (k.dudoso ? '<i class="ti ti-alert-triangle-filled kpi-i kpi-i-warn" tabindex="0" title="'+
+                   String(k.porQue).replace(/"/g,'&quot;')+'"></i>' : '')+'</div>'+
+      '<div class="kpi-val" style="color:'+(k.dudoso?'var(--text-muted)':cvar(k.color))+'">'+valTxt+'</div>'+
+      '<div class="kpi-sub">'+k.sub+(k.dudoso?' · no medido':'')+'</div></div>';
   });
   document.getElementById('kpis').innerHTML=html;
 }

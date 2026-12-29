@@ -1088,6 +1088,14 @@ function toggleTheme(){ applyTheme(temaActual==='dark'?'light':'dark'); }
     var w=window.__mesURL;
     if(w.anio<t.y || (w.anio===t.y && w.mes<=t.m)){ anio=w.anio; mes=w.mes; }
   }
+  /*  Y EL BOTON RESALTADO TIENE QUE SER EL DEL UNIVERSO QUE SE VA A MOSTRAR.
+      El bloque que lee la URL corre antes de que existan los botones, así que
+      la marca va acá. Sin esto la pantalla muestra REDTEC con "Clientes"
+      encendido, que es peor que no traer el universo: miente sobre lo que se
+      está viendo. */
+  document.querySelectorAll('#seg-universo button').forEach(function(b){
+    b.classList.toggle('on', b.dataset.u===universo);
+  });
 
   try{ var f=parseInt(localStorage.getItem('cal_fs'),10); if(!isNaN(f)&&f>=0&&f<FSLEVELS.length) fsIdx=f; }catch(e){}
   applyFs();

@@ -1,0 +1,1612 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<script src="/sesion.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stock & Flujos · m3link</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.14.0/dist/tabler-icons.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg-page:#0f1117; --bg-surface:#181b23; --bg-card:#1e222d; --bg-input:#252932;
+    --bg-hover:#252d3a; --bg-active:#1a2a1f; --bg-row-alt:#1a1d25;
+    --border:rgba(255,255,255,0.07); --border-md:rgba(255,255,255,0.12); --border-accent:rgba(74,222,128,.35);
+    --text-primary:#e8eaf0; --text-secondary:#9da3b4; --text-muted:#5a6070;
+    --accent:#4ade80; --accent-dim:rgba(74,222,128,0.15); --red-logo:#C0170C;
+    --radius-sm:6px; --radius-md:9px; --radius-lg:13px;
+    --danger:#f87171; --danger-bg:rgba(248,113,113,.12); --warn:#fbbf24; --warn-bg:rgba(251,191,36,.12); --cell-out:#fb923c;
+    /* Flujos: entradas verde-azuladas, salidas cálidas */
+    --in-emision:#4ade80; --in-reversa:#22d3ee; --in-transf:#818cf8; --in-otras:#a3e635;
+    --out-devol:#f87171; --out-retiro:#fb923c; --out-transf:#c084fc; --out-reconf:#fbbf24; --out-otras:#f472b6; --out-reub:#94a3b8;
+  }
+  /* ===== TEMA CLARO (sol/luna) ===== */
+  :root[data-theme="light"] {
+    --bg-page:#f4f6fa; --bg-surface:#ffffff; --bg-card:#ffffff; --bg-input:#eef1f6;
+    --bg-hover:#e9eef6; --bg-active:#e7f6ec; --bg-row-alt:#f7f9fc;
+    --border:rgba(15,23,42,.10); --border-md:rgba(15,23,42,.18); --border-accent:rgba(22,163,74,.40);
+    --text-primary:#101828; --text-secondary:#475467; --text-muted:#667085;
+    --accent:#15803d; --accent-dim:rgba(21,128,61,0.12);
+    --ov-bg:rgba(244,246,250,.88); --tt-bg:#1f2937;
+    --in-emision:#15803d; --in-reversa:#0e7490; --in-transf:#4338ca; --in-otras:#4d7c0f;
+    --out-devol:#b91c1c; --out-retiro:#c2410c; --out-transf:#7e22ce; --out-reconf:#b45309;
+    --out-otras:#be185d; --out-reub:#475569;
+    --danger:#b91c1c; --danger-bg:rgba(185,28,28,.10); --warn:#b45309; --warn-bg:rgba(180,83,9,.12); --cell-out:#c2410c;
+  }
+  :root { --ov-bg:rgba(15,17,23,.82); --tt-bg:#1a2141; }
+
+  /* Accesibilidad: viven en la barra de controles, NUNCA en .topbar
+     (el workspace de pestañas oculta .topbar con display:none) */
+  .acc-grp { display:inline-flex; gap:6px; align-items:center; }
+  .acc-btn { background:var(--bg-input); border:1px solid var(--border-md); color:var(--text-secondary);
+             width:34px; height:30px; border-radius:7px; cursor:pointer; font-family:inherit;
+             display:inline-flex; align-items:center; justify-content:center; transition:all .15s; }
+  .acc-btn:hover { color:var(--accent); border-color:var(--border-accent); background:var(--bg-hover); }
+  .acc-btn .aaa { font-weight:700; letter-spacing:-1px; line-height:1; }
+  .acc-btn .aaa b:nth-child(1){ font-size:9px; } .acc-btn .aaa b:nth-child(2){ font-size:12px; }
+  .acc-btn .aaa b:nth-child(3){ font-size:15px; }
+  .acc-btn i { font-size:16px; }
+
+  /* Modal de detalle mensual */
+  .mdl { position:fixed; inset:0; background:var(--ov-bg); backdrop-filter:blur(3px); z-index:600;
+         display:none; align-items:center; justify-content:center; padding:20px; }
+  .mdl.show { display:flex; }
+  .mdl-box { background:var(--bg-surface); border:1px solid var(--border-md); border-radius:var(--radius-lg);
+             width:min(560px,100%); max-height:86vh; overflow:auto; padding:18px 20px 20px; }
+  .mdl-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:14px; }
+  .mdl-title { font-size:15px; font-weight:700; }
+  .mdl-title small { display:block; font-size:11px; font-weight:400; color:var(--text-muted); margin-top:3px; }
+  .mdl-x { background:transparent; border:none; color:var(--text-muted); font-size:20px; cursor:pointer; line-height:1; padding:2px 6px; }
+  .mdl-x:hover { color:var(--text-primary); }
+  .cuadre-ok  { color:var(--accent); }
+  .cuadre-bad { color:var(--danger); }
+  .cuadre-box { margin-top:14px; padding:10px 12px; border-radius:var(--radius-sm); font-size:11.5px;
+                border:1px solid var(--border-md); background:var(--bg-card); }
+  tbody tr.clickable { cursor:pointer; }
+  th.col-cuadre, td.col-cuadre { text-align:center !important; }
+  .warn-note { font-size:11px; color:var(--warn); margin-top:8px; display:none; }
+
+  /* ═══ SELECTOR DE PERÍODO ══════════════════════════════════════════════
+     El mismo constructor de OPERACIONES REDTEC y de Emisiones vs
+     Transferencias. #f-desde y #f-hasta siguen siendo los mismos inputs que
+     lee rangoActual(); sólo cambia el envoltorio. */
+  .rg{position:relative;display:inline-block}
+  .rg-pill{display:inline-flex;align-items:center;gap:6px;background:var(--bg-input);
+    border:1px solid var(--border-md);border-radius:var(--radius-sm);padding:3px 4px}
+  .rg-pill button{background:transparent;border:0;color:var(--text-secondary);cursor:pointer;
+    font:inherit;font-size:14px;padding:2px 7px;border-radius:5px;line-height:1}
+  .rg-pill button:hover:not(:disabled){background:var(--bg-hover);color:var(--text-primary)}
+  .rg-pill button:disabled{opacity:.3;cursor:not-allowed}
+  .rg-txt{font-size:12.5px;min-width:200px;text-align:center;cursor:pointer;
+    padding:3px 8px;border-radius:5px;color:var(--text-primary);font-variant-numeric:tabular-nums}
+  .rg-txt:hover{background:var(--bg-hover)}
+  .rg-pop{position:absolute;top:calc(100% + 7px);left:0;z-index:80;background:var(--bg-card);
+    border:1px solid var(--border-md);border-radius:11px;padding:12px;
+    box-shadow:0 20px 55px rgba(0,0,0,.45);display:none;min-width:320px}
+  .rg-pop.on{display:block}
+  .rg-ata{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+  .rg-ata button{background:var(--bg-input);border:1px solid var(--border);
+    color:var(--text-secondary);border-radius:7px;padding:7px 9px;font:inherit;
+    font-size:11.5px;cursor:pointer;text-align:left}
+  .rg-ata button:hover{border-color:var(--accent);color:var(--text-primary)}
+  .rg-ata button.on{background:var(--accent-dim);border-color:var(--border-accent);
+    color:var(--accent);font-weight:600}
+  .rg-campos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .rg-campos label{font-size:9.5px;color:var(--text-muted);text-transform:uppercase;
+    letter-spacing:.5px;display:block;margin-bottom:3px}
+  .rg-campos input{width:100%}
+
+
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; font-family:'Inter',-apple-system,sans-serif; font-size:13px; background:var(--bg-page); color:var(--text-primary); -webkit-font-smoothing:antialiased; }
+
+  /* TOPBAR */
+  .topbar { position:fixed;top:0;left:0;right:0;z-index:100;height:50px;background:var(--bg-surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 1.25rem;gap:12px; }
+  .logo { display:flex;align-items:center;gap:9px;text-decoration:none;color:inherit;cursor:pointer; }
+  .logo-mark { width:30px;height:30px;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.3)); }
+  .logo-name { font-weight:600;font-size:13.5px;color:var(--text-primary); }
+  .logo-sep { width:1px;height:18px;background:var(--border-md);margin:0 6px; }
+  .topbar-title { font-size:12.5px;color:var(--text-secondary);display:flex;align-items:center;gap:7px; }
+  .live-dot { width:7px;height:7px;background:var(--accent);border-radius:50%;animation:pulse 2.5s ease-in-out infinite;box-shadow:0 0 6px var(--accent); }
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+  .topbar-right { margin-left:auto;display:flex;align-items:center;gap:10px; }
+  .avatar { width:27px;height:27px;border-radius:50%;background:#1a2a1f;color:var(--accent);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-accent); }
+  .user-email { font-size:11.5px;color:var(--text-secondary); }
+  .logout-btn { color:var(--danger);text-decoration:none;font-size:12px;font-weight:600;padding:4px 10px;border-radius:6px;background:var(--danger-bg);border:1px solid var(--danger-bg); }
+
+  .wrap { max-width:1500px; margin:0 auto; padding:70px 1.5rem 3rem; }
+
+  /* HEADER */
+  .page-head { display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:18px; }
+  .page-title { font-size:20px;font-weight:700;letter-spacing:-.3px; }
+  .page-title .em { color:var(--accent); }
+  .breadcrumb { font-size:11.5px;color:var(--text-muted);margin-top:5px; }
+
+  /* CONTROLES */
+  .controls { display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:12px 14px;margin-bottom:16px; }
+  .ctrl-label { font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;font-weight:600; }
+  .seg { display:inline-flex;background:var(--bg-input);border:1px solid var(--border-md);border-radius:7px;overflow:hidden; }
+  .seg button { background:transparent;border:none;color:var(--text-secondary);font-family:inherit;font-size:12px;font-weight:500;padding:6px 13px;cursor:pointer;transition:all .12s; }
+  .seg button.on { background:var(--accent);color:#0f1117;font-weight:600; }
+  .seg button:not(.on):hover { background:var(--bg-hover);color:var(--text-primary); }
+  input[type=date],select.ctrl { background:var(--bg-input);border:1px solid var(--border-md);color:var(--text-primary);padding:6px 10px;border-radius:6px;font-size:12px;font-family:inherit;outline:none; }
+  input[type=date]:focus,select.ctrl:focus { border-color:var(--accent); }
+  .btn { background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent);padding:6px 15px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s; }
+  .btn:hover:not(:disabled) { background:var(--accent);color:#0f1117; }
+  .btn:disabled { opacity:.5;cursor:not-allowed; }
+  .btn-ghost { background:transparent;border:1px solid var(--border-md);color:var(--text-secondary); }
+  .btn-ghost:hover { color:var(--text-primary);background:var(--bg-hover); }
+  .status-pill { font-size:10.5px;padding:3px 9px;border-radius:10px;font-weight:600;letter-spacing:.3px;margin-left:auto; }
+  .status-pill.live { background:rgba(74,222,128,.12);color:var(--accent); }
+  .status-pill.load { background:var(--warn-bg);color:var(--warn); }
+  .status-pill.err  { background:var(--danger-bg);color:var(--danger); }
+  .status-pill.cache { background:rgba(129,140,248,.15);color:#a5b4fc; }
+
+  /* KPI CARDS */
+  .kpi-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px; }
+  .kpi { background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-md);padding:14px 16px;position:relative;overflow:hidden; }
+  .kpi::before { content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--kc,var(--accent)); }
+  .kpi-label { font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;font-weight:600;display:flex;align-items:center;gap:6px; }
+  /* El (i) tiene que verse CONSULTABLE: sin esto es un adorno que nadie toca.
+     cursor:help y el realce al pasar por encima son la única pista de que ahí
+     hay una explicación. tabindex lo hace alcanzable con el teclado. */
+  /* El reparto por planta va SANGRADO y más tenue: son partes del total de
+     arriba, no renglones nuevos del cuadre. */
+  /*  El aviso de serie corrida. Va arriba de los KPI porque corrige lo que
+      esos mismos KPI muestran: abajo nadie lo lee a tiempo. */
+  .aviso-serie { display:flex;gap:11px;align-items:flex-start;margin:0 0 14px;padding:12px 15px;
+    border:1px solid var(--warn,#d98324);border-left-width:3px;border-radius:9px;
+    background:rgba(217,131,36,.09);color:var(--text-secondary);font-size:12.5px;line-height:1.55; }
+  .aviso-serie i { color:var(--warn,#d98324);font-size:17px;flex:0 0 auto;margin-top:1px; }
+  .aviso-serie b { color:var(--text-primary); }
+  .decomp-sub-rotulo { font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);padding:10px 0 2px 46px; }
+  .decomp-row.decomp-sub { padding-left:34px;opacity:.9; }
+  .decomp-row.decomp-sub .decomp-val { font-weight:600; }
+  .decomp-ico-sub { background:var(--bg-3,rgba(255,255,255,.04));color:var(--text-muted); }
+  .kpi-i { cursor:help;opacity:.55;font-size:13px;transition:opacity .15s,color .15s; }
+  .kpi-i:hover, .kpi-i:focus { opacity:1;color:var(--accent);outline:none; }
+  .kpi-val { font-size:26px;font-weight:700;font-family:'JetBrains Mono',monospace;margin-top:6px;letter-spacing:-.5px; }
+  .kpi-sub { font-size:11px;color:var(--text-secondary);margin-top:3px;display:flex;align-items:center;gap:5px; }
+  .delta-up { color:var(--accent); } .delta-down { color:var(--danger); }
+
+  /* GRID PRINCIPAL */
+  .grid-2 { display:grid;grid-template-columns:1.6fr 1fr;gap:16px;margin-bottom:16px; }
+  @media(max-width:1000px){ .grid-2 { grid-template-columns:1fr; } }
+  .card { background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:16px 18px; }
+  .card-head { display:flex;align-items:center;justify-content:space-between;margin-bottom:14px; }
+  .card-title { font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px; }
+  .card-title i { color:var(--accent); }
+  .card-hint { font-size:10.5px;color:var(--text-muted); }
+  .chart-box { position:relative;height:300px; }
+  .chart-box.tall { height:340px; }
+
+  /* CASCADA / WATERFALL de flujos */
+  .flow-legend { display:flex;flex-wrap:wrap;gap:10px;margin-top:12px; }
+  .flow-chip { display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary); }
+  .flow-dot { width:10px;height:10px;border-radius:3px; }
+
+  /* TABLA descomposición */
+  .decomp { display:flex;flex-direction:column;gap:2px; }
+  .decomp-row { display:flex;align-items:center;gap:10px;padding:7px 4px;border-bottom:1px solid var(--border); }
+  .decomp-row:last-child { border-bottom:none; }
+  .decomp-row.total { border-top:2px solid var(--border-accent);margin-top:4px;padding-top:10px; }
+  .decomp-ico { width:26px;height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0; }
+  .decomp-name { font-size:12.5px;flex:1; }
+  .decomp-name small { display:block;font-size:10px;color:var(--text-muted);margin-top:1px; }
+  .decomp-val { font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:600; }
+  .decomp-bar-wrap { width:90px;height:6px;background:var(--bg-input);border-radius:3px;overflow:hidden; }
+  .decomp-bar { height:100%;border-radius:3px; }
+  .sign-in { color:var(--accent); } .sign-out { color:var(--danger); }
+
+  /* TABLA MENSUAL */
+  .tbl-scroll { overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-md); }
+  table { width:100%;border-collapse:collapse;font-size:12px; }
+  thead th { background:var(--bg-surface);color:var(--text-secondary);font-weight:600;text-align:right;padding:9px 12px;position:sticky;top:0;font-size:11px;text-transform:uppercase;letter-spacing:.3px;border-bottom:1px solid var(--border-md);white-space:nowrap; }
+  thead th:first-child { text-align:left; }
+  tbody td { padding:8px 12px;text-align:right;font-family:'JetBrains Mono',monospace;border-bottom:1px solid var(--border);white-space:nowrap; }
+  tbody td:first-child { text-align:left;font-family:'Inter',sans-serif;font-weight:500;color:var(--text-primary); }
+  tbody tr:hover { background:var(--bg-hover); }
+  tbody tr.tot-row { background:var(--bg-active);font-weight:700; }
+  tbody tr.tot-row td { color:var(--accent); }
+  .cell-in { color:var(--accent); } .cell-out { color:var(--cell-out); } .cell-muted { color:var(--text-muted); }
+
+  /* OVERLAY */
+  .overlay { position:fixed;inset:0;background:rgba(15,17,23,.82);backdrop-filter:blur(3px);z-index:500;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px; }
+  .overlay.show { display:flex; }
+  .spinner { width:42px;height:42px;border:3px solid var(--border-md);border-top-color:var(--accent);border-radius:50%;animation:spin 0.8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .ov-txt { font-size:13px;color:var(--text-primary);font-weight:500; }
+  .ov-sub { font-size:11px;color:var(--text-muted); }
+  .ov-prog { width:220px;height:5px;background:var(--bg-input);border-radius:3px;overflow:hidden; }
+  .ov-prog-bar { height:100%;background:var(--accent);width:0%;transition:width .3s; }
+
+  .empty { text-align:center;padding:50px 20px;color:var(--text-muted);font-size:13px; }
+  .empty i { font-size:34px;display:block;margin-bottom:10px;opacity:.5; }
+  .section-label { font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;color:var(--text-muted);margin:22px 0 10px;display:flex;align-items:center;gap:8px; }
+  .section-label::after { content:'';flex:1;height:1px;background:var(--border); }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <a class="logo" href="m3link_dashboard_dark.html" title="Volver al panel M3LINK">
+    <img class="logo-mark" src="data:image/png;base64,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" alt="REDTEC">
+    <span class="logo-name">Análisis</span>
+  </a>
+  <div class="logo-sep"></div>
+  <div class="topbar-title"><span class="live-dot"></span>m3link · Stock &amp; Flujos de pallets</div>
+  <div class="topbar-right">
+    <div class="avatar" id="at-avatar" title="Cargando...">?</div>
+    <span class="user-email" id="at-user-email">Cargando...</span>
+    <a href="/logout" class="logout-btn" title="Cerrar sesión">Cerrar sesión</a>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="page-title">Stock <span class="em">Sistema</span></div>
+      <div class="breadcrumb">Operaciones › Stock SAP › Vista unificada Clientes + Retail · fuente SAP (cuadre propio)</div>
+      <div class="breadcrumb" style="opacity:.75">Los saldos los mide saldo-pool sobre la bodega entera; los flujos son los conceptos del informe. La columna CUADRE muestra el residuo entre ambos. En <b>retail</b> el saldo incluye la ubicación de sistema, que M2LINK excluye (~18.500 al 24-dic-2026).</div>
+    </div>
+    <a href="stock-calendario.html" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;gap:7px"><i class="ti ti-calendar-month"></i> Calendario diario</a>
+  </div>
+
+  <!-- CONTROLES -->
+  <div class="controls">
+    <span class="ctrl-label">Universo</span>
+    <div class="seg" id="seg-universo">
+      <button class="on" data-u="clientes" onclick="setUniverso('clientes')">Clientes</button>
+      <button data-u="retail" onclick="setUniverso('retail')">Retail</button>
+      <button data-u="ambos" onclick="setUniverso('ambos')">Ambos</button>
+      <button data-u="redtec" onclick="setUniverso('redtec')">Bodegas REDTEC</button>
+    </div>
+
+    <span class="ctrl-label" style="margin-left:8px">Período</span>
+    <div class="rg" id="rg">
+      <div class="rg-pill">
+        <button id="rg-prev" title="Período anterior">&#8249;</button>
+        <div class="rg-txt" id="rg-txt">&mdash;</div>
+        <button id="rg-next" title="Período siguiente">&#8250;</button>
+      </div>
+      <div class="rg-pop" id="rg-pop">
+        <div class="rg-ata" id="rg-atajos"></div>
+        <div class="rg-campos">
+          <div><label>Desde</label><input type="date" id="f-desde"></div>
+          <div><label>Hasta</label><input type="date" id="f-hasta"></div>
+        </div>
+      </div>
+    </div>
+
+    <span class="ctrl-label" id="lbl-detalle" style="margin-left:8px;display:none">Detalle</span>
+    <div class="seg" id="seg-detalle" style="display:none">
+      <button class="on" data-d="clientes" onclick="setDetalle('clientes')">Clientes</button>
+      <button data-d="retail" onclick="setDetalle('retail')">Retail</button>
+    </div>
+
+    <button class="btn" id="btn-cargar" onclick="cargar()">Cargar</button>
+    <button class="btn btn-ghost" onclick="refrescar()" title="Volver a consultar el API (ignorar memoria)"><i class="ti ti-refresh"></i></button>
+
+    <span class="acc-grp">
+      <button class="acc-btn" id="btn-fs" onclick="ciclarFs()" title="Tamaño de texto" aria-label="Cambiar tamaño de texto">
+        <span class="aaa"><b>a</b><b>A</b><b>A</b></span>
+      </button>
+      <button class="acc-btn" id="btn-tema" onclick="toggleTheme()" title="Tema claro / oscuro" aria-label="Cambiar tema">
+        <i class="ti ti-moon" id="ico-tema"></i>
+      </button>
+    </span>
+
+    <span class="status-pill load" id="status">Cargando…</span>
+  </div>
+
+  <div id="content" style="display:none">
+    <!-- KPIs -->
+    <div id="aviso-serie" class="aviso-serie" style="display:none"></div>
+    <div class="kpi-grid" id="kpis"></div>
+
+    <!-- Evolución + descomposición -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title"><i class="ti ti-chart-area-line"></i> Evolución del stock de cierre</div>
+          <div class="card-hint" id="evo-hint">saldo final por mes</div>
+        </div>
+        <div class="chart-box tall"><canvas id="chart-evo"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title"><i class="ti ti-arrows-split"></i> Descomposición del período<span id="tit-decomp" style="color:var(--text-muted);font-weight:400"></span></div>
+        </div>
+        <div class="decomp" id="decomp"></div>
+      </div>
+    </div>
+
+    <!-- Flujos apilados -->
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head">
+        <div class="card-title"><i class="ti ti-chart-bar"></i> Flujo neto por mes<span id="tit-flujos" style="color:var(--text-muted);font-weight:400"></span></div>
+        <div class="card-hint">entradas − salidas · clic en un mes para ver el detalle</div>
+      </div>
+      <div class="chart-box tall"><canvas id="chart-flujos"></canvas></div>
+      <div class="flow-legend" id="flow-legend"></div>
+    </div>
+
+    <!-- Saldo por bodega · solo en el universo REDTEC -->
+    <div id="bloque-bodegas" style="display:none">
+      <div class="section-label"><i class="ti ti-building-warehouse"></i> Saldo por bodega<span id="tit-bodegas" style="font-weight:400;text-transform:none;letter-spacing:0"></span></div>
+      <div class="warn-note" id="nota-bodegas"></div>
+      <div class="tbl-scroll">
+        <table id="tbl-bodegas">
+          <thead id="thead-bodegas"></thead>
+          <tbody id="tbody-bodegas"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tabla mensual -->
+    <div class="section-label"><i class="ti ti-table"></i> Detalle mensual<span id="tit-tabla" style="font-weight:400;text-transform:none;letter-spacing:0"></span></div>
+    <div class="warn-note" id="warn-parcial"></div>
+    <div class="tbl-scroll">
+      <table id="tbl">
+        <thead id="thead"></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="empty" class="empty">
+    <i class="ti ti-database-search"></i>
+    Consultando el cuadre…
+  </div>
+</div>
+
+<div class="mdl" id="mdl" onclick="if(event.target===this)cerrarMdl()">
+  <div class="mdl-box">
+    <div class="mdl-head">
+      <div class="mdl-title" id="mdl-title">Detalle</div>
+      <button class="mdl-x" onclick="cerrarMdl()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="decomp" id="mdl-body"></div>
+    <div class="cuadre-box" id="mdl-cuadre"></div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="spinner"></div>
+  <div class="ov-txt" id="ov-txt">Consultando el cuadre…</div>
+  <div class="ov-sub" id="ov-sub"></div>
+  <div class="ov-prog"><div class="ov-prog-bar" id="ov-bar"></div></div>
+</div>
+
+<script>
+/* =====================================================================
+   STOCK & FLUJOS — dashboard unificado Clientes + Retail
+   FUENTE: /api/cuadre-rojos, que lee los blobs cuadre/YYYY-MM.json que arma
+   backfill/armar-cuadre-rojos.js desde las lineas de bodega de SAP. Antes
+   esto leia de RDTOut (apirdt1), que se dio de baja; el endpoint propio
+   devuelve el MISMO contrato, por eso la pantalla no cambio.
+   Los saldos se encadenan desde cuadre/ancla.json: si la cadena esta cortada
+   vuelven en null y la pantalla los muestra como '—', NO como cero.
+   APIs:
+     CLIENTES  /api/cuadre-rojos?universo=clientes&desde=&hasta=
+       campos: saldoInicial, emision, devolucion, transferencias,
+               entradaPalletReversa, salidaPalletReconfirmar, diferencia,
+               saldoFinal, totalEntradas, totalSalida
+     RETAIL    /api/cuadre-rojos?universo=retail&desde=&hasta=   (igual que clientes)
+       campos: saldoInicial, transferencias, salidaPalletReconfirmar,
+               otrasEntradas, entradaPalletReversa, retiros, otrasSalidas,
+               reubicacionSistema, diferencia, saldoFinal, totalEntradas, totalSalida
+   El bloque mensual se mantiene: ya no es una restricción del proveedor,
+   es la grana que la pantalla muestra (la serie por mes).
+   ===================================================================== */
+var isDev = (location.hostname==='localhost'||location.hostname==='127.0.0.1');
+
+/* RDTOut se dio de baja: en local se usa el mismo endpoint propio. */
+var CLI_DIRECT=CLI_PROXY_LOCAL('clientes');
+var RET_DIRECT=CLI_PROXY_LOCAL('retail');
+function CLI_PROXY_LOCAL(u){ return '/api/cuadre-rojos?universo='+u; }
+var CLI_PROXY ='/api/cuadre-rojos?universo=clientes';
+var RET_PROXY ='/api/cuadre-rojos?universo=retail';
+
+/* Estado */
+var universo='clientes', periodo='ytd', detalle='clientes';
+var bloquesFallidos=0, autoCarga=false;
+var CONCURRENCIA=4;   // meses en paralelo (el API aguanta; evita esperas largas)
+var datos={ clientes:[], retail:[], redtec:[] };   // arreglos de {mes, ...campos}
+var planta=null;        // data/planta.json crudo, para la tabla por bodega
+var plantaParcial=false; // el ultimo dia del rango no es cierre firme
+var chartEvo=null, chartFlujos=null;
+var forzarRefresh=false;
+function refrescar(){ forzarRefresh=true; cargar(); }
+
+/* Definición de flujos por universo (signo, color, etiqueta, campo API) */
+var FLUJOS = {
+  clientes: [
+    { k:'emision',                campo:'emision',                sign:+1, color:'--in-emision',  label:'Emisión',                  desc:'clientes despachan a retail' },
+    { k:'entradaPalletReversa',   campo:'entradaPalletReversa',   sign:+1, color:'--in-reversa',  label:'Entrada reversa',          desc:'retail devuelve a clientes' },
+    { k:'devolucion',             campo:'devolucion',             sign:-1, color:'--out-devol',   label:'Devolución',               desc:'sale del circuito' },
+    { k:'transferencias',         campo:'transferencias',         sign:-1, color:'--out-transf',  label:'Transferencias',           desc:'movimientos entre bodegas' },
+    { k:'salidaPalletReconfirmar',campo:'salidaPalletReconfirmar',sign:-1, color:'--out-reconf',  label:'Salida reconfirmar',       desc:'origen clientes' }
+  ],
+  /* Cuadre verificado con dato real 01/07:
+     saldoFinal = saldoInicial + (transferencias + salidaPalletReconfirmar + otrasEntradas)
+                              − (entradaPalletReversa + retiros + otrasSalidas + reubicacionSistema) */
+  retail: [
+    { k:'transferencias',         campo:'transferencias',         sign:+1, color:'--in-transf',   label:'Transferencias',           desc:'clientes → retail' },
+    { k:'salidaPalletReconfirmar',campo:'salidaPalletReconfirmar',sign:+1, color:'--in-emision',  label:'Salida reconfirmar',       desc:'entra a retail' },
+    { k:'otrasEntradas',          campo:'otrasEntradas',          sign:+1, color:'--in-otras',    label:'Otras entradas',           desc:'sin etiqueta' },
+    { k:'entradaPalletReversa',   campo:'entradaPalletReversa',   sign:-1, color:'--out-devol',   label:'Entrada reversa',          desc:'retail → clientes' },
+    { k:'retiros',                campo:'retiros',                sign:-1, color:'--out-retiro',  label:'Retiros',                  desc:'retail → bodegas REDTEC' },
+    { k:'otrasSalidas',           campo:'otrasSalidas',           sign:-1, color:'--out-otras',   label:'Otras salidas',            desc:'sin etiqueta' },
+    { k:'reubicacionSistema',     campo:'reubicacionSistema',     sign:-1, color:'--out-reub',    label:'Reubicación sistema',      desc:'a ubicación de sistema' }
+  ],
+  /* REDTEC no tiene los conceptos del informe del proveedor: M2LINK nunca
+     armó ese desglose para las bodegas propias. Lo que sí hay, medido de los
+     movimientos, es lo que entró y lo que salió de cada bodega. Con eso el
+     cuadre cierra EXACTO —residuo 0 en los 12 meses de 2026— porque apertura
+     y cierre salen de la misma serie que las entradas y salidas, no de dos
+     fuentes distintas que hay que reconciliar. */
+  redtec: [
+    { k:'entradas', campo:'entradas', sign:+1, color:'--in-emision',  label:'Entradas', desc:'llega a bodegas REDTEC' },
+    { k:'salidas',  campo:'salidas',  sign:-1, color:'--out-retiro',  label:'Salidas',  desc:'sale de bodegas REDTEC' }
+  ]
+};
+
+/* ---------- Utilidades de fecha ---------- */
+function pad(n){ return n<10?'0'+n:''+n; }
+function iso(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function hoy(){ var d=new Date(); d.setHours(12,0,0,0); return d; }
+function ayer(){ var d=hoy(); d.setDate(d.getDate()-1); return d; }
+function primerDiaAnio(){ var d=hoy(); return new Date(d.getFullYear(),0,1,12); }
+function primerDiaMes(){ var d=hoy(); return new Date(d.getFullYear(),d.getMonth(),1,12); }
+function menosDias(n){ var d=hoy(); d.setDate(d.getDate()-n); return d; }
+function nombreMes(y,m){ return ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][m]+' '+String(y).slice(2); }
+
+/* Genera lista de bloques mensuales [{desde,hasta,label,y,m}] entre dos fechas */
+function bloquesMensuales(desde, hasta){
+  var bloques=[], cur=new Date(desde.getFullYear(), desde.getMonth(), 1, 12);
+  var fin=new Date(hasta.getFullYear(), hasta.getMonth(), 1, 12);
+  while(cur<=fin){
+    var y=cur.getFullYear(), m=cur.getMonth();
+    var ini=new Date(y,m,1,12);
+    var finMes=new Date(y,m+1,0,12);           // último día del mes
+    var d0=(ini<desde)?desde:ini;
+    var d1=(finMes>hasta)?hasta:finMes;
+    bloques.push({ desde:iso(d0), hasta:iso(d1), label:nombreMes(y,m), y:y, m:m });
+    cur=new Date(y,m+1,1,12);
+  }
+  return bloques;
+}
+
+function nfmt(n){ if(n===null||n===undefined||isNaN(n))return '—'; return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
+/*  Minutos desde que se guardó algo. Un sello ilegible o del futuro cuenta
+    como infinitamente viejo: ante la duda se vuelve a pedir el dato, que es
+    el error barato. */
+function edadMin(sello){
+  var t=Date.parse(sello);
+  if(!sello || isNaN(t)) return Infinity;
+  var m=(Date.now()-t)/60000;
+  return m<0 ? Infinity : m;
+}
+function textoEdad(sello){
+  var m=edadMin(sello);
+  if(!isFinite(m)) return 'de antes';
+  if(m<1) return 'recién';
+  return 'hace '+Math.round(m)+' min';
+}
+/* El nombre de la planta sale del dato, no de una constante: va escapado. */
+function esc1(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function cvar(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+/* ---------- Fetch ---------- */
+function fetchCli(desde,hasta){
+  var base=isDev?CLI_DIRECT:CLI_PROXY;
+  var url=base+(base.indexOf('?')<0?'?':'&')+'desde='+desde+'&hasta='+hasta+'&_='+Date.now();
+  return fetch(url,{cache:'no-cache',headers:{'Accept':'application/json'}})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
+}
+/* RETAIL ahora acepta rango (endpoint xrangofechas): pedimos el MES completo,
+   igual que clientes, para que los flujos (transferencias, retiros…) sean del mes
+   entero y no de un solo día. */
+function fetchRet(desde,hasta){
+  var base=isDev?RET_DIRECT:RET_PROXY;
+  var url=base+(base.indexOf('?')<0?'?':'&')+'desde='+desde+'&hasta='+hasta+'&_='+Date.now();
+  return fetch(url,{cache:'no-cache',headers:{'Accept':'application/json'}})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
+}
+
+/* ---------- Overlay ---------- */
+function ov(show,txt,sub,pct){
+  var o=document.getElementById('overlay');
+  if(show){ o.classList.add('show'); } else { o.classList.remove('show'); }
+  if(txt!==undefined) document.getElementById('ov-txt').textContent=txt;
+  if(sub!==undefined) document.getElementById('ov-sub').textContent=sub;
+  if(pct!==undefined) document.getElementById('ov-bar').style.width=pct+'%';
+}
+function setStatus(cls,txt){ var s=document.getElementById('status'); s.className='status-pill '+cls; s.textContent=txt; }
+
+/* ---------- Controles ---------- */
+function hayDatos(){ return (datos.clientes && datos.clientes.length) || (datos.retail && datos.retail.length); }
+function setUniverso(u){
+  universo=u;
+  document.querySelectorAll('#seg-universo button').forEach(function(b){ b.classList.toggle('on', b.dataset.u===u); });
+  document.getElementById('lbl-detalle').style.display=(u==='ambos')?'inline':'none';
+  document.getElementById('seg-detalle').style.display=(u==='ambos')?'inline-flex':'none';
+  cargar();   // usa caché si ya se consultó
+}
+/* Sólo aplica en universo 'Ambos': elige de cuál serie se arman KPIs,
+   descomposición, flujos y tabla (el gráfico de evolución muestra las dos). */
+function setDetalle(d){
+  detalle=d;
+  document.querySelectorAll('#seg-detalle button').forEach(function(b){ b.classList.toggle('on', b.dataset.d===d); });
+  if(hayDatos()) render();
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+   SELECTOR DE PERÍODO · el mismo constructor del resto de la plataforma
+
+   Antes: cuatro botones fijos y un rango "Personalizado" escondido detrás de
+   uno de ellos. Ahora el período siempre está a la vista, escrito en claro, y
+   las flechas corren la ventana completa.
+
+   Los atajos NO reimplantan las fechas: llaman a los mismos ayer(),
+   primerDiaMes(), primerDiaAnio() y menosDias() que ya usaba rangoActual(),
+   así que "Mes actual" sigue significando exactamente lo mismo que antes —
+   incluido el caso del día 1, que cae al mes anterior en vez de dar un rango
+   invertido. Y como todo queda resuelto en #f-desde/#f-hasta, rangoActual()
+   sigue funcionando sin tocarle una línea.
+   ═════════════════════════════════════════════════════════════════════════ */
+var RG_MESES = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+
+var RG_ATAJOS = [
+  ['Mes actual', function(){
+      var ini = primerDiaMes(), h = ayer();
+      // Mismo cuidado que tenía rangoActual(): el día 1 no tiene días cerrados.
+      if (h < ini) ini = new Date(ini.getFullYear(), ini.getMonth()-1, 1, 12);
+      return [ini, h]; }],
+  ['Mes pasado', function(){
+      var d = hoy();
+      return [new Date(d.getFullYear(), d.getMonth()-1, 1, 12),
+              new Date(d.getFullYear(), d.getMonth(), 0, 12)]; }],
+  ['Últimos 90 días',  function(){ return [menosDias(90), ayer()]; }],
+  ['Últimos 180 días', function(){ return [menosDias(180), ayer()]; }],
+  ['Año a la fecha',   function(){ return [primerDiaAnio(), ayer()]; }],
+  ['Año pasado',       function(){ var a = hoy().getFullYear() - 1;
+      return [new Date(a,0,1,12), new Date(a,11,31,12)]; }],
+];
+
+function rgDe(v){ return new Date(v + 'T12:00:00'); }
+function rgRotulo(a, b){
+  if (!a || !b) return '—';
+  var d = rgDe(a), h = rgDe(b);
+  var f = function(x){ return x.getDate() + ' ' + RG_MESES[x.getMonth()] + ' ' + x.getFullYear(); };
+  return f(d) + '  →  ' + f(h);
+}
+/** Marca el atajo que calza exactamente con el rango puesto, si hay alguno. */
+function rgMarcarAtajo(){
+  var a = document.getElementById('f-desde').value,
+      b = document.getElementById('f-hasta').value;
+  document.querySelectorAll('#rg-atajos button').forEach(function(btn){
+    var r = RG_ATAJOS[+btn.dataset.i][1]();
+    btn.classList.toggle('on', iso(r[0]) === a && iso(r[1]) === b);
+  });
+}
+function rgPintar(){
+  var a = document.getElementById('f-desde').value,
+      b = document.getElementById('f-hasta').value;
+  document.getElementById('rg-txt').textContent = rgRotulo(a, b);
+  var ok = !!(a && b && a <= b);
+  document.getElementById('rg-prev').disabled = !ok;
+  document.getElementById('rg-next').disabled = !ok;
+  rgMarcarAtajo();
+}
+function rgFijar(desde, hasta, cargarYa){
+  document.getElementById('f-desde').value = (typeof desde === 'string') ? desde : iso(desde);
+  document.getElementById('f-hasta').value = (typeof hasta === 'string') ? hasta : iso(hasta);
+  // Todo pasa por la rama 'custom', que es la que resuelve un rango explícito.
+  periodo = 'custom';
+  rgPintar();
+  if (cargarYa !== false) cargar();
+}
+/** Mueve la ventana entera; recortar un extremo la iría achicando sola. */
+function rgDesplazar(signo){
+  var a = document.getElementById('f-desde').value,
+      b = document.getElementById('f-hasta').value;
+  if (!a || !b) return;
+  var n = Math.round((rgDe(b) - rgDe(a)) / 86400000) + 1;
+  var d1 = rgDe(a), d2 = rgDe(b);
+  d1.setDate(d1.getDate() + signo*n);
+  d2.setDate(d2.getDate() + signo*n);
+  // Nunca hacia el futuro: los días sin cerrar no existen en el stock.
+  var tope = ayer();
+  if (d2 > tope) { var dif = Math.round((d2 - tope)/86400000);
+    d1.setDate(d1.getDate() - dif); d2 = tope; }
+  rgFijar(d1, d2);
+}
+
+function rgIniciar(){
+  var cont = document.getElementById('rg-atajos');
+  cont.innerHTML = RG_ATAJOS.map(function(x, i){
+    return '<button data-i="' + i + '">' + x[0] + '</button>';
+  }).join('');
+  cont.querySelectorAll('button').forEach(function(b){
+    b.addEventListener('click', function(){
+      var r = RG_ATAJOS[+b.dataset.i][1]();
+      rgFijar(r[0], r[1]);
+      document.getElementById('rg-pop').classList.remove('on');
+    });
+  });
+  document.getElementById('rg-txt').addEventListener('click', function(){
+    document.getElementById('rg-pop').classList.toggle('on');
+  });
+  document.getElementById('rg-prev').addEventListener('click', function(){ rgDesplazar(-1); });
+  document.getElementById('rg-next').addEventListener('click', function(){ rgDesplazar(1); });
+  // Captura: en burbuja el clic de afuera se pierde entre los repintados.
+  document.addEventListener('click', function(e){
+    if (!e.target.closest || !e.target.closest('#rg'))
+      document.getElementById('rg-pop').classList.remove('on');
+  }, true);
+  ['f-desde','f-hasta'].forEach(function(id){
+    document.getElementById(id).addEventListener('change', function(){
+      periodo = 'custom'; rgPintar(); cargar();
+    });
+  });
+  // Arranca en el mismo período que traía por defecto: año a la fecha.
+  var r = RG_ATAJOS[4][1]();
+  rgFijar(r[0], r[1], false);
+}
+
+/* Queda por compatibilidad: ya no hay botones de período ni rango escondido,
+   pero algo más del archivo (o un enlace viejo) puede seguir llamándola. */
+function setPeriodo(p){
+  periodo = p;
+  if (p !== 'custom') {
+    var i = {mtd:0, ytd:4, '180':3}[p];
+    if (i != null) { var r = RG_ATAJOS[i][1](); rgFijar(r[0], r[1]); return; }
+    cargar();
+  }
+  if (typeof rgPintar === 'function') rgPintar();
+}
+
+/* Resuelve rango [desde,hasta] Date según período elegido */
+function rangoActual(){
+  var h=ayer();  // día vencido (el cierre del día en curso aún no existe)
+  var r;
+  if(periodo==='mtd'){
+    var ini=primerDiaMes();
+    // Día 1 del mes: "mes actual" aún no tiene días cerrados → mostramos el mes
+    // anterior completo en vez de reventar con un rango invertido.
+    if(h<ini){ var pm=new Date(ini.getFullYear(), ini.getMonth()-1, 1, 12); ini=pm; }
+    r=[ini,h];
+  }
+  else if(periodo==='ytd')  r=[primerDiaAnio(), h];
+  else if(periodo==='180')  r=[menosDias(180), h];
+  else if(periodo==='custom'){
+    var d=document.getElementById('f-desde').value, ha=document.getElementById('f-hasta').value;
+    if(!d||!ha){ if(!autoCarga) alert('Elige fecha desde y hasta'); return null; }
+    r=[new Date(d+'T12:00:00'), new Date(ha+'T12:00:00')];
+  }
+  else r=[primerDiaAnio(), h];
+  if(r[1]<r[0]) r[1]=r[0];   // nunca un rango invertido
+  return r;
+}
+
+/* ---------- Carga principal ---------- */
+async function cargar(){
+  var rango=rangoActual(); if(!rango) return;
+  var desde=rango[0], hasta=rango[1];
+  var bloques=bloquesMensuales(desde,hasta);
+  if(bloques.length===0){ if(!autoCarga) alert('Rango inválido'); setStatus('err','Rango inválido'); return; }
+
+  // ── Caché de sesión: universo + período + rango exacto ──
+  /*  CADUCA A LOS 15 MINUTOS. La clave no sabe nada de la VERSION del dato,
+      así que cuando el cierre diario regenera los saldos la caché sigue
+      sirviendo los de antes y la pantalla miente sin avisar: el 29-12-2026
+      Clientes se vio "hasta octubre" un rato largo después de que el dato ya
+      estaba bueno. Quince minutos conservan lo que la caché sirve de verdad
+      —ir y volver entre universos sin repedir doce meses— y acotan la
+      mentira a un rato. El rótulo dice de cuándo es. */
+  var MAX_EDAD_CACHE_MIN=15;
+  var cacheKey='uniStock_'+universo+'_'+periodo+'_'+iso(desde)+'_'+iso(hasta);
+  if(!forzarRefresh){
+    try {
+      var cached=sessionStorage.getItem(cacheKey);
+      if(cached && edadMin(JSON.parse(cached).guardado) > MAX_EDAD_CACHE_MIN){
+        sessionStorage.removeItem(cacheKey); cached=null;
+      }
+      if(cached){
+        var parsed=JSON.parse(cached);
+        datos=parsed.datos;
+        document.getElementById('empty').style.display='none';
+        document.getElementById('content').style.display='block';
+        bloquesFallidos=0;
+        render();
+        setStatus('cache','En memoria · '+textoEdad(parsed.guardado));
+        console.log('[Stock unificado] cache '+cacheKey);
+        return;
+      }
+    } catch(e){}
+  }
+  forzarRefresh=false;
+
+  document.getElementById('btn-cargar').disabled=true;
+  setStatus('load','Cargando…');
+  datos={ clientes:[], retail:[], redtec:[] };
+  bloquesFallidos=0;
+
+  /* Tareas: un mes × universo. Se resuelven en paralelo con tope de
+     CONCURRENCIA para que la precarga de un año no tarde 9 viajes seguidos. */
+  var tareas=[];
+  bloques.forEach(function(b){
+    if(universo==='clientes'||universo==='ambos') tareas.push({tipo:'cli', b:b});
+    if(universo==='retail'  ||universo==='ambos') tareas.push({tipo:'ret', b:b});
+  });
+  /* REDTEC es UNA sola petición para todo el período, no una por mes: el
+     archivo trae el año entero y pedirlo doce veces sería doce veces el
+     mismo archivo. */
+  if(universo==='redtec') tareas=[{tipo:'planta'}];
+  var totalPasos=tareas.length, paso=0;
+  var resCli={}, resRet={};
+  ov(true,'Consultando el cuadre…', bloques.length+' mes(es)', 0);
+
+  function correrTarea(t){
+    if(t.tipo==='planta'){
+      return fetchPlanta().then(function(j){
+        planta=j; plantaParcial=false;
+        var bb=(j && j.bodegas) || [];
+        bloques.forEach(function(b){ datos.redtec.push(normRedtec(bb,b)); });
+      }).catch(function(e){
+        bloquesFallidos++;
+        console.warn('PLANTA falló:', e.message);
+      }).then(function(){
+        paso++;
+        ov(true,'Consultando el cuadre…', paso+'/'+totalPasos+' consultas', Math.round(paso/totalPasos*100));
+      });
+    }
+    var p = (t.tipo==='cli') ? fetchCli(t.b.desde,t.b.hasta) : fetchRet(t.b.desde,t.b.hasta);
+    return p.then(function(j){
+      if(t.tipo==='cli') resCli[t.b.label]=normCli(j,t.b); else resRet[t.b.label]=normRet(j,t.b);
+    }).catch(function(e){
+      bloquesFallidos++;
+      console.warn((t.tipo==='cli'?'CLI ':'RET ')+t.b.label+' falló:', e.message);
+    }).then(function(){
+      paso++;
+      ov(true,'Consultando el cuadre…', paso+'/'+totalPasos+' consultas', Math.round(paso/totalPasos*100));
+    });
+  }
+  async function correrEnLotes(lista, tope){
+    for(var i=0;i<lista.length;i+=tope){
+      await Promise.all(lista.slice(i,i+tope).map(correrTarea));
+    }
+  }
+
+  try {
+    await correrEnLotes(tareas, CONCURRENCIA);
+    // reordenar por bloque para conservar el orden cronológico
+    bloques.forEach(function(b){
+      if(resCli[b.label]) datos.clientes.push(resCli[b.label]);
+      if(resRet[b.label]) datos.retail.push(resRet[b.label]);
+    });
+    ov(false);
+
+    var serie = serieActiva();
+    if(serie.length===0){
+      setStatus('err','Sin datos');
+      document.getElementById('content').style.display='none';
+      document.getElementById('empty').style.display='block';
+      document.getElementById('empty').innerHTML = (universo==='redtec')
+        ? '<i class="ti ti-database-off"></i>No se pudo leer data/planta.json, que es de donde sale el saldo de las bodegas REDTEC. Lo escribe scripts/saldo-planta.js en el cierre diario.'
+        : '<i class="ti ti-database-off"></i>El cuadre no tiene datos para el período. Puede que falte el blob del mes: lo escribe backfill/armar-cuadre-rojos.js.';
+      document.getElementById('btn-cargar').disabled=false;
+      return;
+    }
+
+    // guardar en cache (clave del universo actual)
+    try { sessionStorage.setItem(cacheKey, JSON.stringify({datos:datos, guardado:new Date().toISOString()})); } catch(e){}
+    // si se consultó 'ambos', cachear también clientes y retail por separado
+    // para que cambiar de universo sea instantáneo
+    if(universo==='ambos'){
+      try {
+        var kc='uniStock_clientes_'+periodo+'_'+iso(desde)+'_'+iso(hasta);
+        var kr='uniStock_retail_'+periodo+'_'+iso(desde)+'_'+iso(hasta);
+        sessionStorage.setItem(kc, JSON.stringify({datos:{clientes:datos.clientes,retail:[]}, guardado:new Date().toISOString()}));
+        sessionStorage.setItem(kr, JSON.stringify({datos:{clientes:[],retail:datos.retail}, guardado:new Date().toISOString()}));
+      } catch(e){}
+    }
+
+    document.getElementById('empty').style.display='none';
+    document.getElementById('content').style.display='block';
+    render();
+    if(bloquesFallidos>0) setStatus('load','Parcial · '+bloquesFallidos+' sin respuesta');
+    else                  setStatus('live','Datos de cierre · '+iso(hasta));
+  } catch(err){
+    ov(false);
+    console.error(err);
+    setStatus('err','Error');
+  }
+  document.getElementById('btn-cargar').disabled=false;
+}
+
+/*  ───────────────────────── REDTEC ─────────────────────────
+ *  No pasa por /api/cuadre-rojos: ese endpoint sirve los blobs cuadre/, que
+ *  sólo tienen clientes y retail. REDTEC se lee de data/planta.json, que el
+ *  cierre diario commitea armado. Es un archivo del sitio, no un API, así que
+ *  se pide UNA vez y los meses se arman en el navegador.
+ */
+var PLANTA_URL='/data/planta.json';
+function fetchPlanta(){
+  return fetch(PLANTA_URL,{cache:forzarRefresh?'reload':'default',headers:{'Accept':'application/json'}})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
+}
+
+/*  EL SALDO DE UNA BODEGA EN UNA FECHA no es "el cierre de ese día": muchas
+ *  bodegas no tienen movimiento todos los días y su lista tiene huecos
+ *  (SANTIAGO MERMA trae 4 días en todo el año). El saldo es el último cierre
+ *  conocido HASTA esa fecha; antes de su primer día, la apertura de ese
+ *  primer día, que es lo que tenía cuando empezó a mirarse. Devolver 0 ahí
+ *  haría aparecer y desaparecer miles de pallets en el gráfico. */
+function saldoBodegaEn(bod, fecha){
+  var dias=(bod && bod.dias) || [];
+  if(!dias.length) return 0;
+  if(fecha < dias[0].dia){ var ap=Number(dias[0].apertura); return isFinite(ap)?ap:0; }
+  var v=0;
+  for(var i=0;i<dias.length;i++){
+    if(dias[i].dia > fecha) break;
+    var c=Number(dias[i].cierre); if(isFinite(c)) v=c;
+  }
+  return v;
+}
+function diaAnteriorISO(s){
+  var d=new Date(s+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()-1);
+  return d.toISOString().slice(0,10);
+}
+/*  Un mes del universo REDTEC: la suma de todas las bodegas.
+ *  El saldo inicial es el del día ANTERIOR al primero del rango; si fuera el
+ *  del primero, el movimiento de ese día quedaría contado dos veces. */
+/*  SOLO LAS DEL INDICADOR. Las referenciales (MERMA, EXTRAÑOS, SALIDA
+ *  PALLET, COQUIMBO TRÁNSITO) tienen saldo real pero no entran en el
+ *  indicador que publican el cockpit, el tablero y el informe diario. Si
+ *  sumaran acá, esta vista diría 17.979 donde las otras tres dicen 12.511.
+ *  Siguen a la vista en la tabla de abajo, con su subtotal aparte. */
+function esDelIndicador(bo){ return !!(bo && bo.indicador); }
+
+/*  HASTA QUE DIA LA SERIE NO ES CREIBLE, y por que.
+ *
+ *  La apertura de la ventana NO se mide: se despeja como saldo vivo menos el
+ *  movimiento del periodo, asi que cualquier diferencia entre el saldo de SAP
+ *  y las lineas cae entera ahi y corre todos los dias hacia adelante. Por
+ *  construccion el ULTIMO dia siempre cuadra —apertura = ancla − movimientos—,
+ *  asi que el cierre de hoy puede estar perfecto y enero estar corrido.
+ *
+ *  La prueba de que paso es un saldo NEGATIVO: una bodega no puede tener
+ *  pallets de menos. El ultimo dia negativo es una COTA: antes de esa fecha
+ *  la serie esta mal con certeza; despues puede quedar residuo, pero ya no es
+ *  demostrable y no se afirma.
+ *
+ *  Devuelve null cuando no hay nada que declarar. */
+function serieCorrida(j){
+  var ultimo=null, peorDe={}, nombre={}, peor=null;
+  (((j&&j.bodegas)||[])).filter(esDelIndicador).forEach(function(bo){
+    (bo.dias||[]).forEach(function(d){
+      if(!d || !d.dia) return;
+      var c=d.cierre;
+      if(c===null||c===undefined||!(c<0)) return;
+      if(!ultimo || d.dia>ultimo) ultimo=d.dia;
+      nombre[bo.whs]=bo.nombre||bo.whs;
+      if(peorDe[bo.whs]===undefined || c<peorDe[bo.whs]) peorDe[bo.whs]=c;
+      if(peor===null || c<peor) peor=c;
+    });
+  });
+  if(!ultimo) return null;
+  var ab=(((j&&j.aperturas_imposibles)||[])).filter(function(a){ return a && a.whs; });
+  /* las peores primero: quien lee quiere saber cuál duele, no el orden del código */
+  var ns=Object.keys(nombre).sort(function(a,b){ return peorDe[a]-peorDe[b]; })
+                            .map(function(k){ return nombre[k]; });
+  return { hasta:ultimo, desde:diaSiguienteISO(ultimo), bodegas:ns, peor:peor, aperturas:ab.length };
+}
+/* "A, B y C" — con cuatro nombres, unirlos todos con "y" es ilegible. */
+function listaY(xs){
+  xs=xs||[];
+  if(xs.length<2) return xs.join('');
+  return xs.slice(0,-1).join(', ')+' y '+xs[xs.length-1];
+}
+/*  EL TEXTO, en un solo lugar: el mismo se usa arriba y en la nota de abajo,
+ *  asi que no pueden contradecirse. Esta escrito para que Mauro se lo pueda
+ *  mostrar al area tal cual. */
+function textoCorrida(c){
+  if(!c) return '';
+  return 'Los saldos hasta el '+fechaCorta(c.hasta)+' NO están medidos. La serie arranca de una '+
+         'apertura despejada (el saldo de hoy menos el movimiento del período), y quedó corrida: '+
+         listaY(c.bodegas)+(c.bodegas.length>1?' cierran':' cierra')+' en negativo, que es imposible'+
+         (c.peor!==null ? ' (hasta '+nfmt(c.peor)+')' : '')+'. '+
+         'Las entradas y salidas sí son válidas. Desde el '+fechaCorta(c.desde)+' el saldo cuadra '+
+         'con SAP y con el informe diario.';
+}
+function fechaCorta(s){
+  var m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return String(s||'');
+  var ms=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  return Number(m[3])+'-'+ms[Number(m[2])-1]+'-'+m[1];
+}
+/* En UTC y sin depender de pad(), igual que su gemelo diaAnteriorISO: asi la
+   suite puede extraer la funcion sola de la pagina y probarla. */
+function diaSiguienteISO(s){
+  var d=new Date(s+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+1);
+  return d.toISOString().slice(0,10);
+}
+
+/*  LA PLANTA DE UNA BODEGA. Primera palabra del nombre (SANTIAGO INSPECCION
+ *  → SANTIAGO); si no tiene nombre, el prefijo del código (RT13-105 → RT13),
+ *  que es la misma partición pero menos legible. Nunca se inventa: si no hay
+ *  ni nombre ni código, va a "Sin planta" y se ve en pantalla. */
+function plantaDe(bo){
+  var nom=String((bo && bo.nombre) || '').trim();
+  if(nom){ var p=nom.split(/\s+/)[0]; if(p) return p; }
+  var w=String((bo && bo.whs) || '').trim();
+  if(w && w.indexOf('-')>0) return w.split('-')[0];
+  return 'Sin planta';
+}
+/*  El reparto del saldo de una fecha entre las plantas, de mayor a menor. */
+function porPlantaEn(bodegas, fecha){
+  var m={};
+  (bodegas||[]).filter(esDelIndicador).forEach(function(bo){
+    var k=plantaDe(bo);
+    m[k]=(m[k]||0)+saldoBodegaEn(bo, fecha);
+  });
+  return Object.keys(m).map(function(k){ return {planta:k, saldo:m[k]}; })
+                       .sort(function(a,b){ return b.saldo-a.saldo; });
+}
+
+function normRedtec(bodegas, b){
+  var prev=diaAnteriorISO(b.desde);
+  var ini=0, fin=0, ent=0, sal=0, parcial=false, fuera=0;
+  (bodegas||[]).filter(esDelIndicador).forEach(function(bo){
+    ini += saldoBodegaEn(bo, prev);
+    fin += saldoBodegaEn(bo, b.hasta);
+    ((bo && bo.dias) || []).forEach(function(d){
+      if(d.dia < b.desde || d.dia > b.hasta) return;
+      var e=Number(d.entradas), x=Number(d.salidas);
+      if(isFinite(e)) ent+=e;
+      if(isFinite(x)) sal+=x;
+      if(d.firme===false) parcial=true;
+    });
+  });
+  /* lo que queda fuera del titular se mide igual, para poder declararlo */
+  (bodegas||[]).forEach(function(bo){ if(!esDelIndicador(bo)) fuera += saldoBodegaEn(bo, b.hasta); });
+  if(parcial) plantaParcial=true;
+  return { mes:b.label, y:b.y, m:b.m, tipo:'REDTEC',
+           saldoInicial:ini, saldoFinal:fin,
+           entradas:ent, salidas:sal, referencial:fuera,
+           /* el reparto del CIERRE del mes, para la descomposición */
+           porPlanta: porPlantaEn(bodegas, b.hasta),
+           diferencia:0, totalEntradas:ent, totalSalida:sal, parcial:parcial };
+}
+
+/* Normaliza respuesta CLIENTES a un objeto de mes */
+function normCli(j,b){
+  var o=(j&&j.data)?j.data:j;
+  return {
+    mes:b.label, y:b.y, m:b.m, tipo:'CLIENTES',
+    saldoInicial:sal(o.saldoInicial), saldoFinal:sal(o.saldoFinal),
+    emision:num(o.emision), devolucion:num(o.devolucion),
+    transferencias:num(o.transferencias), entradaPalletReversa:num(o.entradaPalletReversa),
+    salidaPalletReconfirmar:num(o.salidaPalletReconfirmar),
+    diferencia:sal(o.diferencia), totalEntradas:num(o.totalEntradas), totalSalida:num(o.totalSalida)
+  };
+}
+/* Normaliza respuesta RETAIL (rango completo del bloque mensual) */
+function normRet(j,b){
+  var o=(j&&j.data)?j.data:j;
+  return {
+    mes:b.label, y:b.y, m:b.m, tipo:'RETAIL',
+    saldoInicial:sal(o.saldoInicial), saldoFinal:sal(o.saldoFinal),
+    transferencias:num(o.transferencias), salidaPalletReconfirmar:num(o.salidaPalletReconfirmar),
+    otrasEntradas:num(o.otrasEntradas), entradaPalletReversa:num(o.entradaPalletReversa),
+    retiros:num(o.retiros), otrasSalidas:num(o.otrasSalidas), reubicacionSistema:num(o.reubicacionSistema),
+    diferencia:sal(o.diferencia), totalEntradas:num(o.totalEntradas), totalSalida:num(o.totalSalida)
+  };
+}
+function num(v){ var n=Number(v); return isNaN(n)?0:n; }
+/* Para los SALDOS: ausente es desconocido, no cero. nfmt(null) da '—'. */
+function sal(v){ if(v===null||v===undefined||v==='') return null;
+                 var n=Number(v); return isNaN(n)?null:n; }
+function haySaldos(r){ return r && r.saldoInicial!==null && r.saldoFinal!==null; }
+
+/* ---------- Render ---------- */
+/* En 'Ambos' el detalle (KPIs, descomposición, flujos, tabla) se arma con la
+   serie elegida en el selector "Detalle"; el gráfico de evolución muestra las dos. */
+function univDetalle(){ return (universo==='ambos') ? detalle : universo; }
+function serieActiva(){
+  var u=univDetalle();
+  return u==='retail' ? datos.retail : (u==='redtec' ? datos.redtec : datos.clientes);
+}
+function flujosActivos(){
+  var u=univDetalle();
+  return FLUJOS[u==='retail' ? 'retail' : (u==='redtec' ? 'redtec' : 'clientes')];
+}
+function nombreUniv(){
+  var u=univDetalle();
+  return u==='retail' ? 'Retail' : (u==='redtec' ? 'Bodegas REDTEC' : 'Clientes');
+}
+
+/* Cuadre: ¿saldoInicial + flujos (± diferencia) = saldoFinal? */
+function cuadre(row){
+  /* Sin saldos no hay nada que cuadrar: decirlo es mejor que inventar
+     un descuadre del porte del saldo. */
+  if(!haySaldos(row)) return { ok:null, sinSaldos:true, residuo:0, via:'', calc:null };
+  var calc=row.saldoInicial;
+  flujosActivos().forEach(function(f){ calc += f.sign*(row[f.campo]||0); });
+  var dif = (row.diferencia||0);
+  var resSin = Math.round(row.saldoFinal - calc);
+  var resCon = Math.round(row.saldoFinal - (calc + dif));
+  var ok = (resSin===0) || (resCon===0);
+  return { calc:calc, resSin:resSin, resCon:resCon, ok:ok,
+           via: resSin===0 ? 'sin ajuste' : (resCon===0 ? 'con la diferencia' : ''),
+           residuo: (Math.abs(resCon)<=Math.abs(resSin)) ? resCon : resSin };
+}
+
+function render(){
+  var sufijo = (universo==='ambos') ? ' · '+nombreUniv() : '';
+  ['tit-decomp','tit-flujos','tit-tabla'].forEach(function(id){
+    var el=document.getElementById(id); if(el) el.textContent=sufijo;
+  });
+  var w=document.getElementById('warn-parcial');
+  if(w){
+    if(bloquesFallidos>0){ w.style.display='block';
+      w.textContent='⚠ '+bloquesFallidos+' consulta(s) mensual(es) no respondieron: el período mostrado está incompleto. Usa el botón de refrescar para reintentar.'; }
+    else { w.style.display='none'; w.textContent=''; }
+  }
+  pintarAvisoSerie();
+  renderKPIs();
+  renderEvo();
+  renderDecomp();
+  renderFlujos();
+  renderBodegas();
+  renderTabla();
+}
+
+/*  LA TABLA POR BODEGA. Sólo en el universo REDTEC: es lo único que no se
+ *  puede expresar como una fila mensual, porque el corte es por bodega y no
+ *  por mes.
+ *
+ *  SEPARA EL INDICADOR DE PLANTA DEL RESTO, y no es un adorno: las bodegas
+ *  referenciales (MERMA, EXTRAÑOS, SALIDA PALLET, COQUIMBO TRÁNSITO) tienen
+ *  saldo real y se ven en SAP, pero NO entran en el indicador que mira
+ *  gerencia. Mostrarlas sumadas daría una cifra que no coincide con ningún
+ *  informe; esconderlas daría un total que no coincide con SAP. Van las dos,
+ *  con el subtotal de cada grupo. */
+function renderBodegas(){
+  var caja=document.getElementById('bloque-bodegas');
+  if(!caja) return;
+  if(univDetalle()!=='redtec' || !planta || !planta.bodegas){ caja.style.display='none'; return; }
+  caja.style.display='block';
+
+  /* rangoActual() devuelve un ARREGLO [desde, hasta] de Date, no un objeto:
+     leerlo como r.desde daba undefined y reventaba dentro de iso(). */
+  var r=rangoActual();
+  var desde=iso(r[0]), hasta=iso(r[1]);
+  var prev=diaAnteriorISO(desde);
+
+  var filas=planta.bodegas.map(function(b){
+    var ini=saldoBodegaEn(b,prev), fin=saldoBodegaEn(b,hasta);
+    var ent=0, sal=0;
+    (b.dias||[]).forEach(function(d){
+      if(d.dia<desde || d.dia>hasta) return;
+      var e=Number(d.entradas), x=Number(d.salidas);
+      if(isFinite(e)) ent+=e;
+      if(isFinite(x)) sal+=x;
+    });
+    return { whs:b.whs, nombre:b.nombre||b.whs, indicador:!!b.indicador,
+             ini:ini, fin:fin, ent:ent, sal:sal, delta:fin-ini };
+  });
+  /* Una bodega en cero durante todo el período es ruido: hay 25 bodegas RT*
+     que nunca se usaron. Se esconden, y se dice cuántas. */
+  var vivas=filas.filter(function(f){ return f.ini||f.fin||f.ent||f.sal; });
+  var mudas=filas.length-vivas.length;
+
+  var dentro=vivas.filter(function(f){ return f.indicador; });
+  var fuera =vivas.filter(function(f){ return !f.indicador; });
+  var sum=function(a,k){ return a.reduce(function(x,f){ return x+f[k]; },0); };
+
+  var th='<tr><th>Bodega</th><th>Nombre</th><th class="num">Saldo inicial</th>'+
+         '<th class="num">Entradas</th><th class="num">Salidas</th>'+
+         '<th class="num">Saldo final</th><th class="num">Variación</th></tr>';
+  document.getElementById('thead-bodegas').innerHTML=th;
+
+  var html='';
+  var grupo=function(titulo, arr, clase){
+    if(!arr.length) return;
+    html+='<tr class="grp"><td colspan="7" style="font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:.78em;color:var(--text-muted);padding-top:14px">'+titulo+'</td></tr>';
+    arr.sort(function(a,b){ return b.fin-a.fin; }).forEach(function(f){
+      html+='<tr><td style="font-family:var(--mono,monospace)">'+f.whs+'</td><td>'+f.nombre+'</td>'+
+            '<td class="num">'+nfmt(f.ini)+'</td>'+
+            '<td class="num" style="color:'+cvar('--in-emision')+'">'+nfmt(f.ent)+'</td>'+
+            '<td class="num" style="color:'+cvar('--out-retiro')+'">'+nfmt(f.sal)+'</td>'+
+            '<td class="num"><b>'+nfmt(f.fin)+'</b></td>'+
+            '<td class="num" style="color:'+cvar(f.delta>=0?'--accent':'--danger')+'">'+(f.delta>=0?'+':'')+nfmt(f.delta)+'</td></tr>';
+    });
+    html+='<tr style="border-top:1px solid var(--border)"><td colspan="2" style="font-weight:700">'+clase+'</td>'+
+          '<td class="num">'+nfmt(sum(arr,'ini'))+'</td><td class="num">'+nfmt(sum(arr,'ent'))+'</td>'+
+          '<td class="num">'+nfmt(sum(arr,'sal'))+'</td><td class="num"><b>'+nfmt(sum(arr,'fin'))+'</b></td>'+
+          '<td class="num">'+(sum(arr,'fin')-sum(arr,'ini')>=0?'+':'')+nfmt(sum(arr,'fin')-sum(arr,'ini'))+'</td></tr>';
+  };
+  grupo('Indicador de planta · es el total de arriba', dentro, 'Subtotal indicador');
+  grupo('Referencial · NO suma en el indicador', fuera, 'Subtotal referencial');
+  html+='<tr style="border-top:2px solid var(--border)"><td colspan="2" style="font-weight:800">TOTAL EN SAP · indicador + referencial</td>'+
+        '<td class="num">'+nfmt(sum(vivas,'ini'))+'</td><td class="num">'+nfmt(sum(vivas,'ent'))+'</td>'+
+        '<td class="num">'+nfmt(sum(vivas,'sal'))+'</td><td class="num"><b>'+nfmt(sum(vivas,'fin'))+'</b></td>'+
+        '<td class="num">'+(sum(vivas,'fin')-sum(vivas,'ini')>=0?'+':'')+nfmt(sum(vivas,'fin')-sum(vivas,'ini'))+'</td></tr>';
+  document.getElementById('tbody-bodegas').innerHTML=html;
+
+  var t=document.getElementById('tit-bodegas');
+  if(t) t.textContent=' · '+desde+' a '+hasta;
+
+  /*  LO QUE NO SE PUEDE MEDIR SE DICE. El día en curso no es cierre firme:
+   *  faltan los movimientos que todavía no se postean. Si no se declara, el
+   *  último día se lee como una caída. */
+  var nota=document.getElementById('nota-bodegas');
+  if(nota){
+    var avisos=[];
+    /*  LA FRASE QUE EVITA LA PREGUNTA. Sin esto alguien compara el titular
+        con la última fila de la tabla, ve dos números distintos y no sabe
+        cuál creer. */
+    var sumaRef=fuera.reduce(function(a,f){ return a+f.fin; },0);
+    if(sumaRef) avisos.push('Los KPIs, la evolución y los flujos de arriba son del INDICADOR DE PLANTA, ' +
+      'que es lo que publican el cockpit, el tablero y el informe diario. Las ' + fuera.length +
+      ' bodega(s) referenciales suman ' + nfmt(sumaRef) + ' más en SAP y se muestran abajo, pero no entran en el indicador.');
+    /*  El mismo aviso de arriba, por si alguien llega directo a la tabla por
+        bodega: el saldo de cada fila sale de la misma serie. */
+    var corr=serieCorrida(planta);
+    if(corr) avisos.push(textoCorrida(corr));
+    if(plantaParcial && planta.cierreFirme)
+      avisos.push('El último día del rango todavía no es cierre firme (el último firme es '+planta.cierreFirme+'): le faltan los movimientos que aún no se postean.');
+    if(mudas) avisos.push(mudas+' bodega(s) sin saldo ni movimiento en el período no se muestran.');
+    if(avisos.length){ nota.style.display='block'; nota.textContent='⚠ '+avisos.join(' '); }
+    else { nota.style.display='none'; nota.textContent=''; }
+  }
+}
+
+/*  QUE DICE EL (i) DE ENTRADAS Y SALIDAS, por universo.
+ *
+ *  Es un solo lugar a propósito: el mismo texto se usa en el tooltip y
+ *  decide el subtítulo, así que no pueden contradecirse. */
+function ayudaFlujos(u){
+  if(u==='redtec'){
+    return 'Son MOVIMIENTOS, no pallets distintos. Las bodegas de planta son una línea '+
+           '—inspección, reparación, pintura, disponible— y cada paso cuenta una entrada '+
+           'y una salida aunque se trate del mismo pallet. En 2026 el 27% de todo el '+
+           'movimiento fue entre bodegas de la propia planta. Por eso el flujo del mes es '+
+           'de cientos de miles mientras el stock es de miles: la planta no acumula, un '+
+           'pallet está menos de dos días y vuelve a salir.';
+  }
+  return 'Son MOVIMIENTOS del período, no pallets distintos: un mismo pallet que entra y '+
+         'vuelve a salir cuenta en los dos totales. El saldo final no es la resta de estos '+
+         'dos números, sino el nivel medido de la bodega.';
+}
+function subFlujos(u){ return u==='redtec' ? 'movimientos, no pallets distintos' : 'movimientos del período'; }
+
+/*  PINTA EL AVISO DE SERIE CORRIDA. Sólo en el universo REDTEC —es el único
+ *  que sale de planta.json— y sólo si el período que se está mirando toca el
+ *  tramo que no está medido. Mirar diciembre no tiene por qué mostrar un
+ *  aviso sobre enero. */
+function pintarAvisoSerie(){
+  var el=document.getElementById('aviso-serie');
+  if(!el) return;
+  var c=(universo==='redtec') ? serieCorrida(planta) : null;
+  var r=c ? rangoActual() : null;
+  var toca=!!(c && r && iso(r[0])<=c.hasta);
+  if(!toca){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display='';
+  el.innerHTML='<i class="ti ti-alert-triangle-filled"></i><div><b>Saldo reconstruido, no medido.</b> '+
+    escCorr(textoCorrida(c))+'</div>';
+}
+/* El texto incluye nombres de bodega que vienen del dato: va escapado. */
+function escCorr(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(ch){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]; }); }
+
+function renderKPIs(){
+  var s=serieActiva(); if(!s.length) return;
+  var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
+  var sinSaldos=(ini===null||fin===null);
+  var delta=sinSaldos?null:(fin-ini), deltaPct=(sinSaldos||!ini)?0:((delta/ini)*100);
+  var flujos=flujosActivos();
+  var totIn=0, totOut=0;
+  s.forEach(function(row){
+    flujos.forEach(function(f){
+      var v=row[f.campo]||0;
+      if(f.sign>0) totIn+=v; else totOut+=v;
+    });
+  });
+
+  var kpis=[
+    { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary' },
+    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin,
+      sub:s[s.length-1].mes
+          + (universo==='retail'||universo==='ambos' ? ' · incluye ubicación de sistema' : '')
+          + (universo==='redtec' ? ' · indicador de planta' : ''),
+      color:'--accent' },
+    { label:'Variación período', ico:delta>=0?'ti-trending-up':'ti-trending-down', val:delta, sub:sinSaldos?'sin saldos':((delta>=0?'+':'')+deltaPct.toFixed(1)+'%'), color:delta>=0?'--accent':'--danger', signed:true },
+    { label:'Total entradas', ico:'ti-arrow-down-circle', val:totIn,
+      sub:subFlujos(univDetalle()), color:'--in-reversa', ayuda:ayudaFlujos(univDetalle()) },
+    { label:'Total salidas', ico:'ti-arrow-up-circle', val:totOut,
+      sub:subFlujos(univDetalle()), color:'--out-retiro', ayuda:ayudaFlujos(univDetalle()) }
+  ];
+  var html='';
+  kpis.forEach(function(k){
+    /* null >= 0 da true en JS, y el signo quedaba pegado a la raya. */
+    var valTxt=(k.val===null||k.val===undefined) ? '—'
+             : (k.signed&&k.val>=0?'+':'')+nfmt(k.val);
+    html+='<div class="kpi" style="--kc:'+cvar(k.color)+'">'+
+      '<div class="kpi-label"><i class="ti '+k.ico+'"></i>'+k.label+
+        (k.ayuda ? '<i class="ti ti-info-circle kpi-i" tabindex="0" title="'+
+                   String(k.ayuda).replace(/"/g,'&quot;')+'"></i>' : '')+'</div>'+
+      '<div class="kpi-val" style="color:'+cvar(k.color)+'">'+valTxt+'</div>'+
+      '<div class="kpi-sub">'+k.sub+'</div></div>';
+  });
+  document.getElementById('kpis').innerHTML=html;
+}
+
+function renderEvo(){
+  var cv=document.getElementById('chart-evo');
+  if(typeof Chart==='undefined'){ marcarSinGraficos(cv); return; }   // CDN caído: no tumbamos la página
+  /* La librería llegó (quizá tarde): se saca el aviso y vuelve el canvas. */
+  var avLib=cv&&document.getElementById(cv.id+'-aviso-libreria');
+  if(avLib){ avLib.remove(); cv.style.display=''; }
+  /*  QUE UNIVERSOS SE GRAFICAN. Se deriva del universo activo UNA vez y se
+      usa para las dos cosas —decidir si hay algo que dibujar y dibujarlo—,
+      porque cuando eran dos listas escritas a mano se desincronizaron: el
+      universo REDTEC tenia sus 12 meses con saldo y la pantalla decia "sin
+      saldos para graficar". */
+  var aGraficar = (universo==='ambos') ? ['clientes','retail'] : [universo];
+  var hayAlgunSaldo=aGraficar.some(function(u){
+    return (datos[u]||[]).some(function(r){ return r.saldoFinal!==null && r.saldoFinal!==undefined; }); });
+  if(!avisoSaldos(cv, hayAlgunSaldo, universo)) return;
+  var ctx=cv.getContext('2d');
+  if(chartEvo) chartEvo.destroy();
+
+  var datasets=[], labels=[];
+  function pack(serie,label,color){
+    if(!serie.length) return;
+    if(!labels.length) labels=serie.map(function(r){return r.mes;});
+    datasets.push({
+      label:label, data:serie.map(function(r){return r.saldoFinal;}),
+      borderColor:color, backgroundColor:color+'22', fill:true, tension:.3,
+      pointRadius:3, pointHoverRadius:5, borderWidth:2
+    });
+  }
+  if(universo==='ambos'){
+    pack(datos.clientes,'Clientes',cvar('--accent'));
+    pack(datos.retail,'Retail',cvar('--out-retiro'));
+    document.getElementById('evo-hint').textContent='saldo final por mes · ambos universos';
+  } else if(universo==='retail'){
+    pack(datos.retail,'Retail',cvar('--out-retiro'));
+    document.getElementById('evo-hint').textContent='saldo final por mes · retail';
+  } else if(universo==='redtec'){
+    pack(datos.redtec,'Bodegas REDTEC',cvar('--in-emision'));
+    document.getElementById('evo-hint').textContent='saldo final por mes · indicador de planta';
+  } else {
+    pack(datos.clientes,'Clientes',cvar('--accent'));
+    document.getElementById('evo-hint').textContent='saldo final por mes · clientes';
+  }
+
+  chartEvo=new Chart(ctx,{
+    type:'line', data:{labels:labels,datasets:datasets},
+    options:baseOpts(true)
+  });
+}
+
+function renderDecomp(){
+  var s=serieActiva(); if(!s.length){ document.getElementById('decomp').innerHTML=''; return; }
+  var flujos=flujosActivos();
+  // sumar cada flujo en el período
+  var sums={}; flujos.forEach(function(f){ sums[f.k]=0; });
+  s.forEach(function(row){ flujos.forEach(function(f){ sums[f.k]+=(row[f.campo]||0); }); });
+  var maxAbs=Math.max.apply(null, flujos.map(function(f){ return Math.abs(sums[f.k]); }).concat([1]));
+
+  var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
+  var html='';
+  html+=decRow('ti-flag','Saldo inicial',s[0].mes, ini, '--text-secondary',
+               (ini===null)?0:(ini/Math.max(ini,fin,1)*100), '');
+  flujos.forEach(function(f){
+    var v=sums[f.k], col=cvar(f.color);
+    html+=decRow(f.sign>0?'ti-plus':'ti-minus', f.label, f.desc, v, f.color,
+                 Math.abs(v)/maxAbs*100, f.sign>0?'sign-in':'sign-out', f.sign);
+  });
+  html+='<div class="decomp-row total">'+
+    '<div class="decomp-ico" style="background:var(--accent-dim);color:var(--accent)"><i class="ti ti-flag-check"></i></div>'+
+    '<div class="decomp-name">Saldo final<small>'+s[s.length-1].mes+'</small></div>'+
+    '<div class="decomp-val" style="color:var(--accent)">'+nfmt(fin)+'</div></div>';
+
+  /*  EL REPARTO POR PLANTA, debajo del total y sangrado: son las PARTES de
+      ese número, no renglones nuevos del cuadre. Sin la sangría y el rótulo
+      alguien los suma al saldo final y le da el doble. */
+  var rep=s[s.length-1].porPlanta;
+  if(rep && rep.length>1){
+    html+='<div class="decomp-sub-rotulo">de los cuales</div>';
+    rep.forEach(function(x){
+      var pct=fin ? Math.round(x.saldo/fin*1000)/10 : 0;
+      html+='<div class="decomp-row decomp-sub">'+
+        '<div class="decomp-ico decomp-ico-sub"><i class="ti ti-building-factory-2"></i></div>'+
+        '<div class="decomp-name">'+esc1(x.planta)+'<small>'+(fin?pct+'% del cierre':'')+'</small></div>'+
+        '<div class="decomp-val">'+nfmt(x.saldo)+'</div></div>';
+    });
+  }
+  document.getElementById('decomp').innerHTML=html;
+}
+function decRow(ico,name,desc,val,colVar,pct,signCls,sign){
+  var col=cvar(colVar);
+  /* Math.abs(null) es 0: sin esta guarda un saldo desconocido se imprime 0. */
+  var valTxt=(val===null||val===undefined) ? '—'
+           : (sign===1?'+':sign===-1?'−':'')+nfmt(Math.abs(val));
+  return '<div class="decomp-row">'+
+    '<div class="decomp-ico" style="background:'+col+'22;color:'+col+'"><i class="ti '+ico+'"></i></div>'+
+    '<div class="decomp-name">'+name+'<small>'+desc+'</small></div>'+
+    '<div class="decomp-bar-wrap"><div class="decomp-bar" style="width:'+pct+'%;background:'+col+'"></div></div>'+
+    '<div class="decomp-val '+(signCls||'')+'">'+valTxt+'</div></div>';
+}
+
+/*  EL NETO DE UN MES: la suma de los flujos del universo con su signo. Es el
+ *  neto de los FLUJOS, no la diferencia de saldos: cuando el mes descuadra
+ *  los dos números no coinciden, y mezclarlos escondería justo el descuadre
+ *  que la tabla de abajo declara. */
+function netoMes(fila, flujos){
+  return (flujos||[]).reduce(function(a,f){ return a + f.sign*(fila[f.campo]||0); }, 0);
+}
+
+function renderFlujos(){
+  var cv=document.getElementById('chart-flujos');
+  var s=serieActiva(); if(!s.length) return;
+  if(typeof Chart==='undefined'){ marcarSinGraficos(cv); document.getElementById('flow-legend').innerHTML=''; return; }
+  var ctx=cv.getContext('2d');
+  if(chartFlujos) chartFlujos.destroy();
+  /*  EL NETO, NO LAS DOS BARRAS. Entradas y salidas apiladas daban dos
+      barras casi iguales que se cancelan: en REDTEC son millones de
+      movimientos contra un stock de doce mil, y no se leía nada. Lo que
+      interesa es cuánto GANÓ o PERDIÓ el mes, que es lo que mueve el saldo
+      y lo que el área pregunta. El detalle por concepto sigue a un clic. */
+  var flujos=flujosActivos();
+  var labels=s.map(function(r){return r.mes;});
+  var netos=s.map(function(r){ return netoMes(r, flujos); });
+  var verde=cvar('--in-emision'), rojo=cvar('--out-retiro');
+  var datasets=[{
+    label:'Flujo neto',
+    data:netos,
+    backgroundColor:netos.map(function(v){ return (v>=0?verde:rojo)+'cc'; }),
+    borderColor:netos.map(function(v){ return v>=0?verde:rojo; }),
+    borderWidth:1, borderRadius:4
+  }];
+  var opts=baseOpts(false,true);
+  opts.onClick=function(evt,els){ if(els&&els.length) abrirMes(els[0].index); };
+  opts.onHover=function(evt,els){ evt.native.target.style.cursor = (els&&els.length)?'pointer':'default'; };
+  chartFlujos=new Chart(ctx,{
+    type:'bar', data:{labels:labels,datasets:datasets},
+    options:opts
+  });
+  /*  La leyenda dice qué significa el color y, sobre todo, DE QUÉ conceptos
+      está hecho el neto: si no, alguien cree que es un dato nuevo. */
+  var nom=flujos.map(function(f){ return f.label; }).join(', ');
+  document.getElementById('flow-legend').innerHTML=
+    '<div class="flow-chip"><span class="flow-dot" style="background:'+verde+'"></span>El mes ganó pallets</div>'+
+    '<div class="flow-chip"><span class="flow-dot" style="background:'+rojo+'"></span>El mes perdió pallets</div>'+
+    '<div class="flow-chip" style="opacity:.7">neto de: '+esc1(nom)+'</div>';
+}
+
+function renderTabla(){
+  var s=serieActiva(); if(!s.length) return;
+  var flujos=flujosActivos();
+  var cols=['Mes','Saldo ini.'].concat(flujos.map(function(f){return f.label;})).concat(['Dif.','Saldo fin.','Cuadre']);
+  var thead='<tr>'+cols.map(function(c){return '<th'+(c==='Cuadre'?' class="col-cuadre" title="saldo inicial + entradas − salidas (± diferencia) = saldo final"':'')+'>'+c+'</th>';}).join('')+'</tr>';
+  document.getElementById('thead').innerHTML=thead;
+
+  var tot={}; flujos.forEach(function(f){tot[f.k]=0;}); var totDif=0, descuadres=0, difDesconocida=false;
+  var body='';
+  s.forEach(function(r,idx){
+    var cells='<td>'+r.mes+'</td><td class="cell-muted">'+nfmt(r.saldoInicial)+'</td>';
+    flujos.forEach(function(f){
+      var v=r[f.campo]||0; tot[f.k]+=v;
+      cells+='<td class="'+(f.sign>0?'cell-in':'cell-out')+'">'+nfmt(v)+'</td>';
+    });
+    if(r.diferencia===null||r.diferencia===undefined) difDesconocida=true; else totDif+=r.diferencia;
+    cells+=(r.diferencia===null||r.diferencia===undefined)
+      ? '<td class="cell-muted">—</td>'
+      : '<td class="'+(r.diferencia>=0?'cell-in':'cell-out')+'">'+(r.diferencia>=0?'+':'')+nfmt(r.diferencia)+'</td>';
+    cells+='<td style="font-weight:600">'+nfmt(r.saldoFinal)+'</td>';
+    var c=cuadre(r); if(c.ok===false) descuadres++;
+    if(c.sinSaldos){ cells+='<td class="col-cuadre cell-muted" title="Sin saldos: la cadena — '+
+      'desde el ancla hasta este mes — esta incompleta">—</td>'; }
+    else cells+='<td class="col-cuadre '+(c.ok?'cuadre-ok':'cuadre-bad')+'" title="'+
+           (c.ok?('Cuadra '+c.via):('Descuadre de '+nfmt(Math.abs(c.residuo))+' pallets'))+'">'+
+           (c.ok?'✓':('⚠ '+(c.residuo>0?'+':'−')+nfmt(Math.abs(c.residuo))))+'</td>';
+    body+='<tr class="clickable" data-idx="'+idx+'" title="Ver detalle del mes">'+cells+'</tr>';
+  });
+  // fila total
+  var tcells='<td>Total período</td><td class="cell-muted">'+nfmt(s[0].saldoInicial)+'</td>';
+  flujos.forEach(function(f){ tcells+='<td>'+nfmt(tot[f.k])+'</td>'; });
+  tcells+='<td>'+(difDesconocida?'—':((totDif>=0?'+':'')+nfmt(totDif)))+'</td><td>'+nfmt(s[s.length-1].saldoFinal)+'</td>';
+  tcells+='<td class="col-cuadre '+(descuadres?'cuadre-bad':'cuadre-ok')+'">'+(descuadres? (descuadres+' ⚠') :'✓')+'</td>';
+  body+='<tr class="tot-row">'+tcells+'</tr>';
+  document.getElementById('tbody').innerHTML=body;
+}
+
+/* ---------- Modal: detalle de un mes ---------- */
+function abrirMes(idx){
+  var s=serieActiva(); var r=s[idx]; if(!r) return;
+  var flujos=flujosActivos();
+  document.getElementById('mdl-title').innerHTML =
+    r.mes+' · '+nombreUniv()+'<small>Composición del saldo — fuente SAP (cuadre propio)</small>';
+
+  var maxAbs=Math.max.apply(null, flujos.map(function(f){ return Math.abs(r[f.campo]||0); }).concat([1]));
+  var html=decRow('ti-flag','Saldo inicial','al abrir el mes', r.saldoInicial, '--text-secondary', 100, '');
+  flujos.forEach(function(f){
+    var v=r[f.campo]||0;
+    html+=decRow(f.sign>0?'ti-plus':'ti-minus', f.label, f.desc, v, f.color,
+                 Math.abs(v)/maxAbs*100, f.sign>0?'sign-in':'sign-out', f.sign);
+  });
+  if(r.diferencia) html+=decRow('ti-equal-not','Diferencia','ajuste informado por el sistema', r.diferencia,
+                                r.diferencia>=0?'--in-otras':'--out-otras', Math.abs(r.diferencia)/maxAbs*100,
+                                r.diferencia>=0?'sign-in':'sign-out', r.diferencia>=0?1:-1);
+  html+='<div class="decomp-row total">'+
+    '<div class="decomp-ico" style="background:var(--accent-dim);color:var(--accent)"><i class="ti ti-flag-check"></i></div>'+
+    '<div class="decomp-name">Saldo final<small>al cerrar el mes</small></div>'+
+    '<div class="decomp-val" style="color:var(--accent)">'+nfmt(r.saldoFinal)+'</div></div>';
+  /*  El mismo reparto por planta que la Descomposición, con el cierre DE ESE
+      MES: el detalle es donde la gente va a buscar el número de un mes
+      puntual, y tenerlo sólo en el resumen del período obliga a cambiar el
+      rango para responder "¿cuánto tenía Talca en agosto?". */
+  var repM=r.porPlanta;
+  if(repM && repM.length>1){
+    html+='<div class="decomp-sub-rotulo">de los cuales</div>';
+    repM.forEach(function(x){
+      var pct=r.saldoFinal ? Math.round(x.saldo/r.saldoFinal*1000)/10 : 0;
+      html+='<div class="decomp-row decomp-sub">'+
+        '<div class="decomp-ico decomp-ico-sub"><i class="ti ti-building-factory-2"></i></div>'+
+        '<div class="decomp-name">'+esc1(x.planta)+'<small>'+(r.saldoFinal?pct+'% del cierre':'')+'</small></div>'+
+        '<div class="decomp-val">'+nfmt(x.saldo)+'</div></div>';
+    });
+  }
+  document.getElementById('mdl-body').innerHTML=html;
+
+  var c=cuadre(r);
+  document.getElementById('mdl-cuadre').innerHTML = c.ok
+    ? '<span class="cuadre-ok"><strong>✓ Cuadra '+c.via+'.</strong></span> '+
+      nfmt(r.saldoInicial)+' + entradas − salidas'+(c.via==='con la diferencia'?' + diferencia':'')+
+      ' = <strong>'+nfmt(r.saldoFinal)+'</strong>.'
+    : '<span class="cuadre-bad"><strong>⚠ Descuadre de '+nfmt(Math.abs(c.residuo))+' pallets.</strong></span> '+
+      'Los flujos informados dan '+nfmt(c.calc)+' y el saldo final declarado es '+nfmt(r.saldoFinal)+
+      '. Puede ser un movimiento sin etiqueta en el origen — conviene revisarlo en SAP.';
+
+  document.getElementById('mdl').classList.add('show');
+}
+function cerrarMdl(){ document.getElementById('mdl').classList.remove('show'); }
+document.addEventListener('keydown', function(e){ if(e.key==='Escape') cerrarMdl(); });
+document.addEventListener('click', function(e){
+  var tr=e.target.closest && e.target.closest('tr.clickable');
+  if(tr && tr.dataset.idx!==undefined) abrirMes(Number(tr.dataset.idx));
+});
+
+/* Si el CDN de Chart.js no responde, el canvas queda en blanco sin avisar.
+   Mejor decirlo y dejar KPIs, descomposición y tabla funcionando. */
+/*  Pone o quita el aviso de "sin saldos" sobre un canvas SIN sacarlo del
+ *  DOM, para que el gráfico vuelva solo cuando los saldos aparezcan.
+ *  Devuelve true si se puede dibujar. */
+function avisoSaldos(cv, hay, u){
+  if(!cv) return false;
+  var id=cv.id+'-aviso-saldos';
+  var v=document.getElementById(id);
+  if(hay){ if(v) v.remove(); cv.style.display=''; return true; }
+  cv.style.display='none';
+  if(!v){
+    v=document.createElement('div'); v.id=id; v.className='empty';
+    /* El saldo de REDTEC no sale del cuadre sino de data/planta.json: nombrar
+       el archivo equivocado manda a buscar donde no es. */
+    v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: falta ' +
+      (u==='redtec' ? 'data/planta.json, que es de donde sale el saldo de las bodegas REDTEC.'
+                    : 'el ancla (cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.') +
+      '<br>Los flujos y la tabla de abajo sí son válidos.';
+    cv.parentNode.insertBefore(v, cv);
+  }
+  return false;
+}
+
+function marcarSinGraficos(cv){
+  if(!cv) return;
+  var id=cv.id+'-aviso-libreria';
+  if(document.getElementById(id)) return;
+  cv.style.display='none';
+  var d=document.createElement('div');
+  d.id=id; d.className='empty';
+  d.innerHTML='<i class="ti ti-chart-bar-off"></i>No se pudo cargar la librería de gráficos.<br>Los números de arriba y la tabla siguen siendo válidos.';
+  cv.parentNode.insertBefore(d, cv);
+}
+
+/* ---------- Chart opts ---------- */
+function baseOpts(area, stacked){
+  var grid=cvar('--border'), tick=cvar('--text-muted');
+  return {
+    responsive:true, maintainAspectRatio:false,
+    interaction:{mode:'index',intersect:false},
+    plugins:{
+      legend:{ display:true, position:'bottom', labels:{color:cvar('--text-secondary'),font:{size:11},boxWidth:12,padding:12} },
+      tooltip:{
+        backgroundColor:cvar('--tt-bg'), borderColor:cvar('--border-md'), borderWidth:1,
+        titleColor:'#fff', bodyColor:'#e8eaf0', padding:10,
+        callbacks:{ label:function(c){ return c.dataset.label+': '+nfmt(Math.abs(c.parsed.y)); } }
+      }
+    },
+    scales:{
+      x:{ grid:{color:grid}, ticks:{color:tick,font:{size:10}}, stacked:!!stacked },
+      y:{ grid:{color:grid}, ticks:{color:tick,font:{size:10},callback:function(v){return nfmt(v);}}, stacked:!!stacked,
+          beginAtZero:!area }
+    }
+  };
+}
+
+/* ---------- Init ---------- */
+(function loadUser(){
+  fetch('/.auth/me').then(function(r){return r.json();}).then(function(d){
+    if(d&&d.clientPrincipal){
+      var email=d.clientPrincipal.userDetails||'';
+      var np=email.indexOf('@')>0?email.split('@')[0]:email;
+      var p=np.replace(/[._-]/g,' ').trim().split(/\s+/);
+      var ini=(p[0]||'?').charAt(0).toUpperCase(); if(p[1])ini+=p[1].charAt(0).toUpperCase();
+      var a=document.getElementById('at-avatar'),e=document.getElementById('at-user-email');
+      if(a){a.textContent=ini;a.title=email;} if(e)e.textContent=email;
+    }
+  }).catch(function(){});
+})();
+// defaults de fecha personalizada
+document.getElementById('f-hasta').value=iso(ayer());
+document.getElementById('f-desde').value=iso(primerDiaAnio());
+
+/* ---------- Accesibilidad (aAA + sol/luna) ----------
+   Van en la barra de controles y no en .topbar: el workspace de pestañas
+   inyecta .topbar{display:none} y allí los botones se pierden. */
+var FSLEVELS=[1,1.15,1.3,1.5], fsIdx=0, temaActual='dark';
+function applyFs(){
+  document.documentElement.style.zoom=FSLEVELS[fsIdx];
+  try{ localStorage.setItem('stk_fs', fsIdx); }catch(e){}
+  var b=document.getElementById('btn-fs');
+  if(b) b.title='Tamaño de texto '+Math.round(FSLEVELS[fsIdx]*100)+'%';
+}
+function ciclarFs(){ fsIdx=(fsIdx+1)%FSLEVELS.length; applyFs(); }
+function applyTheme(t){
+  temaActual=t;
+  document.documentElement.setAttribute('data-theme', t);
+  try{ localStorage.setItem('stk_theme', t); }catch(e){}
+  var i=document.getElementById('ico-tema');
+  if(i) i.className='ti '+(t==='dark'?'ti-moon':'ti-sun');
+  if(hayDatos()) render();   // los colores salen de las variables CSS: hay que repintar
+}
+function toggleTheme(){ applyTheme(temaActual==='dark'?'light':'dark'); }
+(function initAcc(){
+  try{
+    var f=parseInt(localStorage.getItem('stk_fs'),10);
+    if(!isNaN(f) && f>=0 && f<FSLEVELS.length) fsIdx=f;
+  }catch(e){}
+  applyFs();
+  var t='dark';
+  try{ var g=localStorage.getItem('stk_theme'); if(g==='light'||g==='dark') t=g; }catch(e){}
+  applyTheme(t);
+})();
+
+/* ---------- Precarga automática ----------
+   La vista abre mostrando el año a la fecha sin que nadie apriete "Cargar".
+   Los meses se piden en paralelo y quedan en sessionStorage, así que volver
+   a entrar en la misma sesión es instantáneo. */
+/* El selector se arma ANTES de la precarga: deja el rango por defecto escrito
+   en #f-desde/#f-hasta, que es de donde cargar() lo va a leer. */
+rgIniciar();
+
+(function precargar(){
+  autoCarga=true;
+  cargar().catch(function(e){ console.error('[Stock unificado] precarga falló', e); })
+          .then(function(){ autoCarga=false; });
+})();
+
+</script>
+</body>
+</html>

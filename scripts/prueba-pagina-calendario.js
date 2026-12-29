@@ -172,6 +172,39 @@ const PLANTA = (() => {
     txt.includes(PLANTA.bodegas[0].nombre) ? ok('nombra la bodega culpable') : mal('no nombra la bodega');
   }
 
+  console.log('\n4d) Llegar desde Stock Sistema con universo y mes en la URL');
+  /*  Las dos vistas tienen que poder compararse. Si el calendario ignora lo
+      que le manda Stock Sistema, cada una abre en su propio periodo y el
+      mismo dato se ve con numeros distintos. */
+  {
+    const t = new Date(); const mesPrev = new Date(t.getFullYear(), t.getMonth() - 1, 1);
+    const mm = mesPrev.getFullYear() + '-' + String(mesPrev.getMonth() + 1).padStart(2, '0');
+    await pagina.goto('http://local.test/stock-calendario.html?u=redtec&mes=' + mm, { waitUntil: 'domcontentloaded' });
+    await pagina.waitForTimeout(2500);
+    const est = await pagina.evaluate(() => ({ u: universo, anio: anio, mes: mes }));
+    est.u === 'redtec' ? ok('toma el universo de la URL') : mal('ignora el universo de la URL (quedo en ' + est.u + ')');
+    (est.anio === mesPrev.getFullYear() && est.mes === mesPrev.getMonth())
+      ? ok('y se abre en el mes que le mandaron: ' + mm)
+      : mal(`se abrio en ${est.anio}-${est.mes + 1} en vez de ${mm}`);
+    /* un universo inventado NO debe dejar la pagina en un estado que no existe */
+    await pagina.goto('http://local.test/stock-calendario.html?u=marte&mes=1999-13', { waitUntil: 'domcontentloaded' });
+    await pagina.waitForTimeout(1500);
+    const mal2 = await pagina.evaluate(() => ({ u: universo, anio: anio, mes: mes }));
+    ['clientes', 'retail', 'redtec'].includes(mal2.u) ? ok('un universo inventado se ignora') : mal('acepto un universo que no existe: ' + mal2.u);
+    (mal2.mes >= 0 && mal2.mes <= 11) ? ok('y un mes imposible tambien') : mal('acepto un mes fuera de rango: ' + mal2.mes);
+    /*  UN MES FUTURO es el caso traicionero: la fecha es valida, asi que el
+        filtro de formato la deja pasar. Si el calendario se abre ahi, se ve
+        un mes entero vacio y parece que el dato se perdio. */
+    const fut = new Date(t.getFullYear(), t.getMonth() + 2, 1);
+    const mf = fut.getFullYear() + '-' + String(fut.getMonth() + 1).padStart(2, '0');
+    await pagina.goto('http://local.test/stock-calendario.html?u=redtec&mes=' + mf, { waitUntil: 'domcontentloaded' });
+    await pagina.waitForTimeout(1800);
+    const f2 = await pagina.evaluate(() => ({ anio: anio, mes: mes }));
+    const esFuturo = (f2.anio > fut.getFullYear()) || (f2.anio === fut.getFullYear() && f2.mes >= fut.getMonth());
+    esFuturo ? mal(`se abrio en un mes futuro (${f2.anio}-${f2.mes + 1}): se veria vacio`)
+             : ok('un mes futuro se ignora y queda en el ultimo mes con cierre');
+  }
+
   console.log('\n5) Errores de JavaScript');
   errores.length ? errores.slice(0, 5).forEach(e => mal('JS: ' + e.slice(0, 180))) : ok('ninguno');
 

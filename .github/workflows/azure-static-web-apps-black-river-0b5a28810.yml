@@ -1,6 +1,12 @@
 name: Azure Static Web Apps CI/CD
 
 on:
+  # Lo llama el cierre diario al terminar de commitear. Hace falta porque un
+  # push hecho con el GITHUB_TOKEN NO dispara este workflow (antirecursion de
+  # GitHub), y sin esto los datos del cierre se publican solo de rebote,
+  # cuando alguien commitea otra cosa a mano.
+  workflow_dispatch:
+
   push:
     branches:
       - main
@@ -11,7 +17,9 @@ on:
 
 jobs:
   build_and_deploy_job:
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
+    # workflow_dispatch va aqui tambien: sin esto el disparo del cierre crea
+    # una corrida que no hace nada, que es peor que no tener disparo.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'closed')
     runs-on: ubuntu-latest
     name: Build and Deploy Job
     steps:

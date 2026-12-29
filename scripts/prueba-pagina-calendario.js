@@ -152,6 +152,26 @@ const PLANTA = (() => {
     resumen.includes(fmt(total)) ? ok(`y el total (${fmt(total)}) sigue estando`) : mal('el total desaparecio del resumen');
   }
 
+  console.log('\n4c) El aviso de serie corrida');
+  if (hayBoton) {
+    /* El stub de prueba NO tiene saldos negativos, asi que el aviso NO debe
+       salir. Despues se inyecta uno negativo y tiene que aparecer: probar
+       solo la ausencia dejaria pasar un aviso que nunca se pinta. */
+    const vis = await pagina.locator('#aviso-serie').isVisible().catch(() => false);
+    vis ? mal('el aviso sale con un dato sin saldos negativos') : ok('sin negativos en el dato, el aviso NO sale');
+    await pagina.evaluate(() => {
+      planta.bodegas[0].dias[0].cierre = -40;
+      try { sessionStorage.clear(); } catch (e) {}
+      render();
+    });
+    await pagina.waitForTimeout(400);
+    const av = pagina.locator('#aviso-serie');
+    (await av.isVisible()) ? ok('con un saldo negativo, el aviso SE VE') : mal('hay un saldo negativo y el aviso no aparece');
+    const txt = (await av.innerText().catch(() => '')).replace(/\s+/g, ' ');
+    /NO est[aá]n medidos/i.test(txt) ? ok('dice que los saldos NO estan medidos') : mal('el aviso no dice lo esencial');
+    txt.includes(PLANTA.bodegas[0].nombre) ? ok('nombra la bodega culpable') : mal('no nombra la bodega');
+  }
+
   console.log('\n5) Errores de JavaScript');
   errores.length ? errores.slice(0, 5).forEach(e => mal('JS: ' + e.slice(0, 180))) : ok('ninguno');
 

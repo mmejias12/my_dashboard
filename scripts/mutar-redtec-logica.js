@@ -25,6 +25,10 @@ console.log('CORRIDA BASE: ¿pasa el test con la pagina intacta?');
 if (!corre()) { console.error('  NO. El arnes no mide nada si el test ya esta caido. Abortando.'); process.exit(2); }
 console.log('  si.\n');
 
+/*  Las mutaciones de PANTALLA —el grafico que no se dibuja, la cache que no
+    caduca, el rotulo que miente, el detalle al que le falta un bloque— viven
+    en mutar-pagina-redtec.js, que corre la prueba de pagina. Aca no se
+    pueden matar: esas funciones ni siquiera se ejecutan en este test. */
 const MUTACIONES = [
   ['el reparto por planta incluye las referenciales',
    '(bodegas||[]).filter(esDelIndicador).forEach(function(bo){\n    var k=plantaDe(bo);',
@@ -68,6 +72,15 @@ const MUTACIONES = [
    "return xs.slice(0,-1).join(', ')+' y '+xs[xs.length-1];", "return xs.join(' y ');"],
   ['fechaCorta devuelve el ISO crudo',
    "return Number(m[3])+'-'+ms[Number(m[2])-1]+'-'+m[1];", "return String(s||'');"],
+  ['el neto se calcula con los saldos en vez de los flujos',
+   "return (flujos||[]).reduce(function(a,f){ return a + f.sign*(fila[f.campo]||0); }, 0);",
+   "return (fila.saldoFinal||0)-(fila.saldoInicial||0);"],
+  ['el neto pierde el signo (todo se ve como ganancia)',
+   "return a + f.sign*(fila[f.campo]||0);", "return a + Math.abs(f.sign*(fila[f.campo]||0));"],
+  ['un sello ilegible deja la cache eterna',
+   "if(!sello || isNaN(t)) return Infinity;", "if(!sello || isNaN(t)) return 0;"],
+  ['un reloj corrido hacia atras deja la cache eterna',
+   "return m<0 ? Infinity : m;", "return m;"],
   /* el mismo filtro aparece en normRedtec y en porPlantaEn: el ancla lleva la
      linea siguiente, que solo esta en normRedtec. */
   ['el titular vuelve a contar TODAS las bodegas RT*',

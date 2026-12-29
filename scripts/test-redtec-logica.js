@@ -32,13 +32,13 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 
-const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida'].map(sacar).join('\n');
+const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida', 'netoMes', 'edadMin', 'textoEdad'].map(sacar).join('\n');
 /* normRedtec toca plantaParcial, que en la pagina es global. */
 const ctx = { plantaParcial: false };
 const fab = new Function('ctx', 'var plantaParcial=false;' + fuente +
   '\nreturn { saldoBodegaEn:saldoBodegaEn, diaAnteriorISO:diaAnteriorISO, normRedtec:normRedtec,' +
   ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn,' +
-  ' serieCorrida:serieCorrida, listaY:listaY, fechaCorta:fechaCorta, textoCorrida:textoCorrida, diaSiguienteISO:diaSiguienteISO, parcial:function(){ return plantaParcial; } };');
+  ' serieCorrida:serieCorrida, listaY:listaY, netoMes:netoMes, edadMin:edadMin, textoEdad:textoEdad, fechaCorta:fechaCorta, textoCorrida:textoCorrida, diaSiguienteISO:diaSiguienteISO, parcial:function(){ return plantaParcial; } };');
 const F = fab(ctx);
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
@@ -191,6 +191,38 @@ console.log('\n2e) serieCorrida no inventa');
   eq(F.listaY(['A','B','C']), 'A, B y C', 'listaY con tres');
   eq(F.listaY(['A']), 'A', 'listaY con uno');
   eq(F.listaY([]), '', 'listaY vacia');
+})();
+
+console.log('\n2f) El flujo neto del mes');
+(function () {
+  const F2 = [{ campo: 'entradas', sign: 1 }, { campo: 'salidas', sign: -1 }];
+  eq(F.netoMes({ entradas: 100, salidas: 40 }, F2), 60, 'gana 60');
+  eq(F.netoMes({ entradas: 40, salidas: 100 }, F2), -60, 'pierde 60: el signo se conserva');
+  eq(F.netoMes({ entradas: 50, salidas: 50 }, F2), 0, 'empate da cero, no se esconde');
+  eq(F.netoMes({}, F2), 0, 'una fila sin campos no revienta');
+  eq(F.netoMes({ entradas: 10 }, []), 0, 'sin flujos declarados el neto es cero');
+  eq(F.netoMes({ entradas: 10, salidas: 3 }, null), 0, 'flujos nulo no revienta');
+  /* el neto es de los FLUJOS, no la diferencia de saldos: si el mes descuadra
+     no deben coincidir, y mezclarlos taparia el descuadre */
+  const desc = { entradas: 100, salidas: 40, saldoInicial: 1000, saldoFinal: 1100 };
+  F.netoMes(desc, F2) !== (desc.saldoFinal - desc.saldoInicial)
+    ? ok('en un mes descuadrado el neto NO es la variacion del saldo (60 vs 100)')
+    : mal('el neto se calculo con los saldos: taparia el descuadre');
+})();
+
+console.log('\n2g) La cache caduca');
+(function () {
+  const ahora = new Date().toISOString();
+  F.edadMin(ahora) < 1 ? ok('un sello recien puesto da menos de un minuto') : mal('mal la edad de algo recien guardado');
+  const viejo = new Date(Date.now() - 60 * 60000).toISOString();
+  Math.round(F.edadMin(viejo)) === 60 ? ok('una hora atras da 60 minutos') : mal('da ' + F.edadMin(viejo) + ' y deberia dar 60');
+  F.edadMin(undefined) === Infinity ? ok('sin sello cuenta como infinitamente viejo') : mal('sin sello no caduca: serviria cache eterna');
+  F.edadMin('cualquier cosa') === Infinity ? ok('un sello ilegible tambien caduca') : mal('un sello ilegible no caduca');
+  const futuro = new Date(Date.now() + 10 * 60000).toISOString();
+  F.edadMin(futuro) === Infinity ? ok('un sello del futuro (reloj corrido) caduca en vez de durar para siempre') : mal('un sello del futuro nunca caducaria');
+  eq(F.textoEdad(ahora), 'recién', 'el rotulo de algo recien guardado');
+  eq(F.textoEdad(viejo), 'hace 60 min', 'el rotulo dice los minutos');
+  eq(F.textoEdad(null), 'de antes', 'sin sello el rotulo no inventa una hora');
 })();
 
 console.log('\n3) Los bordes de saldoBodegaEn');

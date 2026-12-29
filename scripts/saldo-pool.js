@@ -466,6 +466,117 @@ function cierreDelDia(serieDiaria, nivelFinal) {
   return out;
 }
 
+/** LA SERIE CON LA HISTORIA CONGELADA.
+ *
+ *  cierreDelDia() despeja hacia atras y por eso reescribe el pasado en cada
+ *  corrida. Esta arma lo mismo al reves: parte de los cierres ya congelados
+ *  —los dias firmes que una corrida anterior publico— y encadena hacia
+ *  ADELANTE el movimiento de los dias nuevos.
+ *
+ *  POR QUE IMPORTA EL SENTIDO. Hacia atras, el ultimo dia siempre cuadra con
+ *  SAP y el error se esconde repartido en los anteriores. Hacia adelante el
+ *  pasado queda quieto y el error aparece donde ocurrio: en el ultimo dia,
+ *  como diferencia contra el saldo vivo. Un error visible se arregla; uno
+ *  repartido en once meses no se ve.
+ *
+ *  Devuelve { dias, contraste, retroactivos, base }:
+ *   · dias         la serie, con los congelados intactos.
+ *   · contraste    { medido, encadenado, diferencia } contra el saldo vivo.
+ *                  diferencia 0 es lo sano. Distinto de 0 es un descuadre del
+ *                  tramo nuevo y HAY QUE MOSTRARLO.
+ *   · retroactivos dias ya congelados que ahora traen movimiento distinto:
+ *                  documentos posteados con fecha vieja. Se respeta lo
+ *                  congelado y se declaran; recalcularlos seria volver a
+ *                  mover el pasado, que es justo lo que se quiere evitar.
+ *   · base         'congelada' o 'sin historia' — de donde salio la serie.
+ *
+ *  SIN HISTORIA CONGELADA cae a cierreDelDia() y lo dice en base, en vez de
+ *  inventar una apertura: la primera corrida tiene que arrancar de algo, y
+ *  que se sepa cual es vale mas que disimularlo.
+ */
+function serieConHistoria(serieDiaria, nivelFinal, congelado, fechaAncla) {
+  const s = (serieDiaria || []).slice()
+    .sort((a, b) => a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : 0);
+  const firme = String(fechaAncla || '').slice(0, 10);
+  const esFecha = (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ''));
+
+  /* Sólo cuentan los congelados FIRMES: el cierre del día en curso no está
+     cerrado, y congelarlo clavaría una foto de media tarde. */
+  const cong = new Map();
+  for (const c of (congelado || [])) {
+    if (!c || !esFecha(c.dia)) continue;
+    if (c.cierre === null || c.cierre === undefined || !isFinite(Number(c.cierre))) continue;
+    if (c.firme === false) continue;
+    if (esFecha(firme) && !(c.dia < firme)) continue;
+    cong.set(c.dia, Number(c.cierre));
+  }
+
+  if (!cong.size) {
+    return { dias: cierreDelDia(s, nivelFinal), contraste: null, retroactivos: [],
+             base: 'sin historia' };
+  }
+
+  /*  El movimiento de un día congelado que cambió. Se mide contra el neto que
+      la serie congelada declaró en su momento; si no lo declaró, no se puede
+      comparar y no se inventa una alarma. */
+  const retro = [];
+  const netoViejo = new Map();
+  for (const c of (congelado || [])) {
+    if (c && esFecha(c.dia) && c.neto !== null && c.neto !== undefined) netoViejo.set(c.dia, Number(c.neto) || 0);
+  }
+
+  const out = [];
+  let prev = null;
+  for (const d of s) {
+    const nuevoNeto = Number(d.neto) || 0;
+    if (cong.has(d.dia)) {
+      const vn = netoViejo.has(d.dia) ? netoViejo.get(d.dia) : null;
+      if (vn !== null && vn !== nuevoNeto) retro.push({ dia: d.dia, antes: vn, ahora: nuevoNeto, diferencia: nuevoNeto - vn });
+      const cierre = cong.get(d.dia);
+      out.push({ dia: d.dia, cierre: cierre, entradas: d.entradas, salidas: d.salidas,
+                 neto: nuevoNeto, apertura: cierre - nuevoNeto, congelado: true });
+      prev = cierre;
+    } else {
+      /*  Un día nuevo ANTERIOR a lo congelado no puede encadenarse sin mover
+          el pasado. Se deja sin cierre y se declara: mejor un hueco visible
+          que un número que corre la historia. */
+      if (prev === null) {
+        out.push({ dia: d.dia, cierre: null, entradas: d.entradas, salidas: d.salidas,
+                   neto: nuevoNeto, apertura: null, congelado: false });
+        retro.push({ dia: d.dia, antes: null, ahora: nuevoNeto, diferencia: nuevoNeto });
+        continue;
+      }
+      const cierre = prev + nuevoNeto;
+      out.push({ dia: d.dia, cierre: cierre, entradas: d.entradas, salidas: d.salidas,
+                 neto: nuevoNeto, apertura: prev, congelado: false });
+      prev = cierre;
+    }
+  }
+
+  /*  EL ULTIMO DIA LO MANDA SAP, NO EL ENCADENADO. Decidido el 29-12-2026:
+      el saldo vivo es lo que el area discute con el informe de Marcelo, asi
+      que ese numero tiene que ser citable hoy. El encadenado se guarda al
+      lado y la brecha se declara como DESCUADRE DEL DIA, en vez de
+      repartirse hacia atras como antes. Asi la historia queda quieta Y la
+      cifra del dia sigue cuadrando con SAP.
+      Si todos los dias venian congelados no hay nada nuevo que fijar: pisar
+      un cierre firme con el saldo de hoy seria volver a mover el pasado. */
+  const medido = Number(nivelFinal);
+  const encadenado = prev;
+  let contraste = null;
+  const ultimo = out.length ? out[out.length - 1] : null;
+  if (isFinite(medido) && ultimo && !ultimo.congelado) {
+    contraste = { medido: medido, encadenado: encadenado, diferencia: medido - encadenado };
+    if (contraste.diferencia !== 0) {
+      ultimo.cierre = medido;
+      ultimo.descuadre = contraste.diferencia;   // lo que el movimiento no explica
+    }
+  } else if (isFinite(medido) && encadenado !== null) {
+    contraste = { medido: medido, encadenado: encadenado, diferencia: medido - encadenado };
+  }
+  return { dias: out, contraste: contraste, retroactivos: retro, base: 'congelada' };
+}
+
 /** DOS MEDICIONES DEL MISMO DIA, hechas en momentos distintos. Si no dan lo
  *  mismo, se posteo algo con fecha pasada despues de la primera. Ese numero
  *  no lo puede ver una consulta en vivo a SAP: hace falta haber guardado el
@@ -689,7 +800,7 @@ module.exports = { deltaDiario, nivelDeSocio, nivelesPool, resumenPool, veredict
                    leerBodegas, deltaDeBodega, binsConSocio, filasMensuales, anclaAplicable, nivelHaciaAtras, cuadrar,
                    sumaSemilla, sinBom, frescuraCobertura, desfaseLecturas, conSigno,
                    resumenSinSocio, flujoPorLinea, netoPorMes, serieDiaria,
-                   movimientoPorDia, cierreDelDia, posteoRetroactivo, salidaJson,
+                   movimientoPorDia, cierreDelDia, serieConHistoria, posteoRetroactivo, salidaJson,
                    movimientoDespuesDe,
                    OPCIONES, BANDERAS };
 

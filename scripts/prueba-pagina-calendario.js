@@ -183,6 +183,14 @@ const PLANTA = (() => {
     await pagina.waitForTimeout(2500);
     const est = await pagina.evaluate(() => ({ u: universo, anio: anio, mes: mes }));
     est.u === 'redtec' ? ok('toma el universo de la URL') : mal('ignora el universo de la URL (quedo en ' + est.u + ')');
+    /*  Y EL BOTON RESALTADO TIENE QUE COINCIDIR. Cargar los datos de REDTEC
+        dejando "Clientes" encendido es peor que no traer el universo: la
+        pantalla miente sobre lo que se esta viendo. Visto en produccion. */
+    const marcado = await pagina.evaluate(() =>
+      [...document.querySelectorAll('#seg-universo button')].filter(b => b.classList.contains('on')).map(b => b.dataset.u));
+    (marcado.length === 1 && marcado[0] === est.u)
+      ? ok('el boton resaltado es el del universo mostrado')
+      : mal('el boton resaltado dice ' + JSON.stringify(marcado) + ' y se esta mostrando ' + est.u);
     (est.anio === mesPrev.getFullYear() && est.mes === mesPrev.getMonth())
       ? ok('y se abre en el mes que le mandaron: ' + mm)
       : mal(`se abrio en ${est.anio}-${est.mes + 1} en vez de ${mm}`);

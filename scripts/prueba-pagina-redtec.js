@@ -209,6 +209,51 @@ const ok  = (m) => console.log('  ok: ' + m);
   const vis2 = await pagina.locator('#bloque-bodegas').isVisible();
   vis2 ? ok('la tabla sigue visible tras cambiar el período') : mal('la tabla desapareció al cambiar el período');
 
+  console.log('\n=== ronda 3: el aviso de serie corrida ===');
+  /*  El dato real tiene saldos negativos (imposibles) hasta el 5-dic-2026.
+      Tres cosas tienen que pasar: que el aviso salga cuando el periodo los
+      toca, que NO salga cuando el periodo es posterior, y que no aparezca
+      nunca en clientes/retail, que no salen de planta.json. */
+  const corr = (() => {
+    let ult = null;
+    (planta.bodegas || []).filter(b => b && b.indicador).forEach(b =>
+      (b.dias || []).forEach(d => {
+        if (d && d.dia && d.cierre !== null && d.cierre !== undefined && d.cierre < 0 && (!ult || d.dia > ult)) ult = d.dia;
+      }));
+    return ult;
+  })();
+  if (!corr) { ok('(el dato no tiene saldos negativos: no corresponde el aviso)'); }
+  else {
+    console.log('  ultimo saldo negativo en el dato: ' + corr);
+    await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
+    await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+    await pagina.waitForTimeout(600);
+    // (a) un periodo que SI toca el tramo corrido
+    await pagina.evaluate((c) => { rgFijar('2026-01-01', c, true); }, corr);
+    await pagina.waitForTimeout(2200);
+    const av = await pagina.locator('#aviso-serie');
+    (await av.isVisible()) ? ok('con el periodo sobre el tramo corrido, el aviso SE VE') : mal('el aviso no aparece donde la serie esta corrida');
+    const txt = (await av.innerText().catch(() => '')).replace(/\s+/g, ' ');
+    console.log('  aviso: ' + txt.slice(0, 210));
+    /no est[aá]n medidos/i.test(txt) ? ok('dice que los saldos NO estan medidos') : mal('el aviso no dice lo esencial');
+    /v[aá]lidas/i.test(txt) ? ok('y rescata los flujos') : mal('no aclara que los flujos sirven');
+    // (b) un periodo POSTERIOR al tramo corrido: no corresponde el aviso
+    const sig = (() => { const d = new Date(corr + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
+    if (sig <= planta.cierreFirme) {
+      await pagina.evaluate((a) => { rgFijar(a[0], a[1], true); }, [sig, planta.cierreFirme]);
+      await pagina.waitForTimeout(2200);
+      (await pagina.locator('#aviso-serie').isVisible())
+        ? mal('el aviso sigue saliendo en un periodo donde la serie ya esta medida')
+        : ok('en un periodo posterior al tramo, el aviso NO sale');
+    } else ok('(no hay periodo posterior al tramo dentro del cierre firme)');
+    // (c) nunca en clientes
+    await pagina.locator('#seg-universo button[data-u="clientes"]').click();
+    await pagina.waitForTimeout(1200);
+    (await pagina.locator('#aviso-serie').isVisible())
+      ? mal('el aviso de planta aparece en el universo Clientes')
+      : ok('no aparece en Clientes, que no sale de planta.json');
+  }
+
   console.log('\n=== errores de JavaScript ===');
   errores.length ? errores.slice(0, 6).forEach(e => mal('JS: ' + e.slice(0, 200))) : ok('ninguno');
 

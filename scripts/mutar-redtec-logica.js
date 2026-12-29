@@ -30,6 +30,14 @@ console.log('  si.\n');
     en mutar-pagina-redtec.js, que corre la prueba de pagina. Aca no se
     pueden matar: esas funciones ni siquiera se ejecutan en este test. */
 const MUTACIONES = [
+  ['noMedido marca tambien en clientes y retail',
+   "if(universo!=='redtec') return null;", "if(false) return null;"],
+  ['noMedido deja pasar el ultimo dia corrido (corte por un dia)',
+   "return (fechaISO<=c.hasta) ? c : null;", "return (fechaISO<c.hasta) ? c : null;"],
+  ['noMedido marca todo, medido o no',
+   "return (fechaISO<=c.hasta) ? c : null;", "return c;"],
+  ['noMedido no marca nunca (el numero malo vuelve a verse como bueno)',
+   "return (fechaISO<=c.hasta) ? c : null;", "return null;"],
   ['el reparto por planta incluye las referenciales',
    '(bodegas||[]).filter(esDelIndicador).forEach(function(bo){\n    var k=plantaDe(bo);',
    '(bodegas||[]).forEach(function(bo){\n    var k=plantaDe(bo);'],

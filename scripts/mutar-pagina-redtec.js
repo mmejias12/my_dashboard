@@ -22,6 +22,15 @@ if (!corre()) { console.log('  NO. El arnes no mide nada si la prueba ya esta ca
 console.log('  SI.\n');
 
 const MUT = [
+  ['el KPI no medido se ve igual que uno medido',
+   "html+='<div class=\"kpi'+(k.dudoso?' kpi-dudoso':'')+'\"", "html+='<div class=\"kpi'+(false?' kpi-dudoso':'')+'\""],
+  ['la variacion ya no hereda la duda del saldo inicial',
+   "dudoso:!!(iniCorrido||finCorrido),", "dudoso:false,"],
+  ['se marca tambien el saldo final, que si esta medido',
+   "color:'--accent', dudoso:!!finCorrido,", "color:'--accent', dudoso:true,"],
+  ['el enlace al calendario pierde el periodo',
+   "a.href='stock-calendario.html?u='+encodeURIComponent(universo)+'&mes='+h.slice(0,7);",
+   "a.href='stock-calendario.html';"],
   ['la evolucion vuelve a mirar solo clientes y retail (el defecto original)',
    "var aGraficar = (universo==='ambos') ? ['clientes','retail'] : [universo];",
    "var aGraficar = ['clientes','retail'];"],

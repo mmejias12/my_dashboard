@@ -108,6 +108,12 @@
   .res-item{display:flex;flex-direction:column;gap:2px;}
   .res-lbl{font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px;font-weight:600;}
   .res-val{font-size:18px;font-weight:700;font-family:'JetBrains Mono',monospace;}
+  /*  Arriba del resumen porque corrige lo que ese mismo resumen muestra. */
+  .aviso-serie{display:flex;gap:11px;align-items:flex-start;margin:0 0 13px;padding:12px 15px;
+    border:1px solid var(--warn,#d98324);border-left-width:3px;border-radius:9px;
+    background:rgba(217,131,36,.09);color:var(--text-secondary);font-size:12.5px;line-height:1.55;}
+  .aviso-serie i{color:var(--warn,#d98324);font-size:17px;flex:0 0 auto;margin-top:1px;}
+  .aviso-serie b{color:var(--text-primary);}
   .res-sub{font-size:10.5px;color:var(--text-muted);font-family:'JetBrains Mono',monospace;letter-spacing:-.2px;}
   .mrow.mrow-sub{padding:5px 0 5px 18px;border-bottom:none;font-size:12.5px;color:var(--text-secondary);}
 
@@ -323,6 +329,8 @@
     <span class="status-pill" id="cache-badge" style="display:none"></span>
     <button class="refresh-btn" onclick="refrescar()" title="Volver a consultar el API (ignorar memoria)"><i class="ti ti-refresh"></i></button>
   </div>
+
+  <div id="aviso-serie" class="aviso-serie" style="display:none"></div>
 
   <div class="resumen" id="resumen">
     <div class="res-item"><span class="res-lbl">Saldo inicial</span><span class="res-val" id="r-ini">—</span></div>
@@ -562,6 +570,71 @@ function fetchPlanta(){
 /*  Sólo las del indicador: el cockpit, el tablero y el informe diario
  *  publican ese número, y las referenciales suman 5.468 que no entran. */
 function esDelIndicador(bo){ return !!(bo && bo.indicador); }
+/*  HASTA QUE DIA LA SERIE NO ES CREIBLE. La apertura de la ventana no se
+ *  mide: se despeja como saldo vivo menos el movimiento del periodo, asi que
+ *  toda diferencia entre el saldo de SAP y las lineas cae ahi y corre todos
+ *  los dias hacia adelante. La prueba de que paso es un saldo NEGATIVO: una
+ *  bodega no puede tener pallets de menos. El ultimo dia negativo es una
+ *  cota: antes de esa fecha la serie esta mal con certeza.
+ *  Mismo criterio que en stocks-unificado; si cambia alla, cambia aca. */
+function serieCorrida(j){
+  var ultimo=null, peorDe={}, nombre={}, peor=null;
+  (((j&&j.bodegas)||[])).filter(esDelIndicador).forEach(function(bo){
+    (bo.dias||[]).forEach(function(d){
+      if(!d || !d.dia) return;
+      var c=d.cierre;
+      if(c===null||c===undefined||!(c<0)) return;
+      if(!ultimo || d.dia>ultimo) ultimo=d.dia;
+      nombre[bo.whs]=bo.nombre||bo.whs;
+      if(peorDe[bo.whs]===undefined || c<peorDe[bo.whs]) peorDe[bo.whs]=c;
+      if(peor===null || c<peor) peor=c;
+    });
+  });
+  if(!ultimo) return null;
+  var ns=Object.keys(nombre).sort(function(a,b){ return peorDe[a]-peorDe[b]; })
+                            .map(function(k){ return nombre[k]; });
+  return { hasta:ultimo, desde:diaSiguienteISO(ultimo), bodegas:ns, peor:peor };
+}
+function listaY(xs){
+  xs=xs||[];
+  if(xs.length<2) return xs.join('');
+  return xs.slice(0,-1).join(', ')+' y '+xs[xs.length-1];
+}
+function textoCorrida(c){
+  if(!c) return '';
+  return 'Los saldos hasta el '+fechaCorta(c.hasta)+' NO están medidos. La serie arranca de una '+
+         'apertura despejada (el saldo de hoy menos el movimiento del período), y quedó corrida: '+
+         listaY(c.bodegas)+(c.bodegas.length>1?' cierran':' cierra')+' en negativo, que es imposible'+
+         (c.peor!==null ? ' (hasta '+nfmt(c.peor)+')' : '')+'. '+
+         'Las entradas y salidas sí son válidas. Desde el '+fechaCorta(c.desde)+' el saldo cuadra '+
+         'con SAP y con el informe diario.';
+}
+function fechaCorta(x){
+  var m=String(x||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return String(x||'');
+  var ms=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  return Number(m[3])+'-'+ms[Number(m[2])-1]+'-'+m[1];
+}
+function diaSiguienteISO(x){
+  var d=new Date(x+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+1);
+  return d.toISOString().slice(0,10);
+}
+/* El texto trae nombres de bodega que vienen del dato: van escapados. */
+function escCorr(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(ch){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]; }); }
+/*  Pinta el aviso si el MES que se está mirando toca el tramo corrido.
+ *  Sólo en REDTEC: clientes y retail no salen de planta.json. */
+function pintarAvisoSerie(){
+  var el=document.getElementById('aviso-serie');
+  if(!el) return;
+  var c=(universo==='redtec') ? serieCorrida(planta) : null;
+  var primero=(anio!==undefined && mes!==undefined) ? iso(anio,mes,1) : null;
+  if(!c || !primero || primero>c.hasta){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display='';
+  el.innerHTML='<i class="ti ti-alert-triangle-filled"></i><div><b>Saldo reconstruido, no medido.</b> '+
+    escCorr(textoCorrida(c))+'</div>';
+}
+
 /*  LA PLANTA DE UNA BODEGA: primera palabra del nombre (SANTIAGO INSPECCION
  *  → SANTIAGO); sin nombre, el prefijo del código (RT13-105 → RT13), que es
  *  la misma partición. Si no hay ninguno de los dos, lo dice. */
@@ -780,6 +853,7 @@ function setCacheBadge(fromCache){
 }
 
 function render(){
+  pintarAvisoSerie();
   var grid=document.getElementById('cal-grid');
   var ultimoDia=new Date(anio,mes+1,0).getDate();
   var primerDiaSem=(new Date(anio,mes,1).getDay()+6)%7; // 0=Lun

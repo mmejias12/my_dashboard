@@ -361,6 +361,39 @@ const ok  = (m) => console.log('  ok: ' + m);
               : mal('se sirvio una cache de una hora: la pantalla mostraria datos viejos sin avisar');
   }
 
+  console.log('\n=== ronda 5: el KPI no medido y el enlace al calendario ===');
+  await pagina.evaluate(() => { try { sessionStorage.clear(); } catch (e) {} });
+  await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+  await pagina.waitForTimeout(2500);
+  /*  EL NUMERO MALO NO PUEDE TENER CARA DE BUENO. El saldo inicial del anio
+      sale de la apertura despejada; el aviso de arriba lo declara, pero si
+      el KPI se ve igual que los demas nadie lo nota. */
+  const kpi = await pagina.evaluate(() => {
+    const t = [...document.querySelectorAll('#kpis > div')];
+    return t.map(e => ({ txt: (e.innerText || '').replace(/\n/g, ' / '),
+                         dudoso: e.classList.contains('kpi-dudoso'),
+                         warn: !!e.querySelector('.kpi-i-warn'),
+                         titulo: (e.querySelector('.kpi-i-warn') || {}).title || '' }));
+  });
+  const ini = kpi[0] || {}, varia = kpi[2] || {};
+  ini.dudoso ? ok('el saldo inicial del anio sale marcado como no medido') : mal('el saldo inicial NO esta marcado: se lee como un dato medido');
+  ini.warn ? ok('y trae el triangulo con el motivo') : mal('no hay senal visible en el KPI');
+  /no est[aá] medido/i.test(ini.titulo) ? ok('el motivo lo dice: "' + ini.titulo.slice(0, 60) + '…"') : mal('el tooltip no explica por que');
+  /no medido/i.test(ini.txt) ? ok('y el subtitulo tambien, para quien no pasa el mouse') : mal('sin mouse no se entera');
+  varia.dudoso ? ok('la variacion hereda la duda (se calcula con ese saldo)') : mal('la variacion no esta marcada aunque usa un saldo no medido');
+  const finKpi = kpi[1] || {};
+  finKpi.dudoso ? mal('el saldo FINAL esta marcado, y ese si esta medido') : ok('el saldo final NO se marca: ese si esta medido');
+
+  /*  Y EL ENLACE AL CALENDARIO LLEVA EL CONTEXTO. Sin esto cada vista abre
+      en su propio periodo y comparar las dos da numeros distintos del mismo
+      dato. */
+  const href = await pagina.evaluate(() => (document.getElementById('ir-calendario') || {}).getAttribute('href'));
+  if (!href) mal('no existe el enlace al calendario');
+  else {
+    /u=redtec/.test(href) ? ok('el enlace lleva el universo') : mal('el enlace no lleva el universo: ' + href);
+    /mes=\d{4}-\d{2}/.test(href) ? ok('y el mes que se esta mirando: ' + href) : mal('el enlace no lleva el mes: ' + href);
+  }
+
   console.log('\n=== errores de JavaScript ===');
   errores.length ? errores.slice(0, 6).forEach(e => mal('JS: ' + e.slice(0, 200))) : ok('ninguno');
 

@@ -32,13 +32,17 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 
-const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida', 'netoMes', 'edadMin', 'textoEdad'].map(sacar).join('\n');
+const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida', 'netoMes', 'edadMin', 'textoEdad', 'noMedido'].map(sacar).join('\n');
 /* normRedtec toca plantaParcial, que en la pagina es global. */
 const ctx = { plantaParcial: false };
-const fab = new Function('ctx', 'var plantaParcial=false;' + fuente +
+/*  noMedido lee dos globales de la pagina (universo y planta). Se declaran
+    aca y se exponen dos setters para poder probar las dos situaciones. */
+const fab = new Function('ctx', 'var plantaParcial=false; var universo="clientes"; var planta=null;' + fuente +
   '\nreturn { saldoBodegaEn:saldoBodegaEn, diaAnteriorISO:diaAnteriorISO, normRedtec:normRedtec,' +
   ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn,' +
-  ' serieCorrida:serieCorrida, listaY:listaY, netoMes:netoMes, edadMin:edadMin, textoEdad:textoEdad, fechaCorta:fechaCorta, textoCorrida:textoCorrida, diaSiguienteISO:diaSiguienteISO, parcial:function(){ return plantaParcial; } };');
+  ' serieCorrida:serieCorrida, listaY:listaY, netoMes:netoMes, edadMin:edadMin, textoEdad:textoEdad, fechaCorta:fechaCorta, textoCorrida:textoCorrida, diaSiguienteISO:diaSiguienteISO, noMedido:noMedido,' +
+  ' universoGlobal:function(u){ universo=u; }, plantaGlobal:function(j){ planta=j; },' +
+  ' parcial:function(){ return plantaParcial; } };');
 const F = fab(ctx);
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
@@ -223,6 +227,22 @@ console.log('\n2g) La cache caduca');
   eq(F.textoEdad(ahora), 'recién', 'el rotulo de algo recien guardado');
   eq(F.textoEdad(viejo), 'hace 60 min', 'el rotulo dice los minutos');
   eq(F.textoEdad(null), 'de antes', 'sin sello el rotulo no inventa una hora');
+})();
+
+console.log('\n2h) Que saldo se marca como NO MEDIDO');
+(function () {
+  const c = F.serieCorrida(p);
+  if (!c) { mal('el dato real deberia tener tramo corrido'); return; }
+  const dentro = c.hasta, fuera = c.desde;
+  const probar = (u, f) => { F.plantaGlobal(p); F.universoGlobal(u); return F.noMedido(f); };
+  probar('redtec', dentro) ? ok('un saldo dentro del tramo se marca') : mal('un saldo dentro del tramo NO se marca');
+  probar('redtec', fuera) === null ? ok('uno posterior al tramo no se marca') : mal('se marca un saldo que si esta medido');
+  probar('clientes', dentro) === null ? ok('en clientes nunca se marca (no sale de planta.json)') : mal('marca en clientes');
+  probar('retail', dentro) === null ? ok('en retail tampoco') : mal('marca en retail');
+  probar('redtec', null) === null ? ok('sin fecha no se inventa una marca') : mal('marca sin fecha');
+  /* el borde exacto: el ultimo dia corrido SI, el siguiente NO */
+  probar('redtec', c.hasta) && !probar('redtec', c.desde)
+    ? ok('el corte es exacto: ' + c.hasta + ' si, ' + c.desde + ' no') : mal('el corte esta corrido en un dia');
 })();
 
 console.log('\n3) Los bordes de saldoBodegaEn');

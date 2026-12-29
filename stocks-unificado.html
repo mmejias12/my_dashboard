@@ -327,8 +327,8 @@
     <!-- Flujos apilados -->
     <div class="card" style="margin-bottom:16px">
       <div class="card-head">
-        <div class="card-title"><i class="ti ti-chart-bar"></i> Entradas y salidas por mes<span id="tit-flujos" style="color:var(--text-muted);font-weight:400"></span></div>
-        <div class="card-hint">barras sobre 0 = entradas · bajo 0 = salidas</div>
+        <div class="card-title"><i class="ti ti-chart-bar"></i> Flujo neto por mes<span id="tit-flujos" style="color:var(--text-muted);font-weight:400"></span></div>
+        <div class="card-hint">entradas − salidas · clic en un mes para ver el detalle</div>
       </div>
       <div class="chart-box tall"><canvas id="chart-flujos"></canvas></div>
       <div class="flow-legend" id="flow-legend"></div>
@@ -482,6 +482,21 @@ function bloquesMensuales(desde, hasta){
 }
 
 function nfmt(n){ if(n===null||n===undefined||isNaN(n))return '—'; return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
+/*  Minutos desde que se guardó algo. Un sello ilegible o del futuro cuenta
+    como infinitamente viejo: ante la duda se vuelve a pedir el dato, que es
+    el error barato. */
+function edadMin(sello){
+  var t=Date.parse(sello);
+  if(!sello || isNaN(t)) return Infinity;
+  var m=(Date.now()-t)/60000;
+  return m<0 ? Infinity : m;
+}
+function textoEdad(sello){
+  var m=edadMin(sello);
+  if(!isFinite(m)) return 'de antes';
+  if(m<1) return 'recién';
+  return 'hace '+Math.round(m)+' min';
+}
 /* El nombre de la planta sale del dato, no de una constante: va escapado. */
 function esc1(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -688,10 +703,21 @@ async function cargar(){
   if(bloques.length===0){ if(!autoCarga) alert('Rango inválido'); setStatus('err','Rango inválido'); return; }
 
   // ── Caché de sesión: universo + período + rango exacto ──
+  /*  CADUCA A LOS 15 MINUTOS. La clave no sabe nada de la VERSION del dato,
+      así que cuando el cierre diario regenera los saldos la caché sigue
+      sirviendo los de antes y la pantalla miente sin avisar: el 29-12-2026
+      Clientes se vio "hasta octubre" un rato largo después de que el dato ya
+      estaba bueno. Quince minutos conservan lo que la caché sirve de verdad
+      —ir y volver entre universos sin repedir doce meses— y acotan la
+      mentira a un rato. El rótulo dice de cuándo es. */
+  var MAX_EDAD_CACHE_MIN=15;
   var cacheKey='uniStock_'+universo+'_'+periodo+'_'+iso(desde)+'_'+iso(hasta);
   if(!forzarRefresh){
     try {
       var cached=sessionStorage.getItem(cacheKey);
+      if(cached && edadMin(JSON.parse(cached).guardado) > MAX_EDAD_CACHE_MIN){
+        sessionStorage.removeItem(cacheKey); cached=null;
+      }
       if(cached){
         var parsed=JSON.parse(cached);
         datos=parsed.datos;
@@ -699,7 +725,7 @@ async function cargar(){
         document.getElementById('content').style.display='block';
         bloquesFallidos=0;
         render();
-        setStatus('cache','En memoria · '+iso(hasta));
+        setStatus('cache','En memoria · '+textoEdad(parsed.guardado));
         console.log('[Stock unificado] cache '+cacheKey);
         return;
       }
@@ -1230,9 +1256,15 @@ function renderEvo(){
   /* La librería llegó (quizá tarde): se saca el aviso y vuelve el canvas. */
   var avLib=cv&&document.getElementById(cv.id+'-aviso-libreria');
   if(avLib){ avLib.remove(); cv.style.display=''; }
-  var hayAlgunSaldo=['clientes','retail'].some(function(u){
+  /*  QUE UNIVERSOS SE GRAFICAN. Se deriva del universo activo UNA vez y se
+      usa para las dos cosas —decidir si hay algo que dibujar y dibujarlo—,
+      porque cuando eran dos listas escritas a mano se desincronizaron: el
+      universo REDTEC tenia sus 12 meses con saldo y la pantalla decia "sin
+      saldos para graficar". */
+  var aGraficar = (universo==='ambos') ? ['clientes','retail'] : [universo];
+  var hayAlgunSaldo=aGraficar.some(function(u){
     return (datos[u]||[]).some(function(r){ return r.saldoFinal!==null && r.saldoFinal!==undefined; }); });
-  if(!avisoSaldos(cv, hayAlgunSaldo)) return;
+  if(!avisoSaldos(cv, hayAlgunSaldo, universo)) return;
   var ctx=cv.getContext('2d');
   if(chartEvo) chartEvo.destroy();
 
@@ -1253,6 +1285,9 @@ function renderEvo(){
   } else if(universo==='retail'){
     pack(datos.retail,'Retail',cvar('--out-retiro'));
     document.getElementById('evo-hint').textContent='saldo final por mes · retail';
+  } else if(universo==='redtec'){
+    pack(datos.redtec,'Bodegas REDTEC',cvar('--in-emision'));
+    document.getElementById('evo-hint').textContent='saldo final por mes · indicador de planta';
   } else {
     pack(datos.clientes,'Clientes',cvar('--accent'));
     document.getElementById('evo-hint').textContent='saldo final por mes · clientes';
@@ -1314,22 +1349,36 @@ function decRow(ico,name,desc,val,colVar,pct,signCls,sign){
     '<div class="decomp-val '+(signCls||'')+'">'+valTxt+'</div></div>';
 }
 
+/*  EL NETO DE UN MES: la suma de los flujos del universo con su signo. Es el
+ *  neto de los FLUJOS, no la diferencia de saldos: cuando el mes descuadra
+ *  los dos números no coinciden, y mezclarlos escondería justo el descuadre
+ *  que la tabla de abajo declara. */
+function netoMes(fila, flujos){
+  return (flujos||[]).reduce(function(a,f){ return a + f.sign*(fila[f.campo]||0); }, 0);
+}
+
 function renderFlujos(){
   var cv=document.getElementById('chart-flujos');
   var s=serieActiva(); if(!s.length) return;
   if(typeof Chart==='undefined'){ marcarSinGraficos(cv); document.getElementById('flow-legend').innerHTML=''; return; }
   var ctx=cv.getContext('2d');
   if(chartFlujos) chartFlujos.destroy();
+  /*  EL NETO, NO LAS DOS BARRAS. Entradas y salidas apiladas daban dos
+      barras casi iguales que se cancelan: en REDTEC son millones de
+      movimientos contra un stock de doce mil, y no se leía nada. Lo que
+      interesa es cuánto GANÓ o PERDIÓ el mes, que es lo que mueve el saldo
+      y lo que el área pregunta. El detalle por concepto sigue a un clic. */
   var flujos=flujosActivos();
   var labels=s.map(function(r){return r.mes;});
-  var datasets=flujos.map(function(f){
-    var col=cvar(f.color);
-    return {
-      label:(f.sign>0?'▲ ':'▼ ')+f.label,
-      data:s.map(function(r){ return f.sign*(r[f.campo]||0); }),
-      backgroundColor:col, borderColor:col, borderWidth:0, stack:'flujos'
-    };
-  });
+  var netos=s.map(function(r){ return netoMes(r, flujos); });
+  var verde=cvar('--in-emision'), rojo=cvar('--out-retiro');
+  var datasets=[{
+    label:'Flujo neto',
+    data:netos,
+    backgroundColor:netos.map(function(v){ return (v>=0?verde:rojo)+'cc'; }),
+    borderColor:netos.map(function(v){ return v>=0?verde:rojo; }),
+    borderWidth:1, borderRadius:4
+  }];
   var opts=baseOpts(false,true);
   opts.onClick=function(evt,els){ if(els&&els.length) abrirMes(els[0].index); };
   opts.onHover=function(evt,els){ evt.native.target.style.cursor = (els&&els.length)?'pointer':'default'; };
@@ -1337,11 +1386,13 @@ function renderFlujos(){
     type:'bar', data:{labels:labels,datasets:datasets},
     options:opts
   });
-  // leyenda custom
-  var lg=''; flujos.forEach(function(f){
-    lg+='<div class="flow-chip"><span class="flow-dot" style="background:'+cvar(f.color)+'"></span>'+(f.sign>0?'Entra':'Sale')+' · '+f.label+'</div>';
-  });
-  document.getElementById('flow-legend').innerHTML=lg;
+  /*  La leyenda dice qué significa el color y, sobre todo, DE QUÉ conceptos
+      está hecho el neto: si no, alguien cree que es un dato nuevo. */
+  var nom=flujos.map(function(f){ return f.label; }).join(', ');
+  document.getElementById('flow-legend').innerHTML=
+    '<div class="flow-chip"><span class="flow-dot" style="background:'+verde+'"></span>El mes ganó pallets</div>'+
+    '<div class="flow-chip"><span class="flow-dot" style="background:'+rojo+'"></span>El mes perdió pallets</div>'+
+    '<div class="flow-chip" style="opacity:.7">neto de: '+esc1(nom)+'</div>';
 }
 
 function renderTabla(){
@@ -1402,6 +1453,21 @@ function abrirMes(idx){
     '<div class="decomp-ico" style="background:var(--accent-dim);color:var(--accent)"><i class="ti ti-flag-check"></i></div>'+
     '<div class="decomp-name">Saldo final<small>al cerrar el mes</small></div>'+
     '<div class="decomp-val" style="color:var(--accent)">'+nfmt(r.saldoFinal)+'</div></div>';
+  /*  El mismo reparto por planta que la Descomposición, con el cierre DE ESE
+      MES: el detalle es donde la gente va a buscar el número de un mes
+      puntual, y tenerlo sólo en el resumen del período obliga a cambiar el
+      rango para responder "¿cuánto tenía Talca en agosto?". */
+  var repM=r.porPlanta;
+  if(repM && repM.length>1){
+    html+='<div class="decomp-sub-rotulo">de los cuales</div>';
+    repM.forEach(function(x){
+      var pct=r.saldoFinal ? Math.round(x.saldo/r.saldoFinal*1000)/10 : 0;
+      html+='<div class="decomp-row decomp-sub">'+
+        '<div class="decomp-ico decomp-ico-sub"><i class="ti ti-building-factory-2"></i></div>'+
+        '<div class="decomp-name">'+esc1(x.planta)+'<small>'+(r.saldoFinal?pct+'% del cierre':'')+'</small></div>'+
+        '<div class="decomp-val">'+nfmt(x.saldo)+'</div></div>';
+    });
+  }
   document.getElementById('mdl-body').innerHTML=html;
 
   var c=cuadre(r);
@@ -1427,7 +1493,7 @@ document.addEventListener('click', function(e){
 /*  Pone o quita el aviso de "sin saldos" sobre un canvas SIN sacarlo del
  *  DOM, para que el gráfico vuelva solo cuando los saldos aparezcan.
  *  Devuelve true si se puede dibujar. */
-function avisoSaldos(cv, hay){
+function avisoSaldos(cv, hay, u){
   if(!cv) return false;
   var id=cv.id+'-aviso-saldos';
   var v=document.getElementById(id);
@@ -1435,8 +1501,11 @@ function avisoSaldos(cv, hay){
   cv.style.display='none';
   if(!v){
     v=document.createElement('div'); v.id=id; v.className='empty';
-    v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: falta el ancla ' +
-      '(cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.' +
+    /* El saldo de REDTEC no sale del cuadre sino de data/planta.json: nombrar
+       el archivo equivocado manda a buscar donde no es. */
+    v.innerHTML='<i class="ti ti-flag-off"></i>Sin saldos para graficar: falta ' +
+      (u==='redtec' ? 'data/planta.json, que es de donde sale el saldo de las bodegas REDTEC.'
+                    : 'el ancla (cuadre/ancla.json) o el blob de algún mes entre el período y el ancla.') +
       '<br>Los flujos y la tabla de abajo sí son válidos.';
     cv.parentNode.insertBefore(v, cv);
   }

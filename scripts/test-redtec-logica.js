@@ -32,12 +32,13 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 
-const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec'].map(sacar).join('\n');
+const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida'].map(sacar).join('\n');
 /* normRedtec toca plantaParcial, que en la pagina es global. */
 const ctx = { plantaParcial: false };
 const fab = new Function('ctx', 'var plantaParcial=false;' + fuente +
   '\nreturn { saldoBodegaEn:saldoBodegaEn, diaAnteriorISO:diaAnteriorISO, normRedtec:normRedtec,' +
-  ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn, parcial:function(){ return plantaParcial; } };');
+  ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn,' +
+  ' serieCorrida:serieCorrida, listaY:listaY, fechaCorta:fechaCorta, textoCorrida:textoCorrida, diaSiguienteISO:diaSiguienteISO, parcial:function(){ return plantaParcial; } };');
 const F = fab(ctx);
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
@@ -137,6 +138,60 @@ eq(F.plantaDe({ nombre: '   ', whs: 'RT07-120' }), 'RT07', 'un nombre en blanco 
 eq(F.plantaDe({}), 'Sin planta', 'sin nada, lo dice en vez de inventar');
 eq(F.plantaDe(null), 'Sin planta', 'una bodega nula no revienta');
 eq(F.plantaDe({ nombre: 'TALCA PINTURA' }), 'TALCA', 'sin whs pero con nombre');
+
+console.log('\n2d) El tramo que NO esta medido se declara');
+(function () {
+  const c = F.serieCorrida(p);
+  if (!c) { mal('el dato real tiene saldos negativos y serieCorrida no los ve'); return; }
+  /* la cota tiene que ser EL ULTIMO negativo, no el primero ni uno cualquiera */
+  let ult = null, peor = null;
+  B.forEach(b => (b.dias || []).forEach(d => {
+    if (d && d.dia && d.cierre !== null && d.cierre !== undefined && d.cierre < 0) {
+      if (!ult || d.dia > ult) ult = d.dia;
+      if (peor === null || d.cierre < peor) peor = d.cierre;
+    }
+  }));
+  eq(c.hasta, ult, 'la cota es el ULTIMO dia negativo');
+  eq(c.peor, peor, 'y declara el peor saldo');
+  eq(F.diaSiguienteISO(c.hasta), c.desde, 'desde es el dia siguiente a la cota');
+  c.bodegas.length ? ok('nombra las bodegas: ' + c.bodegas.join(', ')) : mal('no nombra ninguna bodega');
+  /* las peores primero: la que trae el peor saldo tiene que ir a la cabeza */
+  const peorDe = {};
+  B.forEach(b => (b.dias || []).forEach(d => {
+    if (d && d.cierre !== null && d.cierre !== undefined && d.cierre < 0) {
+      const nm = b.nombre || b.whs;
+      if (peorDe[nm] === undefined || d.cierre < peorDe[nm]) peorDe[nm] = d.cierre;
+    }
+  }));
+  c.bodegas.every((n, i) => i === 0 || peorDe[c.bodegas[i - 1]] <= peorDe[n])
+    ? ok('vienen de peor a menos peor') : mal('no vienen ordenadas por gravedad');
+  eq(peorDe[c.bodegas[0]], c.peor, 'la primera es la que trae el peor saldo');
+  /* solo bodegas del indicador: una referencial negativa no puede disparar el aviso */
+  const refs = (p.bodegas || []).filter(b => !b.indicador).map(b => b.nombre);
+  c.bodegas.some(n => refs.includes(n)) ? mal('cuenta una bodega referencial') : ok('solo mira el indicador');
+  const t = F.textoCorrida(c);
+  /NO est[aá]n medidos/.test(t) ? ok('el texto dice que NO estan medidos') : mal('el texto no lo dice');
+  t.includes(F.fechaCorta(c.hasta)) && t.includes(F.fechaCorta(c.desde))
+    ? ok('y trae las dos fechas, hasta y desde') : mal('al texto le falta una de las dos fechas');
+  /v[aá]lidas/.test(t) ? ok('declara que los flujos si sirven') : mal('no rescata los flujos');
+})();
+
+console.log('\n2e) serieCorrida no inventa');
+(function () {
+  const sano = { bodegas: [{ whs: 'A', nombre: 'A', indicador: true, dias: [{ dia: '2026-01-01', cierre: 5 }] }] };
+  F.serieCorrida(sano) === null ? ok('sin negativos devuelve null (no hay aviso)') : mal('inventa un aviso donde no hay nada');
+  F.serieCorrida(null) === null ? ok('con dato nulo no revienta') : mal('revienta con dato nulo');
+  const soloRef = { bodegas: [{ whs: 'R', nombre: 'R', indicador: false, dias: [{ dia: '2026-01-01', cierre: -9 }] }] };
+  F.serieCorrida(soloRef) === null ? ok('una referencial negativa no dispara el aviso') : mal('una referencial dispara el aviso');
+  const cero = { bodegas: [{ whs: 'A', nombre: 'A', indicador: true, dias: [{ dia: '2026-01-01', cierre: 0 }] }] };
+  F.serieCorrida(cero) === null ? ok('un cero no es negativo') : mal('toma el cero por negativo');
+  eq(F.fechaCorta('2026-12-05'), '5-dic-2026', 'fechaCorta en castellano');
+  eq(F.diaSiguienteISO('2026-12-31'), '2027-01-01', 'diaSiguienteISO cruza el ano');
+  eq(F.textoCorrida(null), '', 'sin tramo corrido, texto vacio');
+  eq(F.listaY(['A','B','C']), 'A, B y C', 'listaY con tres');
+  eq(F.listaY(['A']), 'A', 'listaY con uno');
+  eq(F.listaY([]), '', 'listaY vacia');
+})();
 
 console.log('\n3) Los bordes de saldoBodegaEn');
 const hueca = B.slice().sort((a, b) => (a.dias || []).length - (b.dias || []).length).find(b => (b.dias || []).length);

@@ -37,6 +37,16 @@ const ok  = (m) => console.log('  ok: ' + m);
 (async () => {
   const navegador = await chromium.launch();
   const pagina = await navegador.newPage();
+  /*  CHART.JS DE MENTIRA. El stub generico responde 204 al CDN, asi que sin
+      esto la libreria no carga, renderEvo se va por la rama "no hay libreria"
+      y la prueba mide el camino equivocado: quedaba en verde sin haber
+      mirado nunca el grafico. Guarda lo que le pasan para poder revisarlo. */
+  await pagina.addInitScript(() => {
+    function Falso(ctx, cfg) { this.ctx = ctx; this.data = cfg && cfg.data; this.options = cfg && cfg.options;
+      this.destroy = function () {}; this.update = function () {}; }
+    Falso.register = function () {};
+    window.Chart = Falso;
+  });
   const errores = [];
   pagina.on('pageerror', e => errores.push(String(e)));
   /* El 500 de /api/cuadre-rojos lo pone esta misma prueba a proposito: el
@@ -252,6 +262,103 @@ const ok  = (m) => console.log('  ok: ' + m);
     (await pagina.locator('#aviso-serie').isVisible())
       ? mal('el aviso de planta aparece en el universo Clientes')
       : ok('no aparece en Clientes, que no sale de planta.json');
+  }
+
+  console.log('\n=== ronda 4: la evolucion, el neto y el detalle del mes ===');
+  await pagina.evaluate(() => { try { sessionStorage.clear(); } catch (e) {} });
+  await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+  await pagina.waitForTimeout(2500);
+
+  /* (a) LA EVOLUCION TIENE QUE DIBUJARSE EN REDTEC. Este es el defecto que
+     se escapo dos veces: el universo trae sus meses con saldo y la pantalla
+     decia "sin saldos para graficar". */
+  const hayFilas = await pagina.evaluate(() => (datos.redtec || []).some(r => r.saldoFinal !== null && r.saldoFinal !== undefined));
+  if (!hayFilas) ok('(el dato de prueba no trae saldos: no corresponde graficar)');
+  else {
+    const vis = await pagina.evaluate(() => { const c = document.getElementById('chart-evo'); return !!c && c.style.display !== 'none'; });
+    vis ? ok('el grafico de evolucion esta visible en REDTEC') : mal('hay saldos y el grafico de evolucion esta escondido');
+    const avi = await pagina.evaluate(() => (document.getElementById('chart-evo-aviso-saldos') || {}).innerText || '');
+    avi ? mal('sale el aviso "sin saldos" con saldos presentes: ' + avi.slice(0, 70)) : ok('no sale el aviso de "sin saldos"');
+    const hint = await pagina.evaluate(() => (document.getElementById('evo-hint') || {}).textContent || '');
+    /redtec|planta/i.test(hint) ? ok('el subtitulo nombra el universo correcto: "' + hint + '"')
+                                : mal('el subtitulo dice "' + hint + '": esta graficando otro universo');
+    /*  Y LOS DATOS SON LOS DE REDTEC. Un rotulo correcto sobre la serie
+        equivocada es peor que un grafico vacio: se ve bien y miente. */
+    const serie = await pagina.evaluate(() => {
+      if (!window.chartEvo || !chartEvo.data) return null;
+      return { dibujado: (chartEvo.data.datasets[0] || {}).data,
+               esperado: (datos.redtec || []).map(r => r.saldoFinal),
+               deClientes: (datos.clientes || []).map(r => r.saldoFinal) };
+    });
+    if (!serie) mal('no se pudo leer la serie dibujada');
+    else {
+      JSON.stringify(serie.dibujado) === JSON.stringify(serie.esperado)
+        ? ok('la serie dibujada es la de REDTEC, valor por valor')
+        : mal('la serie dibujada NO es la de REDTEC: dibuja ' + JSON.stringify(serie.dibujado || []).slice(0, 60));
+      serie.deClientes.length && JSON.stringify(serie.dibujado) === JSON.stringify(serie.deClientes)
+        ? mal('esta dibujando la serie de CLIENTES con la etiqueta de REDTEC') : null;
+    }
+  }
+
+  /* (b) EL NETO. Dos barras que se cancelan no se leen; una barra por mes si. */
+  const neto = await pagina.evaluate(() => {
+    if (!window.chartFlujos) return null;
+    const ds = chartFlujos.data.datasets;
+    return { series: ds.length, label: ds[0] && ds[0].label, datos: ds[0] && ds[0].data.slice(0, 3) };
+  });
+  if (!neto) mal('no se construyo el grafico de flujos');
+  else {
+    neto.series === 1 ? ok('el grafico de flujos tiene UNA serie (el neto), no una por concepto')
+                      : mal('tiene ' + neto.series + ' series: volvio a ser entradas/salidas apiladas');
+    /neto/i.test(neto.label || '') ? ok('la serie se llama "' + neto.label + '"') : mal('la serie no se llama neto');
+  }
+  const tit = await pagina.evaluate(() => {
+    const t = [...document.querySelectorAll('.card-title')].map(e => e.textContent).join(' | ');
+    return t;
+  });
+  /Flujo neto/i.test(tit) ? ok('el cuadro se titula "Flujo neto por mes"') : mal('el titulo sigue diciendo entradas y salidas');
+
+  /* (c) EL DETALLE DEL MES trae el reparto por planta */
+  const det = await pagina.evaluate(async () => {
+    const s = serieActiva();
+    if (!s.length) return null;
+    abrirMes(s.length - 1);
+    await new Promise(r => setTimeout(r, 300));
+    return { txt: (document.getElementById('mdl-body') || {}).innerText || '',
+             porPlanta: s[s.length - 1].porPlanta || [] };
+  });
+  if (!det) mal('no hay serie para abrir el detalle');
+  else if (!det.porPlanta.length) ok('(el mes no trae reparto por planta)');
+  else {
+    const limpio = det.txt.replace(/\s+/g, ' ');
+    /de los cuales/i.test(limpio) ? ok('el detalle del mes trae el rotulo del reparto') : mal('el detalle del mes NO muestra el reparto por planta');
+    let bien = 0;
+    det.porPlanta.forEach(x => { if (limpio.includes(x.planta) && limpio.includes(fmt(x.saldo))) bien++;
+      else mal(`en el detalle falta ${x.planta} con ${fmt(x.saldo)}`); });
+    bien === det.porPlanta.length ? ok('y cada planta con su saldo del mes') : null;
+  }
+  await pagina.evaluate(() => { const m = document.getElementById('mdl'); if (m) m.classList.remove('show'); });
+
+  /* (d) LA CACHE CADUCA y el rotulo dice de cuando es */
+  const badge = await pagina.evaluate(() => (document.getElementById('status') || document.querySelector('.status-pill') || {}).innerText || '');
+  const caduca = await pagina.evaluate(async () => {
+    const k = Object.keys(sessionStorage).find(x => x.startsWith('uniStock_'));
+    if (!k) return 'sin cache';
+    const v = JSON.parse(sessionStorage.getItem(k));
+    v.guardado = new Date(Date.now() - 60 * 60000).toISOString();   // una hora
+    v.datos = { clientes: [], retail: [], redtec: [] };             // vacio: si la usa, se nota
+    sessionStorage.setItem(k, JSON.stringify(v));
+    return 'puesta';
+  });
+  if (caduca !== 'puesta') ok('(no hay entrada de cache que envejecer)');
+  else {
+    await pagina.locator('#seg-universo button[data-u="clientes"]').click();
+    await pagina.waitForTimeout(600);
+    await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+    await pagina.waitForTimeout(2500);
+    const filas = await pagina.evaluate(() => (datos.redtec || []).length);
+    filas > 0 ? ok('una cache de una hora NO se usa: se vuelve a pedir el dato')
+              : mal('se sirvio una cache de una hora: la pantalla mostraria datos viejos sin avisar');
   }
 
   console.log('\n=== errores de JavaScript ===');

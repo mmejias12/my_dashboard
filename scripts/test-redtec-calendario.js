@@ -17,8 +17,8 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 const F = new Function(
-  ['esDelIndicador', 'plantaDe', 'porPlantaEn', 'diaAnteriorISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec'].map(sacar).join('\n') +
-  '\nreturn {esDelIndicador,plantaDe,porPlantaEn,diaAnteriorISO,saldoBodegaEn,coberturaPlanta,diaRedtec};')();
+  ['esDelIndicador', 'plantaDe', 'porPlantaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec', 'nfmt', 'listaY', 'fechaCorta', 'serieCorrida', 'textoCorrida'].map(sacar).join('\n') +
+  '\nreturn {esDelIndicador,plantaDe,porPlantaEn,diaAnteriorISO,diaSiguienteISO,saldoBodegaEn,coberturaPlanta,diaRedtec,serieCorrida,textoCorrida,fechaCorta,listaY};')();
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
 const IND = (p.bodegas || []).filter(b => b && b.indicador);
@@ -129,6 +129,44 @@ console.log('\n4c) El reparto por planta');
   eq(F.plantaDe({ nombre: 'TALCA PINTURA', whs: 'RT07-123' }), 'TALCA', 'plantaDe con nombre');
   eq(F.plantaDe({ whs: 'RT13-105' }), 'RT13', 'plantaDe sin nombre cae al prefijo');
   eq(F.plantaDe(null), 'Sin planta', 'plantaDe con nada no inventa');
+})();
+
+console.log('\n4d) El tramo que NO esta medido');
+(function () {
+  const c = F.serieCorrida(p);
+  if (!c) { mal('el dato real tiene negativos y serieCorrida no los ve'); return; }
+  let ult = null, peor = null;
+  (p.bodegas || []).filter(b => b.indicador).forEach(b => (b.dias || []).forEach(d => {
+    if (d && d.dia && d.cierre !== null && d.cierre !== undefined && d.cierre < 0) {
+      if (!ult || d.dia > ult) ult = d.dia;
+      if (peor === null || d.cierre < peor) peor = d.cierre;
+    }
+  }));
+  eq(c.hasta, ult, 'la cota es el ULTIMO dia negativo');
+  eq(c.peor, peor, 'declara el peor saldo');
+  eq(c.desde, F.diaSiguienteISO(ult), 'desde es el dia siguiente');
+  /* las peores primero: quien lee quiere saber cual duele */
+  const peorDe = {};
+  (p.bodegas || []).filter(b => b.indicador).forEach(b => (b.dias || []).forEach(d => {
+    if (d && d.cierre !== null && d.cierre !== undefined && d.cierre < 0) {
+      const nm = b.nombre || b.whs;
+      if (peorDe[nm] === undefined || d.cierre < peorDe[nm]) peorDe[nm] = d.cierre;
+    }
+  }));
+  c.bodegas.every((nm, i) => i === 0 || peorDe[c.bodegas[i - 1]] <= peorDe[nm])
+    ? ok('las bodegas vienen de peor a menos peor') : mal('no vienen ordenadas por gravedad');
+  eq(peorDe[c.bodegas[0]], c.peor, 'la primera trae el peor saldo');
+  const t = F.textoCorrida(c);
+  /NO est[aá]n medidos/.test(t) ? ok('el texto dice que NO estan medidos') : mal('el texto no lo dice');
+  /v[aá]lidas/.test(t) ? ok('y rescata los flujos') : mal('no rescata los flujos');
+  /* el mismo texto que en stocks-unificado: si se separan, nadie lo nota */
+  t.includes(F.fechaCorta(c.hasta)) && t.includes(F.fechaCorta(c.desde)) ? ok('trae las dos fechas') : mal('falta una fecha');
+  F.serieCorrida({ bodegas: [{ whs: 'A', nombre: 'A', indicador: true, dias: [{ dia: '2026-01-01', cierre: 3 }] }] }) === null
+    ? ok('sin negativos no hay aviso') : mal('inventa un aviso');
+  F.serieCorrida({ bodegas: [{ whs: 'R', nombre: 'R', indicador: false, dias: [{ dia: '2026-01-01', cierre: -9 }] }] }) === null
+    ? ok('una referencial negativa no dispara el aviso') : mal('una referencial dispara el aviso');
+  eq(F.listaY(['A', 'B', 'C']), 'A, B y C', 'listaY');
+  eq(F.fechaCorta('2026-12-05'), '5-dic-2026', 'fechaCorta');
 })();
 
 console.log('\n5) Bordes');

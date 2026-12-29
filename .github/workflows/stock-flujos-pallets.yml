@@ -106,6 +106,7 @@ concurrency:
 
 permissions:
   contents: write          # el paso final commitea data/
+  actions:  write          # ...y despues dispara el deploy, que su propio push no dispara
 
 jobs:
   cierre:
@@ -417,6 +418,7 @@ jobs:
           exit 0
 
       - name: 5) Commit (solo si cambio algo)
+        id: commit
         run: |
           set -euo pipefail
           git config user.name  "github-actions[bot]"
@@ -434,4 +436,21 @@ jobs:
           else
             git commit -m "Stock y flujos de pallets · cierre ${{ steps.f.outputs.hoy }}"
             git push
+            echo "huboCommit=si" >> "$GITHUB_OUTPUT"
           fi
+
+      # EL PUSH DE ARRIBA NO PUBLICA NADA POR SI SOLO. GitHub no dispara
+      # workflows con los eventos que genera el GITHUB_TOKEN, asi que el
+      # deploy de Azure Static Web Apps se queda dormido y el sitio sigue
+      # sirviendo los datos de ayer. La excepcion documentada es
+      # workflow_dispatch, que SIEMPRE crea una corrida: eso es lo que se
+      # usa aca. Si no hubo commit no se llama a nadie: desplegar lo mismo
+      # otra vez solo gasta minutos y ensucia el historial.
+      - name: 6) Publicar (el push del bot no dispara el deploy)
+        if: steps.commit.outputs.huboCommit == 'si'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run azure-static-web-apps-black-river-0b5a28810.yml --ref main
+          echo "Deploy pedido. Se publica en 1-2 minutos."

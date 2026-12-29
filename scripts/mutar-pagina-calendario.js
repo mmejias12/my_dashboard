@@ -18,6 +18,9 @@ if (!corre()) { console.log('  NO. El arnes no mide nada si la prueba ya esta ca
 console.log('  SI.\n');
 
 const MUT = [
+  ['el boton resaltado no sigue al universo de la URL',
+   "document.querySelectorAll('#seg-universo button').forEach(function(b){\n    b.classList.toggle('on', b.dataset.u===universo);\n  });",
+   "/* sin marcar */"],
   ['el calendario ignora el universo que le manda Stock Sistema',
    "if(u && ['clientes','retail','redtec'].indexOf(u)>=0) universo=u;", "if(false) universo=u;"],
   ['el calendario acepta un universo inventado',

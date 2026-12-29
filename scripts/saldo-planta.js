@@ -42,7 +42,7 @@ const L = require('../backfill/sonda-planta-lineas.js');       // netoPorBodega,
 const X = require('../backfill/backfill-sap-bin.js');          // veredictoDeFallidos: una politica, un lugar
 
 const args = process.argv.slice(2);
-const OPCIONES = ['meses', 'bodegas', 'json', 'tope', 'contraste', 'fecha', 'fallidos'];
+const OPCIONES = ['meses', 'bodegas', 'json', 'tope', 'contraste', 'fecha', 'fallidos', 'historia'];
 const BANDERAS = ['cadena'];
 const opcion = (n, d) => { const p = '--' + n + '='; for (const a of args) if (a.indexOf(p) === 0) return a.slice(p.length); return d; };
 const bandera = n => args.indexOf('--' + n) >= 0;
@@ -50,6 +50,33 @@ const mil = n => Number(n).toLocaleString('es-CL', { maximumFractionDigits: 0 })
 const conSigno = n => (Number(n) > 0 ? '+' : '') + mil(n);
 
 // ── lo puro ─────────────────────────────────────────────────────────────────
+
+/** LA HISTORIA YA PUBLICADA, por bodega.
+ *
+ *  Lee el planta.json de la corrida anterior y devuelve, por bodega, los
+ *  dias que esa corrida declaro. serieConHistoria decide despues cuales
+ *  valen como congelados —solo los firmes y anteriores al ancla—; aca no se
+ *  filtra nada para que esa regla viva en UN solo lugar.
+ *
+ *  Un archivo ausente o ilegible NO es un error: es la primera corrida, o
+ *  alguien borro el archivo. Devuelve null y quien llama lo declara.
+ */
+function historiaPublicada(ruta) {
+  if (!ruta) return null;
+  let txt;
+  try { txt = fs.readFileSync(ruta, 'utf8'); } catch (e) { return null; }
+  let j;
+  try { j = JSON.parse(P.sinBom ? P.sinBom(txt) : txt); } catch (e) { return null; }
+  const bs = j && Array.isArray(j.bodegas) ? j.bodegas : null;
+  if (!bs) return null;
+  const m = new Map();
+  for (const b of bs) {
+    if (!b || !b.whs || !Array.isArray(b.dias)) continue;
+    m.set(String(b.whs), b.dias.map(d => ({ dia: d && d.dia, cierre: d && d.cierre,
+                                            neto: d && d.neto, firme: d && d.firme })));
+  }
+  return m.size ? m : null;
+}
 
 /** LAS BODEGAS DE PLANTA SON "TODO LO DEMAS", no una lista.
  *
@@ -557,6 +584,11 @@ function payloadJson(p) {
     fueraDelIndicador: Number(x.fueraDelIndicador) || 0,
     cierreFirme: x.cierreFirme || null,
     aperturas_imposibles: x.aperturasImposibles || [],
+    /*  DE DONDE SALIO LA SERIE Y QUE NO CUADRA. Sin esto el lector no tiene
+     *  como saber si el numero de un dia viejo es el mismo de ayer. */
+    historia: x.historia || null,
+    descuadre_del_dia: Array.isArray(x.contrastes) ? x.contrastes : [],
+    posteos_retroactivos: Array.isArray(x.retroactivos) ? x.retroactivos : [],
     /*  La identidad que une las dos lecturas de la planta:
      *      planta (fecha de documento) = planta (fecha de creacion) + transito
      *  Mientras el transito no sea medible va en null, nunca en cero: un cero
@@ -737,12 +769,42 @@ async function main() {
   console.log('  fechas por linea: ' + mil(cob.conDoc) + ' con documento · ' + mil(cob.conCrea) +
               ' con creacion   ·  la serie sale por ' + fec.campo);
   if (fec.motivo) console.log('    ' + fec.motivo);
+  /*  LA HISTORIA SE CONGELA. Un cierre firme no se vuelve a calcular: la
+      serie se arma de lo ya publicado y encadena hacia adelante. Antes se
+      despejaba hacia atras desde el saldo vivo, y por eso el 29-12-2026 el
+      ano entero se movio +544 pallets de una corrida a otra —el 26 y 27 de
+      diciembre, que cuadraban exacto con el informe de Marcelo en 12.511,
+      pasaron a 13.055—. Por omision la historia es el propio archivo de
+      salida, que es el que publico la corrida anterior. */
+  const rutaHistoria = opcion('historia', salida || null);
+  const historia = historiaPublicada(rutaHistoria);
+  const contrastes = [], retroactivos = [];
   const series = [];
   for (const b of planta) {
     const mov = movimientoDeBodega(lineas, b.whs, fec.campo);
     if (!mov.length && !b.nivel) continue;
+    const cong = historia ? historia.get(String(b.whs)) : null;
+    const r = P.serieConHistoria(mov, b.nivel, cong || [], fechaAncla);
+    if (r.contraste && r.contraste.diferencia) {
+      contrastes.push({ whs: b.whs, nombre: b.nombre, indicador: !!b.indicador, ...r.contraste });
+    }
+    for (const x of (r.retroactivos || [])) retroactivos.push({ whs: b.whs, nombre: b.nombre, ...x });
     series.push({ whs: b.whs, nombre: b.nombre, indicador: b.indicador, nivel: b.nivel,
-                  dias: marcarFirmes(P.cierreDelDia(mov, b.nivel), fechaAncla) });
+                  base: r.base, dias: marcarFirmes(r.dias, fechaAncla) });
+  }
+  if (!historia) {
+    console.log('\n  SIN HISTORIA CONGELADA' + (rutaHistoria ? ' (no se pudo leer ' + rutaHistoria + ')' : '') +
+                ': la serie se despeja hacia atras y el pasado se puede mover.');
+  } else {
+    console.log('\n  historia congelada desde ' + rutaHistoria + ' · ' + historia.size + ' bodega(s)');
+    if (contrastes.length) {
+      console.log('  descuadre del dia (el movimiento no explica el saldo de SAP):');
+      for (const c of contrastes.slice(0, 8)) {
+        console.log('    ' + c.whs + ' ' + String(c.nombre || '').slice(0, 22).padEnd(22) +
+                    ' encadenado ' + mil(c.encadenado) + ' · SAP ' + mil(c.medido) + ' · ' + conSigno(c.diferencia));
+      }
+    }
+    if (retroactivos.length) console.log('  ' + retroactivos.length + ' dia(s) ya cerrados con movimiento distinto (posteo retroactivo)');
   }
 
   const ultimoFirme = (s) => {
@@ -923,6 +985,9 @@ async function main() {
       ancla: anc, veredicto: v,
       indicador: nueve, fueraDelIndicador: resto, cierreFirme: diaFirme,
       aperturasImposibles: ape, lineasGuardadas, desfase: des, fallidos: fal,
+      historia: historia ? { fuente: rutaHistoria, bodegas: historia.size }
+                         : { fuente: null, bodegas: 0, aviso: 'sin historia congelada: la serie se despejo hacia atras' },
+      contrastes, retroactivos,
       fecha: fec, transito: tra, transitoAl, transitoDias: traDias,
       bodegas: series, cadena: cadenaDePlanta(lineas, conjunto).aristas,
     }), null, 1), 'utf8');

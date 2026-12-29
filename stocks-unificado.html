@@ -155,6 +155,13 @@
      hay una explicación. tabindex lo hace alcanzable con el teclado. */
   /* El reparto por planta va SANGRADO y más tenue: son partes del total de
      arriba, no renglones nuevos del cuadre. */
+  /*  El aviso de serie corrida. Va arriba de los KPI porque corrige lo que
+      esos mismos KPI muestran: abajo nadie lo lee a tiempo. */
+  .aviso-serie { display:flex;gap:11px;align-items:flex-start;margin:0 0 14px;padding:12px 15px;
+    border:1px solid var(--warn,#d98324);border-left-width:3px;border-radius:9px;
+    background:rgba(217,131,36,.09);color:var(--text-secondary);font-size:12.5px;line-height:1.55; }
+  .aviso-serie i { color:var(--warn,#d98324);font-size:17px;flex:0 0 auto;margin-top:1px; }
+  .aviso-serie b { color:var(--text-primary); }
   .decomp-sub-rotulo { font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);padding:10px 0 2px 46px; }
   .decomp-row.decomp-sub { padding-left:34px;opacity:.9; }
   .decomp-row.decomp-sub .decomp-val { font-weight:600; }
@@ -297,6 +304,7 @@
 
   <div id="content" style="display:none">
     <!-- KPIs -->
+    <div id="aviso-serie" class="aviso-serie" style="display:none"></div>
     <div class="kpi-grid" id="kpis"></div>
 
     <!-- Evolución + descomposición -->
@@ -840,6 +848,71 @@ function diaAnteriorISO(s){
  *  Siguen a la vista en la tabla de abajo, con su subtotal aparte. */
 function esDelIndicador(bo){ return !!(bo && bo.indicador); }
 
+/*  HASTA QUE DIA LA SERIE NO ES CREIBLE, y por que.
+ *
+ *  La apertura de la ventana NO se mide: se despeja como saldo vivo menos el
+ *  movimiento del periodo, asi que cualquier diferencia entre el saldo de SAP
+ *  y las lineas cae entera ahi y corre todos los dias hacia adelante. Por
+ *  construccion el ULTIMO dia siempre cuadra —apertura = ancla − movimientos—,
+ *  asi que el cierre de hoy puede estar perfecto y enero estar corrido.
+ *
+ *  La prueba de que paso es un saldo NEGATIVO: una bodega no puede tener
+ *  pallets de menos. El ultimo dia negativo es una COTA: antes de esa fecha
+ *  la serie esta mal con certeza; despues puede quedar residuo, pero ya no es
+ *  demostrable y no se afirma.
+ *
+ *  Devuelve null cuando no hay nada que declarar. */
+function serieCorrida(j){
+  var ultimo=null, peorDe={}, nombre={}, peor=null;
+  (((j&&j.bodegas)||[])).filter(esDelIndicador).forEach(function(bo){
+    (bo.dias||[]).forEach(function(d){
+      if(!d || !d.dia) return;
+      var c=d.cierre;
+      if(c===null||c===undefined||!(c<0)) return;
+      if(!ultimo || d.dia>ultimo) ultimo=d.dia;
+      nombre[bo.whs]=bo.nombre||bo.whs;
+      if(peorDe[bo.whs]===undefined || c<peorDe[bo.whs]) peorDe[bo.whs]=c;
+      if(peor===null || c<peor) peor=c;
+    });
+  });
+  if(!ultimo) return null;
+  var ab=(((j&&j.aperturas_imposibles)||[])).filter(function(a){ return a && a.whs; });
+  /* las peores primero: quien lee quiere saber cuál duele, no el orden del código */
+  var ns=Object.keys(nombre).sort(function(a,b){ return peorDe[a]-peorDe[b]; })
+                            .map(function(k){ return nombre[k]; });
+  return { hasta:ultimo, desde:diaSiguienteISO(ultimo), bodegas:ns, peor:peor, aperturas:ab.length };
+}
+/* "A, B y C" — con cuatro nombres, unirlos todos con "y" es ilegible. */
+function listaY(xs){
+  xs=xs||[];
+  if(xs.length<2) return xs.join('');
+  return xs.slice(0,-1).join(', ')+' y '+xs[xs.length-1];
+}
+/*  EL TEXTO, en un solo lugar: el mismo se usa arriba y en la nota de abajo,
+ *  asi que no pueden contradecirse. Esta escrito para que Mauro se lo pueda
+ *  mostrar al area tal cual. */
+function textoCorrida(c){
+  if(!c) return '';
+  return 'Los saldos hasta el '+fechaCorta(c.hasta)+' NO están medidos. La serie arranca de una '+
+         'apertura despejada (el saldo de hoy menos el movimiento del período), y quedó corrida: '+
+         listaY(c.bodegas)+(c.bodegas.length>1?' cierran':' cierra')+' en negativo, que es imposible'+
+         (c.peor!==null ? ' (hasta '+nfmt(c.peor)+')' : '')+'. '+
+         'Las entradas y salidas sí son válidas. Desde el '+fechaCorta(c.desde)+' el saldo cuadra '+
+         'con SAP y con el informe diario.';
+}
+function fechaCorta(s){
+  var m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return String(s||'');
+  var ms=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  return Number(m[3])+'-'+ms[Number(m[2])-1]+'-'+m[1];
+}
+/* En UTC y sin depender de pad(), igual que su gemelo diaAnteriorISO: asi la
+   suite puede extraer la funcion sola de la pagina y probarla. */
+function diaSiguienteISO(s){
+  var d=new Date(s+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+1);
+  return d.toISOString().slice(0,10);
+}
+
 /*  LA PLANTA DE UNA BODEGA. Primera palabra del nombre (SANTIAGO INSPECCION
  *  → SANTIAGO); si no tiene nombre, el prefijo del código (RT13-105 → RT13),
  *  que es la misma partición pero menos legible. Nunca se inventa: si no hay
@@ -961,6 +1034,7 @@ function render(){
       w.textContent='⚠ '+bloquesFallidos+' consulta(s) mensual(es) no respondieron: el período mostrado está incompleto. Usa el botón de refrescar para reintentar.'; }
     else { w.style.display='none'; w.textContent=''; }
   }
+  pintarAvisoSerie();
   renderKPIs();
   renderEvo();
   renderDecomp();
@@ -1058,6 +1132,10 @@ function renderBodegas(){
     if(sumaRef) avisos.push('Los KPIs, la evolución y los flujos de arriba son del INDICADOR DE PLANTA, ' +
       'que es lo que publican el cockpit, el tablero y el informe diario. Las ' + fuera.length +
       ' bodega(s) referenciales suman ' + nfmt(sumaRef) + ' más en SAP y se muestran abajo, pero no entran en el indicador.');
+    /*  El mismo aviso de arriba, por si alguien llega directo a la tabla por
+        bodega: el saldo de cada fila sale de la misma serie. */
+    var corr=serieCorrida(planta);
+    if(corr) avisos.push(textoCorrida(corr));
     if(plantaParcial && planta.cierreFirme)
       avisos.push('El último día del rango todavía no es cierre firme (el último firme es '+planta.cierreFirme+'): le faltan los movimientos que aún no se postean.');
     if(mudas) avisos.push(mudas+' bodega(s) sin saldo ni movimiento en el período no se muestran.');
@@ -1084,6 +1162,25 @@ function ayudaFlujos(u){
          'dos números, sino el nivel medido de la bodega.';
 }
 function subFlujos(u){ return u==='redtec' ? 'movimientos, no pallets distintos' : 'movimientos del período'; }
+
+/*  PINTA EL AVISO DE SERIE CORRIDA. Sólo en el universo REDTEC —es el único
+ *  que sale de planta.json— y sólo si el período que se está mirando toca el
+ *  tramo que no está medido. Mirar diciembre no tiene por qué mostrar un
+ *  aviso sobre enero. */
+function pintarAvisoSerie(){
+  var el=document.getElementById('aviso-serie');
+  if(!el) return;
+  var c=(universo==='redtec') ? serieCorrida(planta) : null;
+  var r=c ? rangoActual() : null;
+  var toca=!!(c && r && iso(r[0])<=c.hasta);
+  if(!toca){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display='';
+  el.innerHTML='<i class="ti ti-alert-triangle-filled"></i><div><b>Saldo reconstruido, no medido.</b> '+
+    escCorr(textoCorrida(c))+'</div>';
+}
+/* El texto incluye nombres de bodega que vienen del dato: va escapado. */
+function escCorr(x){ return String(x==null?'':x).replace(/[&<>"']/g, function(ch){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]; }); }
 
 function renderKPIs(){
   var s=serieActiva(); if(!s.length) return;

@@ -302,7 +302,7 @@
          inyecta .topbar{display:none!important} a las vistas embebidas, y
          mientras estuvo arriba no había forma de volver a Stock & Flujos sin
          salirse del panel. -->
-    <a href="stocks-unificado.html" class="back-btn" id="btn-volver"
+    <a href="stocks-unificado.html" class="back-btn" id="btn-volver" data-sync="1"
        title="Volver a Stock &amp; Flujos de pallets"><i class="ti ti-arrow-left"></i> Stock &amp; Flujos</a>
     <span class="ctrl-sep"></span>
     <span class="ctrl-label">Universo</span>
@@ -480,6 +480,21 @@ document.addEventListener('keydown', function(e) {
 function urlCuadre(u){ return '/api/cuadre-rojos?universo=' + u; }
 
 var universo='clientes';
+/*  Si se llega desde Stock Sistema, esa vista manda el universo y el mes en
+ *  la URL para que las dos muestren lo mismo. Un valor desconocido se ignora
+ *  en vez de dejar la página en un estado que no existe. */
+(function(){
+  try {
+    var q=new URLSearchParams(location.search);
+    var u=q.get('u');
+    if(u && ['clientes','retail','redtec'].indexOf(u)>=0) universo=u;
+    var m=q.get('mes');
+    if(m && /^\d{4}-\d{2}$/.test(m)){
+      var a=Number(m.slice(0,4)), x=Number(m.slice(5,7))-1;
+      if(a>=2000 && a<2200 && x>=0 && x<=11){ window.__mesURL={anio:a, mes:x}; }
+    }
+  } catch(e){}
+})();
 var anio, mes;              // mes 0-11
 var diasData={};            // 'YYYY-MM-DD' -> objeto normalizado | null (null = el API no trajo datos)
 var diasError={};           // 'YYYY-MM-DD' -> true  (la consulta FALLÓ: no es lo mismo que "sin movimiento")
@@ -1066,6 +1081,13 @@ function toggleTheme(){ applyTheme(temaActual==='dark'?'light':'dark'); }
 /* Init */
 (function(){
   var t=mesTope(); anio=t.y; mes=t.m;   // el día 1 arranca en el mes anterior, no en blanco
+  /*  Si Stock Sistema mandó un mes en la URL, se abre en ése. Nunca más
+      adelante del tope: un mes que todavía no cierra se vería vacío y
+      parecería una falla del dato. */
+  if(window.__mesURL){
+    var w=window.__mesURL;
+    if(w.anio<t.y || (w.anio===t.y && w.mes<=t.m)){ anio=w.anio; mes=w.mes; }
+  }
 
   try{ var f=parseInt(localStorage.getItem('cal_fs'),10); if(!isNaN(f)&&f>=0&&f<FSLEVELS.length) fsIdx=f; }catch(e){}
   applyFs();

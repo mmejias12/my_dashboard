@@ -31,6 +31,18 @@ const MUT = [
    "if(w.anio<t.y || (w.anio===t.y && w.mes<=t.m)){ anio=w.anio; mes=w.mes; }", "{ anio=w.anio; mes=w.mes; }"],
   ['el reparto por planta desaparece del resumen del mes',
    "rfp.innerHTML = (repM && repM.length>1)", "rfp.innerHTML = (false)"],
+  /*  LO DEL 30-12-2026 en el resumen del mes. */
+  ['el titular del mes vuelve a ser el de SAP',
+   "    document.getElementById('r-fin').textContent=nfmt(fin);",
+   "    document.getElementById('r-fin').textContent=nfmt((function(){var d=descuadreEn(planta,(dias.filter(function(x){return diasData[x]&&diasData[x].saldoFinal!==null;}).pop()));return d?d.sap:fin;})());"],
+  ['la nota de SAP desaparece del resumen del mes',
+   "      rfs.textContent = dq ? textoDescuadre(dq) : '';",
+   "      rfs.textContent = '';"],
+  ['la nota de SAP pierde el tooltip que explica el descuadre',
+   "      rfs.title = dq ? tituloDescuadre(dq) : '';",
+   "      rfs.title = '';"],
+  ['el detalle del dia pierde la nota del descuadre',
+   "  if(o.descuadre){", "  if(false){"],
 ];
 
 const orig = fs.readFileSync(PAG, 'utf8');

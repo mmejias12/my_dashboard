@@ -190,6 +190,40 @@ async function main() {
   await b.pg.close();
   E.correo = 'ysessa@redtecsa.com';
 
+  /* EL SELECTOR «SOY» ES EL CONTROL DE PERMISOS DEL CRM, no un adorno:
+     yo() = persona(ME), y de ahi salen p.admin y «Lider de unidad». Estas
+     comprobaciones existen para que nadie lo vuelva a abrir. */
+  titulo('«Soy» queda fijo cuando la sesion te reconoce');
+  b = await abrir(); await b.pg.waitForTimeout(700);
+  ok(await b.pg.locator('.meFijo').count() === 1, 'se muestra el nombre fijo');
+  ok(await b.pg.locator('#meSel').count() === 0, 'y NO hay lista para elegir a otro');
+  ok(/Yiuliana/.test(await b.pg.locator('.meFijo').innerText()), 'con el nombre que dice la sesion');
+  await b.pg.close();
+
+  titulo('la sesion le gana a lo guardado en el navegador');
+  /* El defecto real: la identidad solo se consultaba `if(!ME)`, asi que un
+     `crm-me` viejo en localStorage dejaba a la persona actuando como otra
+     para siempre. Aca se deja un nombre ajeno guardado a proposito. */
+  b = await abrir();
+  await b.pg.evaluate(`localStorage.setItem('crm-me','Claudio Bañados')`);
+  await b.pg.close();
+  b = await abrir(); await b.pg.waitForTimeout(700);
+  const fijo = await b.pg.locator('.meFijo').innerText();
+  ok(/Yiuliana/.test(fijo), 'manda la sesion, no el navegador: ' + fijo);
+  ok(!/Claudio/.test(fijo), 'el nombre ajeno guardado NO sobrevive');
+  ok(await b.pg.evaluate(`localStorage.getItem('crm-me')`) === 'Yiuliana Sessa',
+     'y lo guardado queda corregido');
+  await b.pg.close();
+
+  titulo('quien no esta en el equipo SI conserva el selector');
+  E.correo = 'desconocido@otra.cl';
+  b = await abrir(); await b.pg.waitForTimeout(700);
+  ok(await b.pg.locator('#meSel').count() === 1,
+     'sin identidad del portal no hay a que fijarlo, asi que la lista sigue');
+  ok(await b.pg.locator('.meFijo').count() === 0, 'y no se inventa un nombre fijo');
+  await b.pg.close();
+  E.correo = 'ysessa@redtecsa.com';
+
   titulo('el logo es la R, no el logotipo con texto');
   b = await abrir(); await b.pg.waitForTimeout(400);
   const lg = await b.pg.evaluate(`(() => {

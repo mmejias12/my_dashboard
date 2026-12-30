@@ -32,14 +32,14 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 
-const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida', 'netoMes', 'edadMin', 'textoEdad', 'noMedido'].map(sacar).join('\n');
+const fuente = ['saldoBodegaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'esDelIndicador', 'plantaDe', 'porPlantaEn', 'descuadreEn', 'textoDescuadre', 'tituloDescuadre', 'sistemaEn', 'normRedtec', 'nfmt', 'listaY', 'serieCorrida', 'fechaCorta', 'textoCorrida', 'netoMes', 'edadMin', 'textoEdad', 'noMedido'].map(sacar).join('\n');
 /* normRedtec toca plantaParcial, que en la pagina es global. */
 const ctx = { plantaParcial: false };
 /*  noMedido lee dos globales de la pagina (universo y planta). Se declaran
     aca y se exponen dos setters para poder probar las dos situaciones. */
-const fab = new Function('ctx', 'var plantaParcial=false; var universo="clientes"; var planta=null;' + fuente +
+const fab = new Function('ctx', 'var plantaParcial=false; var universo="clientes"; var planta=null; var sistema=null;' + fuente +
   '\nreturn { saldoBodegaEn:saldoBodegaEn, diaAnteriorISO:diaAnteriorISO, normRedtec:normRedtec,' +
-  ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn,' +
+  ' esDelIndicador:esDelIndicador, plantaDe:plantaDe, porPlantaEn:porPlantaEn, descuadreEn:descuadreEn, textoDescuadre:textoDescuadre, tituloDescuadre:tituloDescuadre, sistemaEn:sistemaEn, sistemaGlobal:function(j){ sistema=j; },' +
   ' serieCorrida:serieCorrida, listaY:listaY, netoMes:netoMes, edadMin:edadMin, textoEdad:textoEdad, fechaCorta:fechaCorta, textoCorrida:textoCorrida, diaSiguienteISO:diaSiguienteISO, noMedido:noMedido,' +
   ' universoGlobal:function(u){ universo=u; }, plantaGlobal:function(j){ planta=j; },' +
   ' parcial:function(){ return plantaParcial; } };');
@@ -174,7 +174,8 @@ console.log('\n2d) El tramo que NO esta medido se declara');
   const refs = (p.bodegas || []).filter(b => !b.indicador).map(b => b.nombre);
   c.bodegas.some(n => refs.includes(n)) ? mal('cuenta una bodega referencial') : ok('solo mira el indicador');
   const t = F.textoCorrida(c);
-  /NO est[aá]n medidos/.test(t) ? ok('el texto dice que NO estan medidos') : mal('el texto no lo dice');
+  /no est[aá]n medidos/i.test(t) ? ok('el texto dice que NO estan medidos') : mal('el texto no lo dice');
+  /congelad/i.test(t) ? ok('y que los cierres publicados quedan congelados') : mal('no dice que la historia ya no se recalcula');
   t.includes(F.fechaCorta(c.hasta)) && t.includes(F.fechaCorta(c.desde))
     ? ok('y trae las dos fechas, hasta y desde') : mal('al texto le falta una de las dos fechas');
   /v[aá]lidas/.test(t) ? ok('declara que los flujos si sirven') : mal('no rescata los flujos');
@@ -268,6 +269,59 @@ if (firme && hoy > firme) {
   r.parcial ? ok('un rango que pasa del cierre firme viene marcado parcial')
             : mal('un rango que pasa del cierre firme NO viene marcado parcial');
 } else ok('(hoy no pasa del cierre firme: no corresponde)');
+
+console.log('\n5) El descuadre del dia: el titular cuadra con el informe, SAP va al lado');
+(function () {
+  /*  Desde el 30-12 el cierre publicado es el ENCADENADO. Cuando SAP mide
+      otra cosa, esa medicion viaja en `medido` y la pantalla la declara en
+      chico. Lo que NUNCA debe pasar es que vuelva a ser el titular.        */
+  const bods = [
+    { whs: 'RT07-120', nombre: 'TALCA INSPECCION', indicador: true,
+      dias: [{ dia: '2026-12-28', cierre: 355, medido: 899 }] },
+    { whs: 'RT13-100', nombre: 'SANTIAGO DISPONIBLE', indicador: true,
+      dias: [{ dia: '2026-12-28', cierre: 8759 }] },
+    { whs: 'RT99-999', nombre: 'MERMA', indicador: false,
+      dias: [{ dia: '2026-12-28', cierre: 10, medido: 9999 }] },
+  ];
+  const d = F.descuadreEn(bods, '2026-12-28');
+  d ? ok('declara el descuadre cuando SAP mide distinto') : mal('no declara el descuadre');
+  eq(d.publicado, 9114, 'publicado: el TOTAL del indicador, que es el numero de Marcelo al 28-dic');
+  eq(d.sap, 9658, 'sap: el mismo total, con la medicion donde la hay');
+  eq(d.diferencia, 544, 'y la diferencia es la del caso real');
+  /*  Una referencial que descuadra NO puede disparar la nota: el titular que
+      la nota acota solo cuenta bodegas del indicador. */
+  d.sap === 9658 ? ok('una bodega referencial no entra en el descuadre') : mal('cuenta una referencial');
+  F.descuadreEn(bods, '2026-12-27') === null ? ok('un dia sin descuadre devuelve null (no sale la nota)') : mal('inventa una nota donde no hay descuadre');
+  F.descuadreEn([{ whs: 'A', indicador: true, dias: [{ dia: '2026-12-28', cierre: 5, medido: 5 }] }], '2026-12-28') === null
+    ? ok('medido igual al cierre tampoco es descuadre') : mal('marca descuadre con cero de diferencia');
+  F.descuadreEn(null, '2026-12-28') === null ? ok('con dato nulo no revienta') : mal('revienta con dato nulo');
+  const t = F.textoDescuadre(d);
+  /9\.?658/.test(t) ? ok('el texto dice cuanto mide SAP en total') : mal('el texto no dice el total de SAP');
+  /\+/.test(t) ? ok('y trae el signo de la diferencia') : mal('el texto no trae el signo');
+  const tt = F.tituloDescuadre(d);
+  /informe diario/.test(tt) ? ok('el tooltip explica contra que cuadra el titular') : mal('el tooltip no nombra el informe diario');
+  F.textoDescuadre(null) === '' ? ok('sin descuadre el texto es vacio') : mal('inventa texto sin descuadre');
+})();
+
+console.log('\n6) La ubicacion de sistema de retail');
+(function () {
+  /*  El nivel se encadena desde una semilla; antes del primer dia de la
+      cadena NO se sabe, y restar un nivel de hoy a un mes viejo inventaria
+      un saldo que nunca existio.                                          */
+  F.sistemaGlobal({ dias: [
+    { dia: '2026-10-07', nivel: 17400 },
+    { dia: '2026-10-26', nivel: 17890 },
+    { dia: '2026-12-23', nivel: 18315 },
+  ] });
+  eq(F.sistemaEn('2026-12-28'), 18315, 'toma el ultimo nivel conocido hasta la fecha');
+  eq(F.sistemaEn('2026-11-30'), 17890, 'y el vigente en una fecha intermedia');
+  eq(F.sistemaEn('2026-10-07'), 17400, 'el primer dia de la cadena si tiene nivel');
+  F.sistemaEn('2026-01-31') === null ? ok('antes de la cadena devuelve null, no inventa') : mal('inventa un nivel fuera de la cadena');
+  F.sistemaGlobal(null);
+  F.sistemaEn('2026-12-28') === null ? ok('sin archivo devuelve null') : mal('inventa un nivel sin archivo');
+  F.sistemaGlobal({ dias: [] });
+  F.sistemaEn('2026-12-28') === null ? ok('con cadena vacia devuelve null') : mal('inventa un nivel con cadena vacia');
+})();
 
 console.log('\n' + (fallas ? `${fallas} falla(s).` : 'La aritmetica de REDTEC esta en orden.'));
 process.exit(fallas ? 1 : 0);

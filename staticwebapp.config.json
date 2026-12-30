@@ -60,54 +60,6 @@
       ]
     },
     {
-      "route": "/api/detalle-cliente",
-      "allowedRoles": [
-        "admin",
-        "logistica",
-        "jefatura",
-        "comercial"
-      ],
-      "methods": [
-        "GET",
-        "OPTIONS"
-      ]
-    },
-    {
-      "route": "/api/hist-clientes",
-      "allowedRoles": [
-        "admin",
-        "logistica",
-        "jefatura",
-        "comercial"
-      ],
-      "methods": [
-        "GET",
-        "OPTIONS"
-      ]
-    },
-    {
-      "route": "/api/cuadre-rojos",
-      "allowedRoles": [
-        "admin",
-        "logistica",
-        "jefatura",
-        "comercial"
-      ],
-      "methods": [
-        "GET",
-        "OPTIONS"
-      ]
-    },
-    {
-      "route": "/data/planta.json",
-      "allowedRoles": [
-        "admin",
-        "logistica",
-        "jefatura",
-        "comercial"
-      ]
-    },
-    {
       "route": "/api/trazabilidad",
       "allowedRoles": [
         "admin",
@@ -140,15 +92,6 @@
       "methods": [
         "GET",
         "OPTIONS"
-      ]
-    },
-    {
-      "route": "/historico-clientes.html",
-      "allowedRoles": [
-        "admin",
-        "logistica",
-        "jefatura",
-        "comercial"
       ]
     },
     {
@@ -474,6 +417,25 @@
       ]
     },
     {
+      "route": "/crm.html",
+      "allowedRoles": [
+        "admin",
+        "crm"
+      ]
+    },
+    {
+      "route": "/api/crm-store",
+      "allowedRoles": [
+        "admin",
+        "crm"
+      ],
+      "methods": [
+        "GET",
+        "POST",
+        "OPTIONS"
+      ]
+    },
+    {
       "route": "/asistencia-aldia.html",
       "allowedRoles": [
         "admin",
@@ -511,50 +473,6 @@
       ]
     },
     {
-      "route": "/pallet-verde.html",
-      "allowedRoles": [
-        "admin",
-        "comercial"
-      ]
-    },
-    {
-      "route": "/api/pallet-verde-store",
-      "methods": [
-        "GET",
-        "POST",
-        "OPTIONS"
-      ],
-      "allowedRoles": [
-        "admin",
-        "comercial"
-      ]
-    },
-    {
-      "route": "/crm.html",
-      "allowedRoles": [
-        "admin",
-        "comercial"
-      ]
-    },
-    {
-      "route": "/api/crm-store",
-      "methods": [
-        "GET",
-        "POST",
-        "OPTIONS"
-      ],
-      "allowedRoles": [
-        "admin",
-        "comercial"
-      ]
-    },
-    {
-      "route": "/vendor/*",
-      "allowedRoles": [
-        "authenticated"
-      ]
-    },
-    {
       "route": "/docs/*",
       "allowedRoles": [
         "admin"
@@ -584,7 +502,6 @@
     "rewrite": "/index.html",
     "exclude": [
       "/data/*",
-      "/vendor/*",
       "/api/*",
       "/images/*",
       "/*.{html,json,xml,txt,ico,png,jpg,jpeg,svg,gif,webp,css,js,map,woff,woff2,ttf,eot,pdf}"

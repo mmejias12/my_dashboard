@@ -33,7 +33,7 @@ function titulo(t) { console.log('\n-- ' + t + ' --'); }
 
 /* ── el store de mentira ───────────────────────────────────────────────── */
 
-const COLS = ['cuentas', 'opps', 'acts', 'cots', 'fc', 'fcl', 'config'];
+const COLS = ['cuentas', 'opps', 'acts', 'cots', 'fc', 'fcl', 'kreg', 'kmes', 'config'];
 
 function nuevoEstado() {
   const d = {};
@@ -197,6 +197,25 @@ async function main() {
      (E.posts.length - antes));
   ok((E.posts[E.posts.length - 1].ops || []).length === 3, 'y las tres operaciones viajan juntas');
   ok(!!E.datos.cuentas.c2 && !!E.datos.opps.o1 && !!E.datos.acts.a1, 'las tres quedaron guardadas');
+
+  titulo('las colecciones del modulo de KPIs llegan al servidor');
+  /* Es el camino que falla callado: la pantalla guarda, el adaptador manda la
+     coleccion y el servidor la rechaza con un 400 que nadie muestra. Se prueba
+     de punta a punta -pagina, crm-db.js, API- y no solo en el endpoint. */
+  await pg.evaluate(async () => {
+    const db = await window.claude.use('db');
+    await db.collection('kreg').doc('k1').set({ ind: 'OTIF', valor: 0.93 });
+    await db.collection('kmes').doc('m1').set({ mes: '2026-11', cerrado: true });
+  });
+  ok(!!E.datos.kreg && !!E.datos.kreg.k1 && E.datos.kreg.k1.ind === 'OTIF',
+     'un registro de KPI queda guardado');
+  ok(!!E.datos.kmes && !!E.datos.kmes.m1 && E.datos.kmes.m1.cerrado === true,
+     'y el cierre mensual tambien');
+  const vueltaK = await pg.evaluate(() => new Promise(r => {
+    window.claude.use('db').then(db =>
+      db.collection('kreg').onSnapshot(s => r(s.docs.map(d => d.id))));
+  }));
+  ok(vueltaK.indexOf('k1') >= 0, 'y vuelven al leerlas: ' + JSON.stringify(vueltaK));
 
   titulo('el await espera al servidor DE VERDAD');
   E.fallarPost = true;

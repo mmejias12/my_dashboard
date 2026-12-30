@@ -69,7 +69,13 @@ const MUTACIONES = [
   ['ops vacias aceptadas', "if (!Array.isArray(ops) || !ops.length) {", "if (false) {"],
   ['no se valida ninguna op', "const mala = ops.findIndex(o => !opValida(o));", "const mala = -1;"],
   ['tope de operaciones ignorado', "if (ops.length > tope) {", "if (false) {"],
-  ['tope de bytes ignorado', "if (Buffer.byteLength(texto) > tope) {", "if (false) {"]
+  ['tope de bytes ignorado', "if (Buffer.byteLength(texto) > tope) {", "if (false) {"],
+
+  /* El modulo de KPIs escribe en kreg y kmes. Si alguien las saca de la lista
+     al editar, el CRM las guarda contra un 400 que la pantalla no muestra. */
+  ['la coleccion kreg se cae de la lista', "'fcl', 'kreg', 'kmes', 'config'", "'fcl', 'kmes', 'config'"],
+  ['la coleccion kmes se cae de la lista', "'fcl', 'kreg', 'kmes', 'config'", "'fcl', 'kreg', 'config'"],
+  ['la lista deja de ser cerrada', "return COLS.indexOf(String(c)) >= 0;", "return true;"]
 ];
 
 function correrSuite() {

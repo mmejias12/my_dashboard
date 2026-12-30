@@ -280,6 +280,50 @@ function armar(fuente, salida, dirVendor) {
     '.logo{background:#fff;border-radius:12px;padding:8px;margin:2px 4px 18px;width:fit-content;',
     'achicar el marco del logo');
 
+  // ── 5d · la sesion manda, y «Soy» deja de ser un menu de privilegios ─────
+  /* TODO EL PERMISO DENTRO DEL CRM CUELGA DE `ME`: `yo()` es `persona(ME)`, y
+     de ahi salen `p.admin` y `p.rol === "Lider de unidad"`. Mientras «Soy» sea
+     una lista abierta, cualquiera que entre puede elegir al lider del area y
+     quedar con sus permisos. No es un detalle de presentacion.
+
+     Dos arreglos. Primero, la sesion del portal le gana a lo que haya quedado
+     guardado en el navegador: antes la identidad solo se consultaba `if(!ME)`,
+     asi que un `crm-me` viejo en localStorage la dejaba sin efecto para
+     siempre. Segundo, si la sesion te reconoce, el selector se reemplaza por
+     tu nombre fijo. */
+  html = cambiar(html,
+    'function applyMe(force){try{window.CRM_PINTAR_SESION(S)}catch(_){}' +
+    'if(!force&&meAplicado)return;' +
+    'if(!ME&&window.CRM_IDENTIDAD){try{var _n=window.CRM_IDENTIDAD(S);' +
+    'if(_n){ME=_n;try{localStorage.setItem("crm-me",ME)}catch(_){}}}catch(_){}}' +
+    'const p=yo();if(!p)return;',
+    'function applyMe(force){try{window.CRM_PINTAR_SESION(S)}catch(_){}' +
+    'var _n="";try{_n=(window.CRM_IDENTIDAD&&window.CRM_IDENTIDAD(S))||""}catch(_){}' +
+    'if(_n&&ME!==_n){ME=_n;try{localStorage.setItem("crm-me",ME)}catch(_){}meAplicado=false;}' +
+    'if(!force&&meAplicado)return;' +
+    'const p=yo();if(!p)return;',
+    'que la sesion le gane al navegador');
+
+  const SELECTOR_VIEJO =
+    'Soy<select id="meSel"><option value="">—</option>' +
+    '${(S.cfg.responsables||[]).map(r=>`<option ${r===ME?"selected":""}>${esc(r)}</option>`).join("")}' +
+    '</select>';
+  const SELECTOR_NUEVO =
+    'Soy${(()=>{var _f="";try{_f=(window.CRM_IDENTIDAD&&window.CRM_IDENTIDAD(S))||""}catch(_){}' +
+    'return _f?`<div class="meFijo" title="Te identifica tu sesion del portal; no se puede cambiar">' +
+    '${esc(_f)}</div>`:' +
+    '`<select id="meSel"><option value="">—</option>' +
+    '${(S.cfg.responsables||[]).map(r=>`<option ${r===ME?"selected":""}>${esc(r)}</option>`).join("")}' +
+    '</select>`})()}';
+  html = cambiar(html, SELECTOR_VIEJO, SELECTOR_NUEVO, 'fijar «Soy» a la sesion');
+
+  html = cambiar(html,
+    '.sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}',
+    '.sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}\n' +
+    '.meFijo{padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.05);' +
+    'border:1px solid rgba(255,255,255,.08);font-weight:600;color:#e7edf3}',
+    'vestir el nombre fijo de «Soy»');
+
   // ── 6 · el titulo ────────────────────────────────────────────────────────
   /* El area tambien cambio el titulo entre versiones. Se acepta cualquiera de
      los dos y se exige que el resultado quede con el del m3link. */

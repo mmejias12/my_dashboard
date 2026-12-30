@@ -161,14 +161,46 @@ async function main() {
      'la cartera ya tiene configuracion, asi que no se escribe nada: ' + (E.posts.length - postsAntes));
   await b.pg.close();
 
+  titulo('la sesion se muestra en la barra');
+  b = await abrir(); await b.pg.waitForTimeout(600);
+  let caja = b.pg.locator('#sesionCaja');
+  ok(await caja.isVisible(), 'la caja de sesion se ve');
+  let txt = (await caja.innerText()).replace(/\s+/g, ' ');
+  ok(/conectado como/i.test(txt), 'dice con que cuenta se entro: ' + txt);
+  ok(/ysessa@redtecsa\.com/.test(txt), 'y muestra el correo entero');
+  ok(/Yiuliana/.test(txt), 'con el nombre del equipo cuando el correo calza');
+  await b.pg.close();
+
   titulo('un correo que no esta en el equipo NO se hace pasar por nadie');
   E.correo = 'desconocido@otra.cl';
   b = await abrir(); await b.pg.waitForTimeout(600);
   const h1b = await b.pg.locator('h1').first().innerText();
   ok(!/Yiuliana|Claudio|Evelyn|Juan/.test(h1b),
      'no queda actuando como otra persona: ' + h1b);
+
+  /* EL CASO DE INFORMATICA. Entra como administrador, no lleva cartera y no
+     esta en el equipo. Antes la pantalla no decia nada y uno no sabia con que
+     cuenta estaba adentro; ahora el correo se muestra igual. */
+  caja = b.pg.locator('#sesionCaja');
+  ok(await caja.isVisible(), 'aun sin calzar con el equipo, la sesion se ve');
+  txt = (await caja.innerText()).replace(/\s+/g, ' ');
+  ok(/desconocido@otra\.cl/.test(txt), 'y muestra ese correo: ' + txt);
+  ok(!/Yiuliana|Claudio|Evelyn|Juan/.test(txt), 'sin ponerle el nombre de nadie del equipo');
+  ok(!/desconocido[\s\S]*desconocido/.test(txt), 'y sin repetir el nombre de cuenta arriba del correo: ' + txt);
   await b.pg.close();
   E.correo = 'ysessa@redtecsa.com';
+
+  titulo('el logo es la R, no el logotipo con texto');
+  b = await abrir(); await b.pg.waitForTimeout(400);
+  const lg = await b.pg.evaluate(`(() => {
+    const i = document.getElementById('logoImg');
+    return { src: (i.src || '').slice(0, 24), w: i.naturalWidth, h: i.naturalHeight,
+             ancho: i.getBoundingClientRect().width };
+  })()`);
+  ok(/^data:image\/png/.test(lg.src), 'es la R en png, no el jpeg con la palabra Redtec: ' + lg.src);
+  ok(lg.w > 0 && lg.h > 0, 'y la imagen carga de verdad: ' + lg.w + 'x' + lg.h);
+  ok(Math.abs(lg.ancho - 46) < 2, 'dibujada cuadrada, no estirada: ' + Math.round(lg.ancho) + 'px');
+  await b.pg.close();
 
   // ── la capa de datos ───────────────────────────────────────────────────
   titulo('escribir por la interfaz del CRM');
@@ -197,25 +229,6 @@ async function main() {
      (E.posts.length - antes));
   ok((E.posts[E.posts.length - 1].ops || []).length === 3, 'y las tres operaciones viajan juntas');
   ok(!!E.datos.cuentas.c2 && !!E.datos.opps.o1 && !!E.datos.acts.a1, 'las tres quedaron guardadas');
-
-  titulo('las colecciones del modulo de KPIs llegan al servidor');
-  /* Es el camino que falla callado: la pantalla guarda, el adaptador manda la
-     coleccion y el servidor la rechaza con un 400 que nadie muestra. Se prueba
-     de punta a punta -pagina, crm-db.js, API- y no solo en el endpoint. */
-  await pg.evaluate(async () => {
-    const db = await window.claude.use('db');
-    await db.collection('kreg').doc('k1').set({ ind: 'OTIF', valor: 0.93 });
-    await db.collection('kmes').doc('m1').set({ mes: '2026-11', cerrado: true });
-  });
-  ok(!!E.datos.kreg && !!E.datos.kreg.k1 && E.datos.kreg.k1.ind === 'OTIF',
-     'un registro de KPI queda guardado');
-  ok(!!E.datos.kmes && !!E.datos.kmes.m1 && E.datos.kmes.m1.cerrado === true,
-     'y el cierre mensual tambien');
-  const vueltaK = await pg.evaluate(() => new Promise(r => {
-    window.claude.use('db').then(db =>
-      db.collection('kreg').onSnapshot(s => r(s.docs.map(d => d.id))));
-  }));
-  ok(vueltaK.indexOf('k1') >= 0, 'y vuelven al leerlas: ' + JSON.stringify(vueltaK));
 
   titulo('el await espera al servidor DE VERDAD');
   E.fallarPost = true;

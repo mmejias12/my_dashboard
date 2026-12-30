@@ -798,10 +798,10 @@ async function main() {
   } else {
     console.log('\n  historia congelada desde ' + rutaHistoria + ' · ' + historia.size + ' bodega(s)');
     if (contrastes.length) {
-      console.log('  descuadre del dia (el movimiento no explica el saldo de SAP):');
+      console.log('  descuadre del dia (se publica el ENCADENADO; SAP mide distinto):');
       for (const c of contrastes.slice(0, 8)) {
         console.log('    ' + c.whs + ' ' + String(c.nombre || '').slice(0, 22).padEnd(22) +
-                    ' encadenado ' + mil(c.encadenado) + ' · SAP ' + mil(c.medido) + ' · ' + conSigno(c.diferencia));
+                    ' publicado ' + mil(c.encadenado) + ' · SAP ' + mil(c.medido) + ' · ' + conSigno(c.diferencia));
       }
     }
     if (retroactivos.length) console.log('  ' + retroactivos.length + ' dia(s) ya cerrados con movimiento distinto (posteo retroactivo)');

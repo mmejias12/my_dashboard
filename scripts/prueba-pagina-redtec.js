@@ -394,6 +394,92 @@ const ok  = (m) => console.log('  ok: ' + m);
     /mes=\d{4}-\d{2}/.test(href) ? ok('y el mes que se esta mirando: ' + href) : mal('el enlace no lleva el mes: ' + href);
   }
 
+  /*  EL AVISO DE LA SERIE VA AL PIE, NO ARRIBA (30-12-2026). Desde que el
+      titular muestra el numero que cuadra con el informe, el aviso dejo de
+      ser una correccion urgente. Se comprueba la POSICION, no solo que
+      exista: arriba del KPI vuelve a gritar sobre un numero correcto.     */
+  console.log('\n=== el aviso de la serie, al pie ===');
+  if (!corr) ok('(el dato no tiene saldos negativos: no corresponde el aviso)');
+  else {
+    await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
+    await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+    await pagina.waitForTimeout(600);
+    await pagina.evaluate((c) => { rgFijar('2026-01-01', c, true); }, corr);
+    await pagina.waitForTimeout(2200);
+    const posAviso = await pagina.evaluate(() => {
+      const a = document.getElementById('aviso-serie');
+      const k = document.getElementById('kpis');
+      if (!a || !k) return null;
+      /* Node.DOCUMENT_POSITION_FOLLOWING = 4: el aviso viene DESPUES de los KPI */
+      return { visible: a.offsetParent !== null, despues: !!(k.compareDocumentPosition(a) & 4),
+               disp: getComputedStyle(a).display, txt: (a.textContent || '').trim() };
+    });
+    if (!posAviso) mal('no existe el bloque del aviso o el de los KPI');
+    else {
+      posAviso.visible ? ok('el aviso se ve donde la serie esta corrida')
+                       : mal('el aviso no se ve (display=' + posAviso.disp + ')');
+      posAviso.despues ? ok('y va DEBAJO de los KPI, no encima') : mal('el aviso sigue arriba de los KPI');
+      /congelad/i.test(posAviso.txt) ? ok('dice que los cierres publicados quedan congelados')
+                                     : mal('el aviso no menciona que la historia ya no se recalcula');
+    }
+  }
+
+  /*  LA NOTA DEL DESCUADRE. El dato real todavia no trae `medido`, asi que
+      se inyecta en una bodega del indicador, en la fecha EXACTA del cierre
+      que la vista mira, y se exige que la pantalla diga cuanto mide SAP SIN
+      mover el titular. Eso es lo que se decidio el 30-12 contra el informe
+      de Marcelo: grande el numero que cuadra con el, chico el de SAP.     */
+  console.log('\n=== la nota del descuadre, sin tocar el titular ===');
+  await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
+  await pagina.reload({ waitUntil: 'domcontentloaded' });
+  await pagina.waitForTimeout(600);
+  await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+  await pagina.waitForTimeout(2500);
+  /* el titular ANTES de inyectar nada, con el periodo por omision */
+  const leerFin = () => pagina.evaluate(() => {
+    const c = document.querySelectorAll('#kpis > div')[1];
+    if (!c) return null;
+    return { val: (c.querySelector('.kpi-val') || {}).textContent || '',
+             sub: (c.querySelector('.kpi-sub') || {}).textContent || '',
+             tips: Array.prototype.map.call(c.querySelectorAll('.kpi-i'), i => i.getAttribute('title') || '').join(' | ') };
+  });
+  const finAntes = await leerFin();
+  const conMedido = JSON.parse(JSON.stringify(planta));
+  const bInd = (conMedido.bodegas || []).filter(b => b && b.indicador)[0];
+  if (!finAntes || !bInd) mal('no se pudo leer el KPI del saldo final o el dato no tiene bodegas del indicador');
+  else {
+    const saldoBod = saldoBodegaEn(bInd, rango.hasta);
+    const yaEsta = (bInd.dias || []).filter(d => d.dia === rango.hasta)[0];
+    if (yaEsta) yaEsta.medido = saldoBod + 544;
+    else {
+      bInd.dias.push({ dia: rango.hasta, cierre: saldoBod, medido: saldoBod + 544,
+                       entradas: 0, salidas: 0, neto: 0, apertura: saldoBod });
+      bInd.dias.sort((x, y) => (x.dia < y.dia ? -1 : x.dia > y.dia ? 1 : 0));
+    }
+    await pagina.route('**/data/planta.json', r =>
+      r.fulfill({ contentType: 'application/json', body: JSON.stringify(conMedido) }));
+    await pagina.evaluate(() => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) {} });
+    await pagina.reload({ waitUntil: 'domcontentloaded' });
+    await pagina.waitForTimeout(600);
+    await pagina.locator('#seg-universo button[data-u="redtec"]').click();
+    await pagina.waitForTimeout(2500);
+    const finDespues = await leerFin();
+    if (!finDespues) mal('no se encontro el KPI del saldo final tras inyectar la medicion');
+    else {
+      /*  EL TITULAR NO SE MUEVE: pisarlo con el de SAP es exactamente el
+          defecto que se corrigio el 30-12. */
+      finDespues.val.trim() === finAntes.val.trim()
+        ? ok('el titular no se movio: sigue en ' + finDespues.val.trim())
+        : mal('el titular cambio de ' + finAntes.val.trim() + ' a ' + finDespues.val.trim());
+      /SAP mide/.test(finDespues.sub) ? ok('el subtitulo dice cuanto mide SAP: "' + finDespues.sub.trim() + '"')
+                                      : mal('el subtitulo no declara la medicion de SAP: "' + finDespues.sub.trim() + '"');
+      /\+544/.test(finDespues.sub) ? ok('y la diferencia, con signo') : mal('el subtitulo no trae la diferencia');
+      /informe diario/.test(finDespues.tips) ? ok('y el tooltip explica contra que cuadra el titular')
+                                             : mal('ningun tooltip explica el descuadre');
+      /SAP mide/.test(finAntes.sub) ? mal('la nota salia ya ANTES de inyectar el descuadre') : ok('y sin descuadre la nota no sale');
+    }
+  }
+
   console.log('\n=== errores de JavaScript ===');
   errores.length ? errores.slice(0, 6).forEach(e => mal('JS: ' + e.slice(0, 200))) : ok('ninguno');
 

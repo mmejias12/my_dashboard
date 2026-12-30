@@ -79,17 +79,29 @@ function cambiar(html, viejo, nuevo, que) {
    de como el CRM nombra a su equipo, o sea de la entrada, no del m3link. */
 const IDENTIDAD = [
   '<script>',
-  '/* Quien soy, segun la sesion del portal.',
+  '/* QUIEN SOY, SEGUN LA SESION DEL PORTAL.',
   '   El CRM identifica a la persona por su NOMBRE y lo guardaba a mano en el',
   '   navegador: cada uno tenia que elegirse en una lista cada vez. Aca se',
   '   resuelve por el correo de la sesion contra el equipo configurado.',
   '   SI NO CALZA NINGUNO NO SE INVENTA NADA: se devuelve vacio y la pantalla',
   '   muestra el selector de siempre. Alguien que entra con un correo que no',
-  '   esta en el equipo no puede quedar actuando como otra persona. */',
-  'window.CRM_IDENTIDAD = function (S) {',
+  '   esta en el equipo no puede quedar actuando como otra persona.',
+  '',
+  '   Y PASE LO QUE PASE, LA SESION SE MUESTRA. Antes, si el correo no estaba',
+  '   en el equipo -el caso de informatica, que entra como administrador y no',
+  '   lleva cartera-, la pantalla no decia nada y uno no sabia con que cuenta',
+  '   estaba adentro. Ahora el correo se pinta siempre en la barra lateral, y',
+  '   el calce con el equipo solo decide el selector. */',
+  'window.CRM_SESION = function () {',
   '  try {',
   '    var yo = window.CRM_DB && window.CRM_DB.yo && window.CRM_DB.yo();',
-  '    var correo = String((yo && yo.nombre) || "").trim().toLowerCase();',
+  '    return String((yo && yo.nombre) || "").trim();',
+  '  } catch (e) { return ""; }',
+  '};',
+  '',
+  'window.CRM_IDENTIDAD = function (S) {',
+  '  try {',
+  '    var correo = window.CRM_SESION().toLowerCase();',
   '    if (!correo || correo.indexOf("@") < 0) return "";',
   '    var eq = (S && S.cfg && S.cfg.equipo) || [];',
   '    for (var i = 0; i < eq.length; i++) {',
@@ -97,6 +109,31 @@ const IDENTIDAD = [
   '    }',
   '  } catch (e) { /* la identidad nunca puede tumbar la pagina */ }',
   '  return "";',
+  '};',
+  '',
+  '/* Pinta la sesion bajo el logo. Se llama desde applyMe, que corre al',
+  '   arrancar y con cada cambio de configuracion, porque el correo llega con',
+  '   la primera respuesta del store y no con el HTML. */',
+  'window.CRM_PINTAR_SESION = function (S) {',
+  '  var caja = document.getElementById("sesionCaja");',
+  '  if (!caja) return;',
+  '  var correo = window.CRM_SESION();',
+  '  if (!correo) { caja.style.display = "none"; return; }',
+  '  var nombre = "";',
+  '  try { nombre = window.CRM_IDENTIDAD(S); } catch (e) {}',
+  '  caja.style.display = "";',
+  '  /* Si el correo calza con alguien del equipo se muestran las dos lineas.',
+  '     Si no calza se muestra solo el correo: repetir «mmejias» arriba de',
+  '     «mmejias@redtecsa.com» no agrega nada. */',
+  '  caja.innerHTML = \'<span class="sesion-rot">Conectado como</span>\' +',
+  '    (nombre ? \'<span class="sesion-nom"></span><span class="sesion-mail"></span>\'',
+  '            : \'<span class="sesion-nom"></span>\');',
+  '  if (nombre) {',
+  '    caja.querySelector(".sesion-nom").textContent = nombre;',
+  '    caja.querySelector(".sesion-mail").textContent = correo;',
+  '  } else {',
+  '    caja.querySelector(".sesion-nom").textContent = correo;',
+  '  }',
   '};',
   '</script>'
 ].join('\n');
@@ -198,11 +235,50 @@ function armar(fuente, salida, dirVendor) {
   // ── 5 · la identidad sale de la sesion ───────────────────────────────────
   html = cambiar(html,
     'function applyMe(force){if(!force&&meAplicado)return;const p=yo();if(!p)return;',
-    'function applyMe(force){if(!force&&meAplicado)return;' +
+    'function applyMe(force){try{window.CRM_PINTAR_SESION(S)}catch(_){}' +
+    'if(!force&&meAplicado)return;' +
     'if(!ME&&window.CRM_IDENTIDAD){try{var _n=window.CRM_IDENTIDAD(S);' +
     'if(_n){ME=_n;try{localStorage.setItem("crm-me",ME)}catch(_){}}}catch(_){}}' +
     'const p=yo();if(!p)return;',
     'enganchar la identidad de la sesion');
+
+  // ── 5b · la caja de sesion en la barra lateral ───────────────────────────
+  /* El hueco donde CRM_PINTAR_SESION escribe. Va bajo el logo. */
+  html = cambiar(html,
+    '<div class="logo"><img id="logoImg" alt="Redtec"></div>',
+    '<div class="logo"><img id="logoImg" alt="Redtec"></div>\n' +
+    '  <div id="sesionCaja" class="sesion" style="display:none"></div>',
+    'abrir el hueco de la sesion');
+
+  // ── 5c · el logo del m3link ──────────────────────────────────────────────
+  /* El export del area trae el logotipo con la palabra Redtec, apaisado. En el
+     m3link todas las paginas llevan la R sola. El archivo vive aparte y no
+     embebido aca: son 13 KB de base64 que nadie quiere leer en un script. */
+  const RUTA_LOGO = path.join(__dirname, '..', 'data', 'logo-redtec-r.txt');
+  if (!fs.existsSync(RUTA_LOGO)) throw new Error('falta ' + RUTA_LOGO + ', que trae la R del m3link.');
+  const LOGO_R = fs.readFileSync(RUTA_LOGO, 'utf8').trim();
+  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(LOGO_R)) {
+    throw new Error('el logo de ' + RUTA_LOGO + ' no es un data: png valido.');
+  }
+  const logoViejo = html.match(/const LOGO="data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+";/g) || [];
+  if (logoViejo.length !== 1) {
+    throw new Error('se esperaba exactamente un `const LOGO=` y hay ' + logoViejo.length + '.');
+  }
+  html = cambiar(html, logoViejo[0], 'const LOGO="' + LOGO_R + '";', 'poner la R del m3link');
+  /* La R es cuadrada; el logotipo con texto era apaisado. Sin esto sale estirada. */
+  html = cambiar(html,
+    '.logo img{width:120px;display:block}',
+    '.logo img{width:46px;height:46px;object-fit:contain;display:block}\n' +
+    '.sesion{margin:-12px 4px 16px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.05);' +
+    'display:grid;gap:1px;line-height:1.3}\n' +
+    '.sesion-rot{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.55}\n' +
+    '.sesion-nom{font-size:12.5px;font-weight:600}\n' +
+    '.sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}',
+    'ajustar el alto del logo y vestir la caja de sesion');
+  html = cambiar(html,
+    '.logo{background:#fff;border-radius:10px;padding:7px 10px;margin:2px 4px 18px;width:fit-content;',
+    '.logo{background:#fff;border-radius:12px;padding:8px;margin:2px 4px 18px;width:fit-content;',
+    'achicar el marco del logo');
 
   // ── 6 · el titulo ────────────────────────────────────────────────────────
   /* El area tambien cambio el titulo entre versiones. Se acepta cualquiera de

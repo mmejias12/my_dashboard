@@ -157,11 +157,14 @@
      arriba, no renglones nuevos del cuadre. */
   /*  El aviso de serie corrida. Va arriba de los KPI porque corrige lo que
       esos mismos KPI muestran: abajo nadie lo lee a tiempo. */
-  .aviso-serie { display:flex;gap:11px;align-items:flex-start;margin:0 0 14px;padding:12px 15px;
-    border:1px solid var(--warn,#d98324);border-left-width:3px;border-radius:9px;
-    background:rgba(217,131,36,.09);color:var(--text-secondary);font-size:12.5px;line-height:1.55; }
-  .aviso-serie i { color:var(--warn,#d98324);font-size:17px;flex:0 0 auto;margin-top:1px; }
-  .aviso-serie b { color:var(--text-primary); }
+  /*  AL PIE, no arriba (30-12-2026): desde que el titular muestra el número
+      que cuadra con el informe, esto dejó de ser una corrección urgente y
+      pasó a ser una acotación de alcance. Un banner que grita sobre un
+      número correcto se vuelve ruido y se deja de leer. */
+  .aviso-serie { display:flex;gap:8px;align-items:flex-start;margin:9px 0 2px;padding:0;
+    border:0;background:none;color:var(--text-muted);font-size:11.5px;line-height:1.5; }
+  .aviso-serie i { color:var(--warn,#d98324);font-size:13px;flex:0 0 auto;margin-top:1px; }
+  .aviso-serie b { color:var(--text-secondary);font-weight:600; }
   .decomp-sub-rotulo { font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);padding:10px 0 2px 46px; }
   .decomp-row.decomp-sub { padding-left:34px;opacity:.9; }
   .decomp-row.decomp-sub .decomp-val { font-weight:600; }
@@ -309,8 +312,8 @@
 
   <div id="content" style="display:none">
     <!-- KPIs -->
-    <div id="aviso-serie" class="aviso-serie" style="display:none"></div>
     <div class="kpi-grid" id="kpis"></div>
+    <div id="aviso-serie" class="aviso-serie" style="display:none"></div>
 
     <!-- Evolución + descomposición -->
     <div class="grid-2">
@@ -422,6 +425,7 @@ var bloquesFallidos=0, autoCarga=false;
 var CONCURRENCIA=4;   // meses en paralelo (el API aguanta; evita esperas largas)
 var datos={ clientes:[], retail:[], redtec:[] };   // arreglos de {mes, ...campos}
 var planta=null;        // data/planta.json crudo, para la tabla por bodega
+var sistema=null;       // data/sistema-retail.json, el nivel de la ubicación de sistema
 var plantaParcial=false; // el ultimo dia del rango no es cierre firme
 var chartEvo=null, chartFlujos=null;
 var forzarRefresh=false;
@@ -754,11 +758,24 @@ async function cargar(){
      archivo trae el año entero y pedirlo doce veces sería doce veces el
      mismo archivo. */
   if(universo==='redtec') tareas=[{tipo:'planta'}];
+  /*  Una sola petición para todo el período, como planta: el archivo trae la
+      cadena entera. Si falla, `sistema` queda null, el titular no se descuenta
+      y el subtítulo lo dice. */
+  sistema=null;
+  if(universo==='retail'||universo==='ambos') tareas.push({tipo:'sistema'});
   var totalPasos=tareas.length, paso=0;
   var resCli={}, resRet={};
   ov(true,'Consultando el cuadre…', bloques.length+' mes(es)', 0);
 
   function correrTarea(t){
+    if(t.tipo==='sistema'){
+      return fetchSistema().then(function(j){ sistema=j; })
+        .catch(function(e){ sistema=null; console.warn('SISTEMA falló:', e.message); })
+        .then(function(){
+          paso++;
+          ov(true,'Consultando el cuadre…', paso+'/'+totalPasos+' consultas', Math.round(paso/totalPasos*100));
+        });
+    }
     if(t.tipo==='planta'){
       return fetchPlanta().then(function(j){
         planta=j; plantaParcial=false;
@@ -842,6 +859,35 @@ async function cargar(){
  *  cierre diario commitea armado. Es un archivo del sitio, no un API, así que
  *  se pide UNA vez y los meses se arman en el navegador.
  */
+/*  LA UBICACIÓN DE SISTEMA DE RETAIL.  Marcelo y M2LINK no la cuentan y
+ *  nosotros sí, y ésa es TODA la diferencia de ~18 mil pallets entre los dos
+ *  informes de retail. Desde el 30-12-2026 el titular de retail muestra el
+ *  saldo COMPARABLE (sin ella) y la declara aparte, en vez de obligar al área
+ *  a restarla de memoria cada vez que contrasta.
+ *  OJO: no es una lectura de SAP. El saldo por ubicación (OIBQ) no es
+ *  accesible para REDTEC, así que saldo-sistema-retail.js lo encadena desde
+ *  una semilla verificada. Sólo hay nivel desde el primer día de esa cadena;
+ *  antes de eso NO se descuenta nada, porque restar un nivel de hoy a un mes
+ *  viejo inventaría un saldo que nunca existió.                            */
+var SISTEMA_URL='/data/sistema-retail.json';
+function fetchSistema(){
+  return fetch(SISTEMA_URL,{cache:forzarRefresh?'reload':'default',headers:{'Accept':'application/json'}})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); });
+}
+/*  El nivel vigente a una fecha, o null si la cadena no llega hasta ahí. */
+function sistemaEn(fecha){
+  var dd=(sistema && sistema.dias) || [];
+  if(!dd.length || !fecha) return null;
+  /*  Antes del primer dia de la cadena el bucle no fija nada y devuelve
+      null solo: no hace falta una guarda, y una guarda que no hace nada
+      miente sobre su proposito. */
+  var v=null;
+  for(var i=0;i<dd.length;i++){
+    if(dd[i].dia > fecha) break;
+    var n=Number(dd[i].nivel); if(isFinite(n)) v=n;
+  }
+  return v;
+}
 var PLANTA_URL='/data/planta.json';
 function fetchPlanta(){
   return fetch(PLANTA_URL,{cache:forzarRefresh?'reload':'default',headers:{'Accept':'application/json'}})
@@ -924,12 +970,13 @@ function listaY(xs){
  *  mostrar al area tal cual. */
 function textoCorrida(c){
   if(!c) return '';
-  return 'Los saldos hasta el '+fechaCorta(c.hasta)+' NO están medidos. La serie arranca de una '+
-         'apertura despejada (el saldo de hoy menos el movimiento del período), y quedó corrida: '+
+  return 'Los saldos hasta el '+fechaCorta(c.hasta)+' no están medidos: la serie arranca de una '+
+         'apertura despejada (el saldo de hoy menos el movimiento del período) y quedó corrida — '+
          listaY(c.bodegas)+(c.bodegas.length>1?' cierran':' cierra')+' en negativo, que es imposible'+
          (c.peor!==null ? ' (hasta '+nfmt(c.peor)+')' : '')+'. '+
          'Las entradas y salidas sí son válidas. Desde el '+fechaCorta(c.desde)+' el saldo cuadra '+
-         'con SAP y con el informe diario.';
+         'con el informe diario, y cada cierre ya publicado queda congelado: las corridas '+
+         'siguientes no lo recalculan.';
 }
 function fechaCorta(s){
   var m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -966,6 +1013,43 @@ function porPlantaEn(bodegas, fecha){
                        .sort(function(a,b){ return b.saldo-a.saldo; });
 }
 
+/*  LO QUE SAP MIDE DISTINTO EN UNA FECHA.  Desde el 30-12-2026 el cierre
+ *  publicado es el ENCADENADO -- el número que cuadra con el informe diario y
+ *  que maneja gerencia -- y la medición de SAP viaja al lado, por bodega, en
+ *  `medido`. Devuelve null si no hay descuadre: una nota que sale siempre
+ *  deja de leerse. Gemela de la del calendario; el texto también.          */
+function descuadreEn(bodegas, fecha){
+  var pub=0, sap=0, hay=false;
+  (bodegas||[]).filter(esDelIndicador).forEach(function(bo){
+    var dias=(bo&&bo.dias)||[];
+    for(var i=0;i<dias.length;i++){
+      if(dias[i].dia!==fecha) continue;
+      var c=Number(dias[i].cierre); if(!isFinite(c)) continue;
+      var m=Number(dias[i].medido);
+      /*  Los DOS totales se suman sobre TODAS las bodegas del indicador, no
+          solo sobre las que descuadran: la nota acompana al titular, que es
+          el total, y "SAP mide 2.544" al lado de un titular de 11.000 se lee
+          como si SAP midiera 2.544 en total. Donde no hay medicion vale el
+          cierre, que es lo que SAP mide ahi.                              */
+      pub += c;
+      sap += isFinite(m) ? m : c;
+      if(isFinite(m) && m!==c) hay=true;
+    }
+  });
+  if(!hay) return null;          // sin ninguna diferencia no hay nota que dar
+  return { publicado:pub, sap:sap, diferencia:sap-pub };
+}
+function textoDescuadre(d){
+  if(!d) return '';
+  return 'SAP mide '+nfmt(d.sap)+' · '+(d.diferencia>=0?'+':'')+nfmt(d.diferencia);
+}
+function tituloDescuadre(d){
+  if(!d) return '';
+  return 'El saldo que se muestra ('+nfmt(d.publicado)+') es el que encadena con el movimiento del día '+
+         'y el que cuadra con el informe diario. SAP mide '+nfmt(d.sap)+' porque su saldo se lee en el '+
+         'momento de la corrida, no al corte del día. La diferencia de '+(d.diferencia>=0?'+':'')+nfmt(d.diferencia)+
+         ' queda declarada, no repartida hacia atrás.';
+}
 function normRedtec(bodegas, b){
   var prev=diaAnteriorISO(b.desde);
   var ini=0, fin=0, ent=0, sal=0, parcial=false, fuera=0;
@@ -988,6 +1072,7 @@ function normRedtec(bodegas, b){
            entradas:ent, salidas:sal, referencial:fuera,
            /* el reparto del CIERRE del mes, para la descomposición */
            porPlanta: porPlantaEn(bodegas, b.hasta),
+           descuadre: descuadreEn(bodegas, b.hasta),
            diferencia:0, totalEntradas:ent, totalSalida:sal, parcial:parcial };
 }
 
@@ -1220,7 +1305,7 @@ function pintarAvisoSerie(){
   var toca=!!(c && r && iso(r[0])<=c.hasta);
   if(!toca){ el.style.display='none'; el.innerHTML=''; return; }
   el.style.display='';
-  el.innerHTML='<i class="ti ti-alert-triangle-filled"></i><div><b>Saldo reconstruido, no medido.</b> '+
+  el.innerHTML='<i class="ti ti-alert-triangle-filled"></i><div><b>Alcance de la serie.</b> '+
     escCorr(textoCorrida(c))+'</div>';
 }
 /* El texto incluye nombres de bodega que vienen del dato: va escapado. */
@@ -1249,7 +1334,7 @@ function renderKPIs(){
   var s=serieActiva(); if(!s.length) return;
   var ini=s[0].saldoInicial, fin=s[s.length-1].saldoFinal;
   var sinSaldos=(ini===null||fin===null);
-  var delta=sinSaldos?null:(fin-ini), deltaPct=(sinSaldos||!ini)?0:((delta/ini)*100);
+  var delta=null, deltaPct=0;   // se fijan más abajo, sobre los saldos MOSTRADOS
   var flujos=flujosActivos();
   var totIn=0, totOut=0;
   s.forEach(function(row){
@@ -1264,16 +1349,55 @@ function renderKPIs(){
       cuestionó. */
   var ex=extremosISO();
   var iniCorrido=noMedido(ex.ini), finCorrido=noMedido(ex.fin);
+
+  /*  RETAIL: el titular descuenta la ubicación de sistema, que es lo que el
+      informe diario no cuenta. Dos condiciones, las dos necesarias:
+      (a) sólo donde hay nivel MEDIDO -- fuera de la cadena restar un nivel de
+          hoy a un mes viejo inventaría un saldo que nunca existió;
+      (b) los DOS extremos del período o ninguno -- si sólo se descuenta el
+          final, la variación deja de ser la resta de los dos números que
+          están a la vista, y el área la lee como un error nuestro.        */
+  var conSistema=(universo==='retail'||universo==='ambos');
+  var nivelSisIni=conSistema ? sistemaEn(ex.ini) : null;
+  var nivelSis   =conSistema ? sistemaEn(ex.fin) : null;
+  var descuenta=(nivelSisIni!==null && nivelSis!==null && ini!==null && fin!==null);
+  var iniMostrado=descuenta ? (ini-nivelSisIni) : ini;
+  var finMostrado=descuenta ? (fin-nivelSis)    : fin;
+  var subSistema='';
+  if(conSistema){
+    subSistema = descuenta
+      ? ' · +'+nfmt(nivelSis)+' en ubicación de sistema'
+      : ' · incluye ubicación de sistema';
+  }
+  var porQueSistema = !conSistema ? '' : (descuenta
+    ? ('El saldo que se muestra ('+nfmt(finMostrado)+') excluye los '+nfmt(nivelSis)+' pallets de la '+
+       'ubicación de sistema, para que sea comparable con el informe diario, que tampoco los cuenta. '+
+       'El saldo de la bodega completa es '+nfmt(fin)+'. Ese nivel no se lee de SAP: la tabla de saldo '+
+       'por ubicación no es accesible para REDTEC, así que se encadena desde una semilla verificada.')
+    : ('Este saldo incluye la ubicación de sistema, que el informe diario no cuenta. No se descontó '+
+       'porque la cadena que la mide no cubre los dos extremos del período, y descontar sólo uno '+
+       'dejaría la variación sin sentido.'));
+  /*  La variación se calcula sobre lo que se MUESTRA, para que sea la resta
+      de los dos KPI que el área tiene delante. */
+  delta=sinSaldos?null:(finMostrado-iniMostrado);
+  deltaPct=(sinSaldos||!iniMostrado)?0:((delta/iniMostrado)*100);
   var porQue=function(c){ return 'Este saldo NO está medido: viene de una apertura despejada y la serie quedó corrida hasta el '+
     fechaCorta(c.hasta)+'. Las entradas y salidas sí son válidas.'; };
 
   var kpis=[
-    { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:ini, sub:s[0].mes, color:'--text-secondary',
+    { label:'Saldo inicial'+(universo==='ambos'?' · '+nombreUniv():''), ico:'ti-flag', val:iniMostrado,
+      sub:s[0].mes+(descuenta?' · sin ubicación de sistema':''), color:'--text-secondary',
       dudoso:!!iniCorrido, porQue:iniCorrido?porQue(iniCorrido):'' },
-    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:fin,
+    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:finMostrado,
+      /*  El titular es el número que cuadra con el informe diario: en planta,
+          el encadenado; en retail, el saldo sin la ubicación de sistema. Lo
+          que sobra o falta para llegar al de SAP se dice acá, en el
+          subtítulo, en vez de reemplazar el titular. */
       sub:s[s.length-1].mes
-          + (universo==='retail'||universo==='ambos' ? ' · incluye ubicación de sistema' : '')
-          + (universo==='redtec' ? ' · indicador de planta' : ''),
+          + subSistema
+          + (universo==='redtec' ? ' · indicador de planta' : '')
+          + (s[s.length-1].descuadre ? ' · '+textoDescuadre(s[s.length-1].descuadre) : ''),
+      porQueSap: s[s.length-1].descuadre ? tituloDescuadre(s[s.length-1].descuadre) : porQueSistema,
       color:'--accent', dudoso:!!finCorrido, porQue:finCorrido?porQue(finCorrido):'' },
     /*  La variación hereda la duda del inicial: se calcula restándolo. Si el
         inicial no está medido, el −68% tampoco significa nada. */
@@ -1295,7 +1419,9 @@ function renderKPIs(){
         (k.ayuda ? '<i class="ti ti-info-circle kpi-i" tabindex="0" title="'+
                    String(k.ayuda).replace(/"/g,'&quot;')+'"></i>' : '')+
         (k.dudoso ? '<i class="ti ti-alert-triangle-filled kpi-i kpi-i-warn" tabindex="0" title="'+
-                   String(k.porQue).replace(/"/g,'&quot;')+'"></i>' : '')+'</div>'+
+                   String(k.porQue).replace(/"/g,'&quot;')+'"></i>' : '')+
+        (k.porQueSap ? '<i class="ti ti-scale kpi-i kpi-i-warn" tabindex="0" title="'+
+                   String(k.porQueSap).replace(/"/g,'&quot;')+'"></i>' : '')+'</div>'+
       '<div class="kpi-val" style="color:'+(k.dudoso?'var(--text-muted)':cvar(k.color))+'">'+valTxt+'</div>'+
       '<div class="kpi-sub">'+k.sub+(k.dudoso?' · no medido':'')+'</div></div>';
   });

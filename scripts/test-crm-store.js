@@ -96,8 +96,19 @@ function limpiar() {
 async function main() {
 
   titulo('las colecciones son una lista cerrada');
-  ok(I.COLS.length === 7, 'son siete colecciones: ' + I.COLS.length);
+  /* El conteo se fija a proposito: agregar una coleccion es una decision, no
+     algo que deba pasar inadvertido. Paso de 7 a 9 con el modulo de KPIs. */
+  ok(I.COLS.length === 9, 'son nueve colecciones: ' + I.COLS.length);
   ok(I.colValida('cuentas') && I.colValida('config'), 'las del CRM se aceptan');
+  /* El modulo de KPIs guarda en estas dos. Si se caen de la lista, el CRM las
+     escribe contra un 400 que la pantalla no muestra: se ve funcionando y al
+     recargar no hay nada. Por eso van nombradas una por una y no por conteo. */
+  ok(I.colValida('kreg'), 'kreg, de los registros de KPI, se acepta');
+  ok(I.colValida('kmes'), 'kmes, del cierre mensual de KPI, se acepta');
+  ok(I.aplicarOps(I.storeVacio(), [{ col: 'kreg', id: 'k1', data: { v: 1 } }])
+       .store.cols.kreg.k1.v === 1, 'y una escritura en kreg queda guardada');
+  ok(Object.keys(I.storeVacio().cols).length === I.COLS.length,
+     'el store vacio nace con una entrada por coleccion');
   ok(!I.colValida('otra') && !I.colValida('') && !I.colValida('cuentas/x'),
      'una coleccion inventada no se acepta: asi un error de tipeo no crea un rincon que nadie lee');
 

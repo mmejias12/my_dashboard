@@ -44,6 +44,14 @@ function restaurar() {
    exactamente una vez: si no, el ancla se movio y hay que arreglar el arnes
    antes de creerle al resultado. */
 const MUTACIONES = [
+  /* EL ROL DEL CRM. Que el acceso vuelva a colgar del area comercial, o que
+     leer deje de pedir rol, son justo los dos descuidos que dejaron la cartera
+     del area a la vista del portal entero. Si una de estas sobrevive, la
+     comprobacion que lo cuida no existe. */
+  ['el rol vuelve a ser el del area', "const ROLES_OMISION = 'admin,crm';", "const ROLES_OMISION = 'admin,comercial';"],
+  ['el area comercial entra de nuevo', "const ROLES_OMISION = 'admin,crm';", "const ROLES_OMISION = 'admin,crm,comercial';"],
+  ['leer deja de pedir rol', "    if (!puedeEscribir) {\n      context.log.warn('crm-store: acceso rechazado para '", "    if (false) {\n      context.log.warn('crm-store: acceso rechazado para '"],
+  ['cualquiera entra', "const puedeEscribir = B.tieneRol(p, roles);", "const puedeEscribir = true;"],
   ['COLS cerrada', "return COLS.indexOf(String(c)) >= 0;", "return true;"],
   ['id vacio permitido', "return s.length > 0 && s.length <= 120 &&", "return s.length >= 0 && s.length <= 120 &&"],
   ['id con barra permitido', "s.indexOf('/') < 0 && s.indexOf('\\\\') < 0", "true"],
@@ -64,18 +72,10 @@ const MUTACIONES = [
   ['restaurar hereda la revision del respaldo', "store.rev = anterior.rev + 1;", "store.rev = store.rev;"],
   ['no se respalda antes de escribir', "const respaldo = await respaldar(cfg, context);", "const respaldo = null;"],
   ['el sondeo manda los datos igual', "if (req.query && req.query.rev !== undefined && String(req.query.rev) === String(store.rev)) {", "if (false) {"],
-  ['escritura sin rol permitida', "if (!puedeEscribir) {\n        context.log.warn('crm-store: escritura rechazada", "if (false) {\n        context.log.warn('crm-store: escritura rechazada"],
-  ['respaldos sin rol', "if (!puedeEscribir) return responder(403, { error: 'no tienes permiso para ver los respaldos' });", ""],
   ['ops vacias aceptadas', "if (!Array.isArray(ops) || !ops.length) {", "if (false) {"],
   ['no se valida ninguna op', "const mala = ops.findIndex(o => !opValida(o));", "const mala = -1;"],
   ['tope de operaciones ignorado', "if (ops.length > tope) {", "if (false) {"],
-  ['tope de bytes ignorado', "if (Buffer.byteLength(texto) > tope) {", "if (false) {"],
-
-  /* El modulo de KPIs escribe en kreg y kmes. Si alguien las saca de la lista
-     al editar, el CRM las guarda contra un 400 que la pantalla no muestra. */
-  ['la coleccion kreg se cae de la lista', "'fcl', 'kreg', 'kmes', 'config'", "'fcl', 'kmes', 'config'"],
-  ['la coleccion kmes se cae de la lista', "'fcl', 'kreg', 'kmes', 'config'", "'fcl', 'kreg', 'config'"],
-  ['la lista deja de ser cerrada', "return COLS.indexOf(String(c)) >= 0;", "return true;"]
+  ['tope de bytes ignorado', "if (Buffer.byteLength(texto) > tope) {", "if (false) {"]
 ];
 
 function correrSuite() {

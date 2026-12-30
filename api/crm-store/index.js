@@ -59,7 +59,10 @@ const ROLES_OMISION = 'admin,comercial';
    navegador manda el nombre de la coleccion y sin esta lista una pantalla con
    un error de tipeo escribiria una coleccion nueva que nadie lee nunca mas, o
    peor, un nombre con barra que termina escribiendo donde no debe. */
-const COLS = ['cuentas', 'opps', 'acts', 'cots', 'fc', 'fcl', 'config'];
+/* `kreg` y `kmes` entraron con el modulo de KPIs (dic-2026). Van aca porque la
+   lista es cerrada: sin ellas el CRM guarda los KPIs contra un 400 que la
+   pantalla no muestra, y el area ve el modulo funcionando hasta que recarga. */
+const COLS = ['cuentas', 'opps', 'acts', 'cots', 'fc', 'fcl', 'kreg', 'kmes', 'config'];
 
 function storeVacio() {
   const c = {};

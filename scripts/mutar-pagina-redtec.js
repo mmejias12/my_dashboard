@@ -46,6 +46,21 @@ const MUT = [
   ['el detalle del mes pierde el reparto por planta',
    "  var repM=r.porPlanta;\n  if(repM && repM.length>1){",
    "  var repM=null;\n  if(repM && repM.length>1){"],
+  /*  LO DEL 30-12-2026: el titular es el numero que cuadra con el informe
+      diario, y el de SAP es una nota. Estas tres son las formas de volver
+      atras sin darse cuenta.                                              */
+  ['el aviso de la serie vuelve ARRIBA de los KPI',
+   '    <div class="kpi-grid" id="kpis"></div>\n    <div id="aviso-serie" class="aviso-serie" style="display:none"></div>',
+   '    <div id="aviso-serie" class="aviso-serie" style="display:none"></div>\n    <div class="kpi-grid" id="kpis"></div>'],
+  ['el titular del saldo final vuelve a ser el de SAP',
+   "    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:finMostrado,",
+   "    { label:'Saldo final (cierre)', ico:'ti-flag-check', val:(s[s.length-1].descuadre ? s[s.length-1].descuadre.sap : finMostrado),"],
+  ['el subtitulo pierde la nota del descuadre: la medicion de SAP desaparece',
+   "          + (s[s.length-1].descuadre ? ' · '+textoDescuadre(s[s.length-1].descuadre) : ''),",
+   "          + '',"],
+  ['el aviso ya no dice que la historia quedo congelada',
+   "'con el informe diario, y cada cierre ya publicado queda congelado: las corridas '+\n         'siguientes no lo recalculan.';",
+   "'con el informe diario.';"],
 ];
 
 const orig = fs.readFileSync(PAG, 'utf8');

@@ -553,12 +553,18 @@ function serieConHistoria(serieDiaria, nivelFinal, congelado, fechaAncla) {
     }
   }
 
-  /*  EL ULTIMO DIA LO MANDA SAP, NO EL ENCADENADO. Decidido el 29-12-2026:
-      el saldo vivo es lo que el area discute con el informe de Marcelo, asi
-      que ese numero tiene que ser citable hoy. El encadenado se guarda al
-      lado y la brecha se declara como DESCUADRE DEL DIA, en vez de
-      repartirse hacia atras como antes. Asi la historia queda quieta Y la
-      cifra del dia sigue cuadrando con SAP.
+  /*  EL ULTIMO DIA LO MANDA EL ENCADENADO, NO SAP. Corregido el 30-12-2026,
+      contra el informe de Marcelo al 29: sus dos columnas resultaron ser
+      Total_Saldo (encadenado) y Saldo_Final (medido por SAP), y coinciden en
+      todo dia CERRADO. Al 28-dic el informa 9.114, que es EXACTAMENTE nuestro
+      encadenado; el saldo vivo de SAP daba 9.658. Ese saldo vivo se lee en el
+      momento de la corrida, no al corte del dia, asi que trae movimiento que
+      todavia no pertenece al dia que se esta cerrando.
+      Entonces el cierre publicado es el ENCADENADO -- el numero que gerencia
+      maneja y que cuadra con el informe diario -- y la medicion de SAP se
+      guarda AL LADO en `medido`, con la brecha en `descuadre`. La pantalla la
+      muestra en chico bajo el saldo, en vez de reemplazar el titular.
+      NO se reparte hacia atras: eso es lo que corria la historia.
       Si todos los dias venian congelados no hay nada nuevo que fijar: pisar
       un cierre firme con el saldo de hoy seria volver a mover el pasado. */
   const medido = Number(nivelFinal);
@@ -568,7 +574,7 @@ function serieConHistoria(serieDiaria, nivelFinal, congelado, fechaAncla) {
   if (isFinite(medido) && ultimo && !ultimo.congelado) {
     contraste = { medido: medido, encadenado: encadenado, diferencia: medido - encadenado };
     if (contraste.diferencia !== 0) {
-      ultimo.cierre = medido;
+      ultimo.medido = medido;                    // lo que mide SAP, al lado
       ultimo.descuadre = contraste.diferencia;   // lo que el movimiento no explica
     }
   } else if (isFinite(medido) && encadenado !== null) {

@@ -101,6 +101,20 @@ const IDENTIDAD = [
   '</script>'
 ].join('\n');
 
+/* Recorta el objeto { ... } que empieza en o despues de `desde`, contando
+   llaves. Devuelve null si no cierra: vale mas no escribir nada que escribir
+   una semilla cortada por la mitad. */
+function objetoBalanceado(texto, desde) {
+  const ini = texto.indexOf('{', desde);
+  if (ini < 0) return null;
+  let d = 0;
+  for (let i = ini; i < texto.length; i++) {
+    if (texto[i] === '{') d++;
+    else if (texto[i] === '}') { d--; if (!d) return texto.slice(ini, i + 1); }
+  }
+  return null;
+}
+
 function armar(fuente, salida, dirVendor) {
   let html = fs.readFileSync(fuente, 'utf8');
   const original = html.length;
@@ -142,16 +156,44 @@ function armar(fuente, salida, dirVendor) {
   informe.fonts = antesFonts - html.length;
 
   // ── 4 · la cartera compartida en vez de localStorage ─────────────────────
-  const local = bloques.find(x => x.texto.slice(0, 200).indexOf('modo local') >= 0);
-  if (!local) throw new Error('no se encontro la capa de localStorage ("modo local") en el HTML de entrada.');
-  html = cambiar(html, local.texto,
-    '<script src="/data/crm-db.js"></script>\n' + IDENTIDAD,
-    'reemplazar la capa de localStorage');
+  /* El bloque se reconoce por el comentario con que el area lo encabeza. Son
+     DOS textos porque el area cambio la redaccion entre versiones; se aceptan
+     los dos y se falla si no aparece ninguno. No se reconoce por el codigo de
+     adentro a proposito: ese cambia mas seguido que el rotulo. */
+  const MARCAS_LOCAL = ['modo local', 'Capa de datos local'];
+  const local = bloques.find(x => MARCAS_LOCAL.some(m => x.texto.slice(0, 300).indexOf(m) >= 0));
+  if (!local) {
+    throw new Error('no se encontro la capa de localStorage (' +
+      MARCAS_LOCAL.map(m => '"' + m + '"').join(' ni ') + ') en el HTML de entrada.');
+  }
 
-  // La semilla pasa a ser lo que siembra el store la primera vez.
-  const seed = bloques.find(x => x.texto.slice(0, 160).indexOf('const SEED=') >= 0);
-  if (!seed) throw new Error('no se encontro el bloque de datos iniciales (SEED).');
-  html = cambiar(html, 'const SEED=', 'const SEED=window.CRM_SEMILLA=', 'exponer la semilla');
+  /* LA SEMILLA. Antes venia en su propio bloque y bastaba con exponerla donde
+     estaba. Desde la version de dic-2026 vive DENTRO de la capa local, que es
+     justo el bloque que se reemplaza: si no se extrae antes, se va con el y el
+     modulo pierde la capacidad de sembrar un ambiente limpio. Se saca el
+     objeto balanceado y se vuelve a emitir al lado de crm-db.js. */
+  let semilla = null;
+  const enBloque = /(?:^|[,;{\s])SEED\s*=/.exec(local.texto);
+  if (enBloque) {
+    semilla = objetoBalanceado(local.texto, enBloque.index + enBloque[0].length - 1);
+    if (!semilla) throw new Error('se encontro SEED dentro de la capa local pero no se pudo recortar su objeto.');
+    try { JSON.parse(semilla); }
+    catch (e) { throw new Error('la semilla recortada no es JSON valido: ' + e.message); }
+  }
+
+  const reemplazo = (semilla
+      ? '<script>window.CRM_SEMILLA=' + semilla + ';</script>\n'
+      : '') +
+    '<script src="/data/crm-db.js"></script>\n' + IDENTIDAD;
+  html = cambiar(html, local.texto, reemplazo, 'reemplazar la capa de localStorage');
+
+  if (!semilla) {
+    /* Version vieja: la semilla estaba en un bloque aparte y sigue en el HTML. */
+    const seed = bloques.find(x => x.texto.slice(0, 160).indexOf('const SEED=') >= 0);
+    if (!seed) throw new Error('no se encontro el bloque de datos iniciales (SEED).');
+    html = cambiar(html, 'const SEED=', 'const SEED=window.CRM_SEMILLA=', 'exponer la semilla');
+  }
+  informe.semilla = semilla ? Buffer.byteLength(semilla) : 0;
 
   // ── 5 · la identidad sale de la sesion ───────────────────────────────────
   html = cambiar(html,
@@ -163,8 +205,14 @@ function armar(fuente, salida, dirVendor) {
     'enganchar la identidad de la sesion');
 
   // ── 6 · el titulo ────────────────────────────────────────────────────────
-  html = cambiar(html, '<title>CRM Redtec · versión HTML</title>',
-    '<title>CRM Comercial · M3LINK</title>', 'ajustar el titulo');
+  /* El area tambien cambio el titulo entre versiones. Se acepta cualquiera de
+     los dos y se exige que el resultado quede con el del m3link. */
+  const TITULOS = ['<title>CRM Redtec · versión HTML</title>', '<title>CRM Redtec</title>'];
+  const titulo = TITULOS.find(t => html.indexOf(t) >= 0);
+  if (!titulo) {
+    throw new Error('no se encontro el titulo del CRM (' + TITULOS.join(' ni ') + ').');
+  }
+  html = cambiar(html, titulo, '<title>CRM Comercial · M3LINK</title>', 'ajustar el titulo');
 
   fs.writeFileSync(salida, html, 'utf8');
   informe.bytes = { entrada: original, salida: html.length };
@@ -196,4 +244,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { armar, cambiar, bloquesScript, cuerpoDe, LIBRERIAS, IDENTIDAD, leerOpcion };
+module.exports = { armar, cambiar, bloquesScript, cuerpoDe, objetoBalanceado,
+  LIBRERIAS, IDENTIDAD, leerOpcion };

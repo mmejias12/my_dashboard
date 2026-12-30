@@ -40,7 +40,8 @@
 //  VARIABLES DE ENTORNO
 //    BLOB_CONNECTION_STRING  (requerida)
 //    BLOB_CONTAINER          (opcional, default "redtec-store")
-//    CRM_EDIT_ROLES          (opcional, default "admin,comercial")
+//    CRM_ROLES               (opcional, default "admin,crm"). Se acepta el
+//                            nombre viejo CRM_EDIT_ROLES por compatibilidad.
 //    CRM_MAX_RESPALDOS       (opcional, default 90)
 //    CRM_MAX_BYTES           (opcional, default 8000000)
 //    CRM_MAX_OPS             (opcional, default 200)
@@ -53,7 +54,10 @@ const B = require('../shared/blob-json.js');
 const CONTENEDOR = process.env.BLOB_CONTAINER || 'redtec-store';
 const BLOB = 'crm.json';
 const PREFIJO = 'respaldos/crm/';
-const ROLES_OMISION = 'admin,comercial';
+/* EL ROL DEL CRM ES PROPIO, NO EL DEL AREA.
+   Estar en comercial no da acceso a la cartera: son cosas distintas. Quien
+   entra al CRM lleva el rol «crm» en su perfil del portal, o es administrador. */
+const ROLES_OMISION = 'admin,crm';
 
 /* Las colecciones del CRM. La lista es CERRADA a proposito: el adaptador del
    navegador manda el nombre de la coleccion y sin esta lista una pantalla con
@@ -200,13 +204,34 @@ module.exports = async function (context, req) {
 
   try {
     const cfg = B.configuracion(process.env.BLOB_CONNECTION_STRING);
-    const roles = B.rolesDe(process.env.CRM_EDIT_ROLES, ROLES_OMISION);
+    const roles = B.rolesDe(process.env.CRM_ROLES || process.env.CRM_EDIT_ROLES, ROLES_OMISION);
     const p = B.principal(req);
+    /* Con un solo porton esto es true para todo el que llego hasta aca. Sigue
+       viajando en la respuesta porque la pantalla lo lee, y porque el dia que
+       haya un perfil de solo lectura este es el lugar donde se decide. */
     const puedeEscribir = B.tieneRol(p, roles);
+
+    /* UN SOLO PORTON, Y ESTA AQUI.
+       Antes habia dos chequeos mas abajo, uno en POST y otro en los respaldos.
+       Con el porton arriba quedaron inalcanzables: el arnes de mutaciones los
+       delato -romperlos no cambiaba nada- y se sacaron. Un control de acceso
+       que no se puede alcanzar no protege, solo tranquiliza.
+
+       LEER TAMBIEN PIDE EL ROL.
+       La regla de ruta de staticwebapp.config.json ya frena al que no lo
+       tiene, pero esa regla se perdio una vez en un merge y nadie lo noto:
+       la cartera entera quedo legible para cualquier autenticado del portal.
+       El endpoint no depende de ella. */
+    if (!puedeEscribir) {
+      context.log.warn('crm-store: acceso rechazado para ' +
+        (p ? p.userDetails : 'anonimo') + ' (roles: ' + (p ? (p.userRoles || []).join('|') : 'ninguno') + ')');
+      return responder(403, {
+        error: 'no tienes acceso al CRM comercial. Solicita el rol «crm» al administrador.'
+      });
+    }
 
     if (req.method === 'GET') {
       if (req.query && req.query.respaldos) {
-        if (!puedeEscribir) return responder(403, { error: 'no tienes permiso para ver los respaldos' });
         return responder(200, { respaldos: await B.listar(cfg, CONTENEDOR, PREFIJO) });
       }
       const store = comoStore(await B.leerTexto(cfg, CONTENEDOR, BLOB));
@@ -226,15 +251,6 @@ module.exports = async function (context, req) {
     }
 
     if (req.method === 'POST') {
-      if (!puedeEscribir) {
-        context.log.warn('crm-store: escritura rechazada para ' +
-          (p ? p.userDetails : 'anonimo') + ' (roles: ' + (p ? (p.userRoles || []).join('|') : 'ninguno') + ')');
-        return responder(403, {
-          error: 'no tienes permiso para modificar esta informacion. ' +
-                 'Solicita el rol correspondiente al administrador.'
-        });
-      }
-
       const payload = req.body || {};
       await B.asegurarContenedor(cfg, CONTENEDOR);
 

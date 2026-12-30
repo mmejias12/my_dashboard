@@ -17,8 +17,8 @@ function sacar(nombre) {
   return html.slice(i, k + 1);
 }
 const F = new Function(
-  ['esDelIndicador', 'plantaDe', 'porPlantaEn', 'diaAnteriorISO', 'diaSiguienteISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec', 'nfmt', 'listaY', 'fechaCorta', 'serieCorrida', 'textoCorrida'].map(sacar).join('\n') +
-  '\nreturn {esDelIndicador,plantaDe,porPlantaEn,diaAnteriorISO,diaSiguienteISO,saldoBodegaEn,coberturaPlanta,diaRedtec,serieCorrida,textoCorrida,fechaCorta,listaY};')();
+  ['esDelIndicador', 'plantaDe', 'porPlantaEn', 'descuadreEn', 'textoDescuadre', 'tituloDescuadre', 'diaAnteriorISO', 'diaSiguienteISO', 'saldoBodegaEn', 'coberturaPlanta', 'diaRedtec', 'nfmt', 'listaY', 'fechaCorta', 'serieCorrida', 'textoCorrida'].map(sacar).join('\n') +
+  '\nreturn {esDelIndicador,plantaDe,porPlantaEn,descuadreEn,textoDescuadre,tituloDescuadre,diaAnteriorISO,diaSiguienteISO,saldoBodegaEn,coberturaPlanta,diaRedtec,serieCorrida,textoCorrida,fechaCorta,listaY};')();
 
 const p = JSON.parse(fs.readFileSync(DAT, 'utf8'));
 const IND = (p.bodegas || []).filter(b => b && b.indicador);
@@ -157,7 +157,8 @@ console.log('\n4d) El tramo que NO esta medido');
     ? ok('las bodegas vienen de peor a menos peor') : mal('no vienen ordenadas por gravedad');
   eq(peorDe[c.bodegas[0]], c.peor, 'la primera trae el peor saldo');
   const t = F.textoCorrida(c);
-  /NO est[aá]n medidos/.test(t) ? ok('el texto dice que NO estan medidos') : mal('el texto no lo dice');
+  /no est[aá]n medidos/i.test(t) ? ok('el texto dice que NO estan medidos') : mal('el texto no lo dice');
+  /congelad/i.test(t) ? ok('y que los cierres publicados quedan congelados') : mal('no dice que la historia ya no se recalcula');
   /v[aá]lidas/.test(t) ? ok('y rescata los flujos') : mal('no rescata los flujos');
   /* el mismo texto que en stocks-unificado: si se separan, nadie lo nota */
   t.includes(F.fechaCorta(c.hasta)) && t.includes(F.fechaCorta(c.desde)) ? ok('trae las dos fechas') : mal('falta una fecha');
@@ -176,6 +177,47 @@ eq(F.coberturaPlanta(null).desde, null, 'un planta.json nulo no tiene cobertura'
 eq(F.diaRedtec({bodegas:[]}, '2026-06-15'), null, 'sin bodegas no hay día');
 F.esDelIndicador({indicador:true}) && !F.esDelIndicador({indicador:false}) && !F.esDelIndicador(null)
   ? ok('esDelIndicador separa bien') : mal('esDelIndicador no separa bien');
+
+console.log('\n6) El descuadre del dia en el calendario');
+(function () {
+  /*  El detalle de un dia tiene que poder decir "el saldo que ves cuadra con
+      el informe; SAP mide tanto". El dia 28-dic del caso real: publicado 355
+      en TALCA INSPECCION contra 899 de SAP.                                */
+  const j = { bodegas: [
+    { whs: 'RT07-120', nombre: 'TALCA INSPECCION', indicador: true,
+      dias: [{ dia: '2026-12-28', cierre: 355, medido: 899, entradas: 0, salidas: 0 }] },
+    /*  Esta bodega SI trae medicion y cuadra: no puede entrar en el
+        descuadre. Una nota que sale aunque todo cuadre se deja de leer. */
+    { whs: 'RT13-100', nombre: 'SANTIAGO DISPONIBLE', indicador: true,
+      dias: [{ dia: '2026-12-28', cierre: 8759, medido: 8759, entradas: 0, salidas: 0 }] },
+    { whs: 'RT99-999', nombre: 'MERMA', indicador: false,
+      dias: [{ dia: '2026-12-28', cierre: 10, medido: 9999, entradas: 0, salidas: 0 }] },
+  ] };
+  const d = F.descuadreEn(j, '2026-12-28');
+  d ? ok('el dia con descuadre lo declara') : mal('no declara el descuadre');
+  eq(d.sap, 9658, 'y suma el indicador entero, con la medicion donde la hay');
+  eq(d.publicado, 9114, 'el publicado es el total del indicador: el numero de Marcelo');
+  eq(d.diferencia, 544, 'con la diferencia del caso real');
+  F.descuadreEn(j, '2026-12-27') === null ? ok('un dia sin descuadre devuelve null') : mal('inventa descuadre');
+  /*  Un dia donde TODAS traen medicion y TODAS cuadran: la nota no puede
+      salir. Una nota que aparece aunque todo cuadre se deja de leer, y
+      ademas le dice al area que hay un problema donde no lo hay. */
+  const todoCuadra = { bodegas: [
+    { whs: 'A', nombre: 'SANTIAGO A', indicador: true, dias: [{ dia: '2026-12-29', cierre: 100, medido: 100 }] },
+    { whs: 'B', nombre: 'TALCA B',    indicador: true, dias: [{ dia: '2026-12-29', cierre: 250, medido: 250 }] },
+  ] };
+  F.descuadreEn(todoCuadra, '2026-12-29') === null
+    ? ok('si todas cuadran no hay nota, aunque todas traigan medicion') : mal('saca la nota con cero de diferencia');
+  F.descuadreEn(null, '2026-12-28') === null ? ok('con dato nulo no revienta') : mal('revienta con dato nulo');
+  /*  Y el dia entero tiene que traerlo, no solo la funcion suelta: si no
+      viaja en el objeto del dia, el detalle nunca lo muestra. */
+  const dia = F.diaRedtec(j, '2026-12-28');
+  dia && dia.descuadre && dia.descuadre.diferencia === 544
+    ? ok('y el dia lo lleva adentro, listo para el detalle') : mal('el dia no lleva el descuadre');
+  const t = F.textoDescuadre(d);
+  /9\.?658/.test(t) ? ok('el texto dice cuanto mide SAP en total') : mal('el texto no dice el total de SAP');
+  /informe diario/.test(F.tituloDescuadre(d)) ? ok('el tooltip nombra el informe diario') : mal('el tooltip no lo nombra');
+})();
 
 console.log('\n' + (fallas ? fallas + ' falla(s).' : 'La aritmetica de REDTEC en el calendario esta en orden.'));
 process.exit(fallas ? 1 : 0);

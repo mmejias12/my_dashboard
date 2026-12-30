@@ -37,9 +37,11 @@ const PLANTA = (() => {
         dias: [{ dia: dd(1), apertura: 4000, entradas: 1200, salidas: 200, neto: 1000, cierre: 5000, firme: true }] },
       { whs: 'RT13-105', nombre: 'SANTIAGO DISPONIBLE', indicador: true, nivel: 4000,
         dias: [{ dia: dd(1), apertura: 3500, entradas: 800, salidas: 300, neto: 500, cierre: 4000, firme: true }] },
-      /* una de TALCA, para que el reparto por planta tenga dos grupos */
-      { whs: 'RT07-120', nombre: 'TALCA INSPECCION', indicador: true, nivel: 2000,
-        dias: [{ dia: dd(1), apertura: 1800, entradas: 400, salidas: 200, neto: 200, cierre: 2000, firme: true }] },
+      /*  Una de TALCA, para que el reparto por planta tenga dos grupos. Y es
+          la misma que descuadra en el caso real: trae `medido` 544 arriba del
+          cierre, para poder probar que la nota sale y el titular no se mueve. */
+      { whs: 'RT07-120', nombre: 'TALCA INSPECCION', indicador: true, nivel: 2544,
+        dias: [{ dia: dd(1), apertura: 1800, entradas: 400, salidas: 200, neto: 200, cierre: 2000, medido: 2544, firme: true }] },
       { whs: 'RT13-266', nombre: 'SANTIAGO MERMA', indicador: false, nivel: 500,
         dias: [{ dia: dd(1), apertura: 500, entradas: 0, salidas: 0, neto: 0, cierre: 500, firme: true }] },
     ],
@@ -150,6 +152,46 @@ const PLANTA = (() => {
     ok1 === nombres.length ? ok('el resumen del mes muestra cada planta con su saldo') : null;
     const total = Object.values(porP).reduce((a, b) => a + b, 0);
     resumen.includes(fmt(total)) ? ok(`y el total (${fmt(total)}) sigue estando`) : mal('el total desaparecio del resumen');
+  }
+
+  console.log('\n4d) La nota del descuadre en el resumen del mes');
+  if (hayBoton) {
+    /*  El titular del mes tiene que seguir siendo el que cuadra con el
+        informe diario (11.000), y la medicion de SAP ir en chico al lado.
+        Pisar el titular con el de SAP es el defecto que se corrigio el
+        30-12-2026 contra el informe de Marcelo.                          */
+    const fin = (await pagina.locator('#r-fin').innerText().catch(() => '')).replace(/\s+/g, '');
+    fin === fmt(PLANTA.indicador) ? ok(`el titular del mes sigue en ${fmt(PLANTA.indicador)}, no en el de SAP`)
+                                  : mal(`el titular del mes da ${fin} y deberia ser ${fmt(PLANTA.indicador)}`);
+    const nota = (await pagina.locator('#r-fin-sap').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    /SAP mide/.test(nota) ? ok(`la nota declara la medicion de SAP: "${nota}"`)
+                          : mal(`no hay nota de SAP bajo el saldo del mes: "${nota}"`);
+    nota.includes(fmt(PLANTA.indicador + 544)) ? ok(`con el total que mide SAP (${fmt(PLANTA.indicador + 544)})`)
+                                               : mal(`la nota no trae el total de SAP ${fmt(PLANTA.indicador + 544)}: "${nota}"`);
+    /\+544/.test(nota) ? ok('y la diferencia, con signo') : mal('la nota no trae la diferencia');
+    const tip = await pagina.evaluate(() => (document.getElementById('r-fin-sap') || {}).title || '');
+    /informe diario/.test(tip) ? ok('y el tooltip explica contra que cuadra el titular')
+                               : mal('el tooltip no nombra el informe diario');
+  }
+
+  console.log('\n4e) El detalle del dia tambien trae la nota');
+  if (hayBoton) {
+    /*  La nota tiene que estar PEGADA al saldo final del dia, no solo en el
+        resumen del mes: el area abre el dia para contrastar contra el
+        informe, y es ahi donde necesita saber que mide SAP.              */
+    const celda = pagina.locator('.cal-cell:not(.empty):not(.nodata)').first();
+    if (await celda.count()) {
+      await celda.click();
+      await pagina.waitForTimeout(900);
+      const cuerpo = (await pagina.locator('#modal-body').innerText().catch(() => '')).replace(/\s+/g, ' ');
+      /SAP mide/.test(cuerpo) ? ok('el detalle del dia declara la medicion de SAP')
+                              : mal(`el detalle del dia no trae la nota: "${cuerpo.slice(0, 160)}"`);
+      /\+544/.test(cuerpo) ? ok('con la diferencia') : mal('el detalle no trae la diferencia');
+      cuerpo.includes(fmt(PLANTA.indicador)) ? ok(`y el titular del dia sigue en ${fmt(PLANTA.indicador)}`)
+                                             : mal('el titular del dia cambio');
+      await pagina.evaluate(() => { try { cerrarModal(); } catch (e) {} });
+      await pagina.waitForTimeout(300);
+    } else mal('no hay ninguna celda de dia para abrir');
   }
 
   console.log('\n4c) El aviso de serie corrida');

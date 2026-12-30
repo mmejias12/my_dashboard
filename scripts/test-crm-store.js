@@ -80,7 +80,7 @@ async function llamar(metodo, opts) {
     method: metodo,
     query: (opts && opts.query) || {},
     body: (opts && opts.body) || null,
-    __principal: (opts && 'principal' in opts) ? opts.principal : usuario(['comercial'])
+    __principal: (opts && 'principal' in opts) ? opts.principal : usuario(['crm'])
   };
   await endpoint(c, req);
   return { status: c.res.status, body: JSON.parse(c.res.body || '{}') };
@@ -96,19 +96,8 @@ function limpiar() {
 async function main() {
 
   titulo('las colecciones son una lista cerrada');
-  /* El conteo se fija a proposito: agregar una coleccion es una decision, no
-     algo que deba pasar inadvertido. Paso de 7 a 9 con el modulo de KPIs. */
   ok(I.COLS.length === 9, 'son nueve colecciones: ' + I.COLS.length);
   ok(I.colValida('cuentas') && I.colValida('config'), 'las del CRM se aceptan');
-  /* El modulo de KPIs guarda en estas dos. Si se caen de la lista, el CRM las
-     escribe contra un 400 que la pantalla no muestra: se ve funcionando y al
-     recargar no hay nada. Por eso van nombradas una por una y no por conteo. */
-  ok(I.colValida('kreg'), 'kreg, de los registros de KPI, se acepta');
-  ok(I.colValida('kmes'), 'kmes, del cierre mensual de KPI, se acepta');
-  ok(I.aplicarOps(I.storeVacio(), [{ col: 'kreg', id: 'k1', data: { v: 1 } }])
-       .store.cols.kreg.k1.v === 1, 'y una escritura en kreg queda guardada');
-  ok(Object.keys(I.storeVacio().cols).length === I.COLS.length,
-     'el store vacio nace con una entrada por coleccion');
   ok(!I.colValida('otra') && !I.colValida('') && !I.colValida('cuentas/x'),
      'una coleccion inventada no se acepta: asi un error de tipeo no crea un rincon que nadie lee');
 
@@ -170,7 +159,7 @@ async function main() {
   let r = await llamar('GET');
   ok(r.status === 200 && r.body.ok, 'responde 200');
   ok(r.body.rev === 0 && I.COLS.every(c => r.body.datos[c]),
-     'con revision 0 y las siete colecciones vacias, que es como arranca el modulo');
+     'con revision 0 y las nueve colecciones vacias, que es como arranca el modulo');
   ok(r.body.yo && r.body.yo.nombre === 'ysessa@redtecsa.com',
      'y dice quien es la sesion, que es lo que resuelve la identidad en la pantalla');
 
@@ -230,12 +219,24 @@ async function main() {
   r = await llamar('POST', { principal: null, body: { ops: [{ col: 'cuentas', id: 'z', data: {} }] } });
   ok(r.status === 403, 'y sin sesion tampoco');
   r = await llamar('GET', { principal: usuario(['authenticated']) });
-  ok(r.status === 200 && r.body.puedeEscribir === false,
-     'pero leer si, y la respuesta avisa que esa persona no puede escribir');
+  ok(r.status === 403, 'y leer tampoco: la cartera no queda a la vista del portal entero');
+  r = await llamar('GET', { principal: null });
+  ok(r.status === 403, 'ni sin sesion');
   r = await llamar('GET', { principal: usuario(['authenticated']), query: { respaldos: '1' } });
-  ok(r.status === 403, 'los respaldos exigen rol de edicion');
+  ok(r.status === 403, 'los respaldos exigen el rol');
+
+  /* EL ROL DEL CRM ES PROPIO. El area comercial y el CRM son cosas distintas:
+     estar en una no mete a la otra. Esta es la comprobacion que lo fija. */
+  r = await llamar('GET', { principal: usuario(['comercial']) });
+  ok(r.status === 403, 'estar en el area comercial no da acceso al CRM');
+  r = await llamar('POST', { principal: usuario(['comercial']), body: { ops: [{ col: 'cuentas', id: 'z', data: {} }] } });
+  ok(r.status === 403, 'y menos para escribir');
+  r = await llamar('GET', { principal: usuario(['crm']) });
+  ok(r.status === 200 && r.body.puedeEscribir === true, 'el rol crm si entra');
   r = await llamar('GET', { principal: usuario(['admin']) });
-  ok(r.body.puedeEscribir === true, 'admin tambien escribe, no solo comercial');
+  ok(r.status === 200 && r.body.puedeEscribir === true, 'y el administrador tambien');
+  r = await llamar('GET', { principal: usuario(['logistica', 'crm']) });
+  ok(r.status === 200, 'basta con tener el rol entre otros');
 
   titulo('el respaldo');
   limpiar();

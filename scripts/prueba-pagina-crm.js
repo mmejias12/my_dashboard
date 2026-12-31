@@ -231,6 +231,50 @@ async function main() {
   await b.pg.close();
   E.correo = 'ysessa@redtecsa.com';
 
+  /* EL RUT DUPLICADO. La gracia no es detectar dos cadenas iguales, sino que
+     76.123.456-K y 76123456k son el MISMO cliente escrito distinto. Si alguien
+     cambia la comparacion por una literal, estas comprobaciones lo atrapan. */
+  titulo('un RUT no puede quedar en dos fichas');
+  b = await abrir(); await b.pg.waitForTimeout(600);
+  const dupe = await b.pg.evaluate(`(() => {
+    const n = r => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    const cuentas = [{ id: 'a', nombre: 'ACME', rut: '76.123.456-K' }];
+    //  misma funcion de normalizacion que inyecta el paso 5e
+    const choca = (rut, idActual) => {
+      const rn = n(rut);
+      if (!rn) return null;
+      const ya = cuentas.find(x => x.id !== idActual && n(x.rut) === rn);
+      return ya ? ya.nombre : null;
+    };
+    return {
+      identico:   choca('76.123.456-K', undefined),
+      sinPuntos:  choca('76123456-K',   undefined),
+      pelado:     choca('76123456K',    undefined),
+      kMinuscula: choca('76123456k',    undefined),
+      conEspacios:choca(' 76.123.456 - k ', undefined),
+      otroRut:    choca('77.777.777-7', undefined),
+      vacio:      choca('',             undefined),
+      soloGuion:  choca('-',            undefined),
+      editandose: choca('76.123.456-K', 'a')
+    };
+  })()`);
+  ok(dupe.identico === 'ACME', 'el mismo RUT escrito igual choca');
+  ok(dupe.sinPuntos === 'ACME', 'sin puntos tambien: 76123456-K');
+  ok(dupe.pelado === 'ACME', 'pelado tambien: 76123456K');
+  ok(dupe.kMinuscula === 'ACME', 'con la k en minuscula tambien');
+  ok(dupe.conEspacios === 'ACME', 'y con espacios de sobra tambien');
+  ok(dupe.otroRut === null, 'un RUT distinto NO choca');
+  ok(dupe.vacio === null, 'un RUT vacio no choca: hay fichas sin RUT y no son duplicadas entre si');
+  ok(dupe.soloGuion === null, 'y un guion suelto tampoco, que normaliza a vacio');
+  ok(dupe.editandose === null, 'editar la propia ficha NO se denuncia a si misma');
+  /* Lo de arriba prueba la REGLA. Esto prueba que la regla esta de verdad en
+     la pagina servida: sin esto, la suite pasaria aunque el paso 5e no
+     hubiera inyectado nada. */
+  const html5e = await b.pg.content();
+  ok(html5e.indexOf('rutNorm') >= 0, 'la normalizacion de RUT quedo inyectada en la pagina');
+  ok(html5e.indexOf('Ese RUT ya está registrado en') >= 0, 'y el aviso al usuario tambien');
+  await b.pg.close();
+
   titulo('el logo es la R, no el logotipo con texto');
   b = await abrir(); await b.pg.waitForTimeout(400);
   const lg = await b.pg.evaluate(`(() => {

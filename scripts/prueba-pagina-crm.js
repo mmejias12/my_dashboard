@@ -193,11 +193,18 @@ async function main() {
   /* EL SELECTOR «SOY» ES EL CONTROL DE PERMISOS DEL CRM, no un adorno:
      yo() = persona(ME), y de ahi salen p.admin y «Lider de unidad». Estas
      comprobaciones existen para que nadie lo vuelva a abrir. */
-  titulo('«Soy» queda fijo cuando la sesion te reconoce');
+  titulo('«Soy» desaparece cuando la sesion te reconoce');
   b = await abrir(); await b.pg.waitForTimeout(700);
-  ok(await b.pg.locator('.meFijo').count() === 1, 'se muestra el nombre fijo');
-  ok(await b.pg.locator('#meSel').count() === 0, 'y NO hay lista para elegir a otro');
-  ok(/Yiuliana/.test(await b.pg.locator('.meFijo').innerText()), 'con el nombre que dice la sesion');
+  ok(await b.pg.locator('#meSel').count() === 0, 'no hay lista para elegir a otro');
+  ok(await b.pg.locator('.meFijo').count() === 0, 'ni campo fijo: el nombre ya esta en la barra');
+  /* El hueco tiene que encogerse. Un label vacio de 220px dejaba un espacio
+     en blanco a la derecha de la cabecera que parecia un error de dibujo. */
+  const cajaSoy = b.pg.locator('.soyBox');
+  if (await cajaSoy.count()) {
+    ok(!(await cajaSoy.first().isVisible()), 'y el hueco de 220px se encoge en vez de quedar vacio');
+  } else { ok(true, 'y el hueco de 220px se encoge en vez de quedar vacio'); }
+  ok(/Yiuliana/.test(await b.pg.locator('#sesionCaja').innerText()),
+     'el nombre sigue a la vista, pero en la barra lateral');
   await b.pg.close();
 
   titulo('la sesion le gana a lo guardado en el navegador');
@@ -208,8 +215,8 @@ async function main() {
   await b.pg.evaluate(`localStorage.setItem('crm-me','Claudio Bañados')`);
   await b.pg.close();
   b = await abrir(); await b.pg.waitForTimeout(700);
-  const fijo = await b.pg.locator('.meFijo').innerText();
-  ok(/Yiuliana/.test(fijo), 'manda la sesion, no el navegador: ' + fijo);
+  const fijo = await b.pg.locator('#sesionCaja').innerText();
+  ok(/Yiuliana/.test(fijo), 'manda la sesion, no el navegador: ' + fijo.replace(/\s+/g, ' '));
   ok(!/Claudio/.test(fijo), 'el nombre ajeno guardado NO sobrevive');
   ok(await b.pg.evaluate(`localStorage.getItem('crm-me')`) === 'Yiuliana Sessa',
      'y lo guardado queda corregido');
@@ -220,7 +227,7 @@ async function main() {
   b = await abrir(); await b.pg.waitForTimeout(700);
   ok(await b.pg.locator('#meSel').count() === 1,
      'sin identidad del portal no hay a que fijarlo, asi que la lista sigue');
-  ok(await b.pg.locator('.meFijo').count() === 0, 'y no se inventa un nombre fijo');
+  ok(await b.pg.locator('#meSel').first().isVisible(), 'y la lista se ve de verdad, no escondida por el :empty');
   await b.pg.close();
   E.correo = 'ysessa@redtecsa.com';
 
@@ -233,7 +240,16 @@ async function main() {
   })()`);
   ok(/^data:image\/png/.test(lg.src), 'es la R en png, no el jpeg con la palabra Redtec: ' + lg.src);
   ok(lg.w > 0 && lg.h > 0, 'y la imagen carga de verdad: ' + lg.w + 'x' + lg.h);
-  ok(Math.abs(lg.ancho - 46) < 2, 'dibujada cuadrada, no estirada: ' + Math.round(lg.ancho) + 'px');
+  ok(Math.abs(lg.ancho - 54) < 2, 'dibujada cuadrada, no estirada: ' + Math.round(lg.ancho) + 'px');
+  /* SIN CAJA BLANCA. La R trae canal alfa, asi que se apoya sobre el color de
+     la pagina. Si alguien le devuelve el fondo, la R queda en un recuadro
+     blanco que no sigue al tema. */
+  const marco = await b.pg.evaluate(`(() => {
+    const s = getComputedStyle(document.querySelector('.logo'));
+    return { fondo: s.backgroundColor, sombra: s.boxShadow, relleno: s.padding };
+  })()`);
+  ok(/rgba\(0, 0, 0, 0\)|transparent/.test(marco.fondo), 'el logo no tiene fondo propio: ' + marco.fondo);
+  ok(marco.sombra === 'none', 'ni sombra: ' + marco.sombra);
   await b.pg.close();
 
   // ── la capa de datos ───────────────────────────────────────────────────

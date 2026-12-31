@@ -341,6 +341,27 @@ function armar(fuente, salida, dirVendor) {
     '.soyBox select{width:220px}',
     'vestir el nombre fijo de «Soy»');
 
+  // ── 5e · un RUT no puede estar en dos fichas ────────────────────────────
+  /* El formulario no tenia ningun control de duplicados: dos personas podian
+     crear el mismo cliente y la cartera quedaba con dos fichas que despues
+     nadie sabe cual es la buena.
+
+     SE COMPARA NORMALIZADO. 76.123.456-K y 76123456k son el mismo RUT, y una
+     comparacion literal los deja pasar, que es justo el caso que se quiere
+     evitar. Se sacan puntos, guion y espacios, y la K va en mayuscula.
+
+     UN RUT VACIO NO CUENTA. Hoy el RUT no es obligatorio y hay fichas sin el;
+     si el vacio contara como valor, la segunda ficha sin RUT seria "duplicada"
+     de la primera. */
+  html = cambiar(html,
+    'if(!val("cN")){toast("Falta la razón social.");return false}',
+    'if(!val("cN")){toast("Falta la razón social.");return false}\n' +
+    '   const rutNorm=r=>String(r||"").replace(/[^0-9kK]/g,"").toUpperCase();\n' +
+    '   const _rn=rutNorm(val("cR"));\n' +
+    '   if(_rn){const _ya=(S.cuentas||[]).find(x=>x.id!==c.id&&rutNorm(x.rut)===_rn);\n' +
+    '    if(_ya){toast("Ese RUT ya está registrado en «"+_ya.nombre+"». Revisa esa ficha en vez de crear una nueva.");return false}}',
+    'avisar cuando el RUT ya existe en otra ficha');
+
   // ── 6 · el titulo ────────────────────────────────────────────────────────
   /* El area tambien cambio el titulo entre versiones. Se acepta cualquiera de
      los dos y se exige que el resultado quede con el del m3link. */

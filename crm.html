@@ -21,12 +21,13 @@ h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;margin:0;line-height:1.15}
 h1{font-size:28px;letter-spacing:-.02em}h2{letter-spacing:-.01em}h2{font-size:18px}h3{font-size:15px}
 .app{display:flex;min-height:100vh}
 nav.side{width:232px;flex:none;background:linear-gradient(180deg,var(--nav),#0A1014);border-right:1px solid var(--navline);color:var(--navtx);padding:18px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}
-.logo{background:#fff;border-radius:12px;padding:8px;margin:2px 4px 18px;width:fit-content;box-shadow:0 0 0 1px rgba(255,255,255,.06),0 6px 18px rgba(0,0,0,.35)}.logo img{width:46px;height:46px;object-fit:contain;display:block}
+.logo{background:transparent;border-radius:0;padding:0;margin:6px 4px 16px;width:fit-content;box-shadow:none}.logo img{width:54px;height:54px;object-fit:contain;display:block}
 .sesion{margin:-12px 4px 16px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.05);display:grid;gap:1px;line-height:1.3}
 .sesion-rot{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.55}
 .sesion-nom{font-size:12.5px;font-weight:600}
 .sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}
-.meFijo{padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);font-weight:600;color:#e7edf3}
+.soyBox:empty{display:none}
+.soyBox select{width:220px}
 .side label{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;font-weight:600;color:#6F7E89;padding:0 8px 10px;display:grid;gap:5px}
 .side select{background:var(--nav2);border-color:var(--navline);color:#E6EDF2;font-size:14px;letter-spacing:0;text-transform:none;font-weight:500;color-scheme:dark}
 .grp{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:600;color:#5F6E79;padding:16px 10px 6px}
@@ -435,7 +436,7 @@ function vInicio(){
   const cotA=S.cots.filter(q=>["Borrador","Enviada"].includes(q.estado));
   const fcMes=fcTotal(nextMonths(1)[0]);
   return `<div class="top"><div class="t"><h1>Hola${ME?", "+esc(ME.split(" ")[0]):""}</h1><div class="sub">${new Date().toLocaleDateString("es-CL",{weekday:"long",day:"numeric",month:"long"})}${fR()?" · cartera de "+esc(fR()):""}</div></div>
-  <label class="small mute" style="display:grid;gap:4px;width:220px">Soy${(()=>{var _f="";try{_f=(window.CRM_IDENTIDAD&&window.CRM_IDENTIDAD(S))||""}catch(_){}return _f?`<div class="meFijo" title="Te identifica tu sesion del portal; no se puede cambiar">${esc(_f)}</div>`:`<select id="meSel"><option value="">—</option>${(S.cfg.responsables||[]).map(r=>`<option ${r===ME?"selected":""}>${esc(r)}</option>`).join("")}</select>`})()}</label></div>
+  <label class="small mute soyBox" style="display:grid;gap:4px">${(()=>{var _f="";try{_f=(window.CRM_IDENTIDAD&&window.CRM_IDENTIDAD(S))||""}catch(_){}if(_f)return "";return `Soy<select id="meSel"><option value="">—</option>${(S.cfg.responsables||[]).map(r=>`<option ${r===ME?"selected":""}>${esc(r)}</option>`).join("")}</select>`})()}</label></div>
   <section class="card" style="border-color:${venc?"var(--red)":"var(--line)"};margin-bottom:16px">
    <div class="row"><h2 style="font-size:22px">Requiere atención hoy</h2>${info("Actividades vencidas o de hoy, proyectos sin próxima acción o atrasados en su etapa, reuniones sin minuta, acuerdos vencidos, retiros por confirmar o sin resultado, y cotizaciones que vencen en 5 días. Cada ítem se resuelve o se pospone con una razón.")}<span class="sp"></span>${venc?`<span class="tag red">${venc} vencidas</span>`:""}<span class="tag amb">${p.length-venc} para hoy</span></div>
    ${p.length?p.slice(0,14).map(x=>`<div class="item"><span class="tag ${x.k==="v"?"red":"amb"}">${esc(x.tag)}</span><div><b>${esc(x.t)}</b><br><span class="small mute">${esc(x.d)}</span></div><div class="row">${x.reg?`<button class="sm dark" data-kedit="${esc(x.reg)}">Abrir retiro</button>`:x.act?`<button class="sm dark" data-done="${esc(x.act)}">Hecho</button><button class="sm" data-post="${esc(x.act)}">Posponer</button>`:x.opp?`<button class="sm" data-opp="${esc(x.opp)}">Abrir proyecto</button><button class="sm" data-newact-opp="${esc(x.opp)}">Agendar</button>`:x.min?`<button class="sm" data-min="${esc(x.min)}">Abrir minuta</button>`:`<button class="sm" data-cot="${esc(x.cot)}">Abrir</button>`}</div></div>`).join(""):'<p class="mute">Nada pendiente. Buen trabajo.</p>'}${p.length>14?`<p class="small mute" style="margin:8px 0 0">y ${p.length-14} más</p>`:""}

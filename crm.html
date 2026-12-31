@@ -1641,6 +1641,10 @@ function fCliente(c={}){const pp0=prodPrin(c)||{k:"",v:"",vol:0};
   <h3 style="margin-top:14px">Contactos</h3><div id="ks">${ks.map(kr).join("")}</div><button class="sm" id="addK" style="margin-top:8px">+ Contacto</button>`,
   `${c.id?`<button data-delcli="${esc(c.id)}">Borrar</button><span class="sp"></span>`:""}<button data-x="">Cancelar</button><button class="pri" data-ok="">Guardar</button>`,
   async()=>{if(!val("cN")){toast("Falta la razón social.");return false}
+   const rutNorm=r=>String(r||"").replace(/[^0-9kK]/g,"").toUpperCase();
+   const _rn=rutNorm(val("cR"));
+   if(_rn){const _ya=(S.cuentas||[]).find(x=>x.id!==c.id&&rutNorm(x.rut)===_rn);
+    if(_ya){toast("Ese RUT ya está registrado en «"+_ya.nombre+"». Revisa esa ficha en vez de crear una nueva.");return false}}
    if(!c.id&&!val("cPp")){toast("Elige el producto principal del cliente.");return false}
    if(!c.id&&!(+val("cVo")>0)){toast("Ingresa el volumen mensual estimado.");return false}
    if(+val("cVo")>0&&!val("cPp")){toast("Elige el producto al que corresponde el volumen.");return false}

@@ -268,17 +268,23 @@ function armar(fuente, salida, dirVendor) {
   /* La R es cuadrada; el logotipo con texto era apaisado. Sin esto sale estirada. */
   html = cambiar(html,
     '.logo img{width:120px;display:block}',
-    '.logo img{width:46px;height:46px;object-fit:contain;display:block}\n' +
+    '.logo img{width:54px;height:54px;object-fit:contain;display:block}\n' +
     '.sesion{margin:-12px 4px 16px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.05);' +
     'display:grid;gap:1px;line-height:1.3}\n' +
     '.sesion-rot{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.55}\n' +
     '.sesion-nom{font-size:12.5px;font-weight:600}\n' +
     '.sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}',
     'ajustar el alto del logo y vestir la caja de sesion');
+  /* SIN CAJA BLANCA. La R del m3link es un png con canal alfa -el 57% de sus
+     pixeles es transparente y las cuatro esquinas estan en cero-, asi que no
+     necesita fondo: se apoya directo sobre el color de la pagina y sigue al
+     tema que tenga. El recuadro blanco venia del logotipo con texto, que era
+     una foto opaca. */
   html = cambiar(html,
-    '.logo{background:#fff;border-radius:10px;padding:7px 10px;margin:2px 4px 18px;width:fit-content;',
-    '.logo{background:#fff;border-radius:12px;padding:8px;margin:2px 4px 18px;width:fit-content;',
-    'achicar el marco del logo');
+    '.logo{background:#fff;border-radius:10px;padding:7px 10px;margin:2px 4px 18px;width:fit-content;' +
+    'box-shadow:0 0 0 1px rgba(255,255,255,.06),0 6px 18px rgba(0,0,0,.35)}',
+    '.logo{background:transparent;border-radius:0;padding:0;margin:6px 4px 16px;width:fit-content;box-shadow:none}',
+    'sacarle la caja blanca al logo');
 
   // ── 5d · la sesion manda, y «Soy» deja de ser un menu de privilegios ─────
   /* TODO EL PERMISO DENTRO DEL CRM CUELGA DE `ME`: `yo()` es `persona(ME)`, y
@@ -308,20 +314,31 @@ function armar(fuente, salida, dirVendor) {
     'Soy<select id="meSel"><option value="">—</option>' +
     '${(S.cfg.responsables||[]).map(r=>`<option ${r===ME?"selected":""}>${esc(r)}</option>`).join("")}' +
     '</select>';
+  /* Y SI LA SESION TE IDENTIFICA, «Soy» NO SE MUESTRA. El nombre ya esta en la
+     barra lateral, bajo el logo; repetirlo arriba a la derecha, ademas en un
+     campo que parece editable y no lo es, solo invita a intentar cambiarlo.
+     Quien no calce con el equipo conserva la lista, que es su unica forma de
+     identificarse. */
   const SELECTOR_NUEVO =
-    'Soy${(()=>{var _f="";try{_f=(window.CRM_IDENTIDAD&&window.CRM_IDENTIDAD(S))||""}catch(_){}' +
-    'return _f?`<div class="meFijo" title="Te identifica tu sesion del portal; no se puede cambiar">' +
-    '${esc(_f)}</div>`:' +
-    '`<select id="meSel"><option value="">—</option>' +
+    '${(()=>{var _f="";try{_f=(window.CRM_IDENTIDAD&&window.CRM_IDENTIDAD(S))||""}catch(_){}' +
+    'if(_f)return "";' +
+    'return `Soy<select id="meSel"><option value="">—</option>' +
     '${(S.cfg.responsables||[]).map(r=>`<option ${r===ME?"selected":""}>${esc(r)}</option>`).join("")}' +
     '</select>`})()}';
-  html = cambiar(html, SELECTOR_VIEJO, SELECTOR_NUEVO, 'fijar «Soy» a la sesion');
+  html = cambiar(html, SELECTOR_VIEJO, SELECTOR_NUEVO, 'ocultar «Soy» cuando la sesion identifica');
+
+  /* El <label> queda vacio cuando no hay selector: sin esto deja un hueco de
+     220px a la derecha de la cabecera. */
+  html = cambiar(html,
+    '<label class="small mute" style="display:grid;gap:4px;width:220px">${(()=>{var _f=""',
+    '<label class="small mute soyBox" style="display:grid;gap:4px">${(()=>{var _f=""',
+    'que el hueco de «Soy» se encoja solo');
 
   html = cambiar(html,
     '.sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}',
     '.sesion-mail{font-size:10.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis}\n' +
-    '.meFijo{padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.05);' +
-    'border:1px solid rgba(255,255,255,.08);font-weight:600;color:#e7edf3}',
+    '.soyBox:empty{display:none}\n' +
+    '.soyBox select{width:220px}',
     'vestir el nombre fijo de «Soy»');
 
   // ── 6 · el titulo ────────────────────────────────────────────────────────
